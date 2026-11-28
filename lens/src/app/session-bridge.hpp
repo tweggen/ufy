@@ -51,6 +51,12 @@ public:
         return m_session ? m_session->describe() : us::Capabilities();
     }
 
+    /**
+     * The session itself, for a test that has to arrange what lens has no
+     * gesture for yet -- a module's text, before G4 can load one.
+     */
+    us::Session& session() { return *m_session; }
+
     /** Issue one request. Unknown kinds are reported, never ignored. */
     void issue( Model& model, const CommandRequest& request );
 

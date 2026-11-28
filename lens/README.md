@@ -234,7 +234,14 @@ it: the predicate's old clauses are replaced, the transcript says
 `colour/1 replaced (1 clause)`, and an edit that does not parse changes
 nothing. Up from the first line reaches the policy selector (replace,
 append, fail); `F1` there explains them. It is a line editor for now, with
-no undo.
+no undo of the text.
+
+`C-z` undoes the last `F3` in the **world**: the old clauses come back in
+their old order and to their old module, and a predicate the edit added
+goes away. A hundred are kept. A change that cannot be taken back -- its
+text ran a query, a query has asserted or retracted since, the predicate
+was typed again at the prompt -- is marked when it happens, and `C-z`
+stops there and says why.
 
 ### Solutions, the Inspector and Diagnostics
 
@@ -418,8 +425,9 @@ is showing, and releases each one it stops showing.
 Gate **G3** (the browser) is mostly done: the catalogue, definitions into
 Source as typed, editing them and redefining with `F3`, refresh on every
 world change, and a filter that stays inside a frame over five thousand
-keys. The editor proper (undo, kill ring), the growth measurement and world
-undo are still to come.
+keys, and world undo. The editor proper (text undo, kill ring) is still to
+come; the growth bounds are agreed and their gate deferred (ACCEPTANCE.md
+G3.7).
 
 Gates **G4 and G6–G9** have not started.
 

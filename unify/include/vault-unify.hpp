@@ -3001,6 +3001,15 @@ public:
     Engine* getEngine() const { return m_pEngine; }
     WorldPtr getWorld() const { return m_spWorld; }
 
+    /**
+     * How many top-level `query { ... }` blocks parseExecuteSegment() has
+     * started, ever. A caller diffs it around one call to learn how many
+     * that text ran (lens G3.8: an undo entry for a define that ran a query
+     * cannot be undone). Counted when the job is handed to the engine, not
+     * when it finishes, so the figure is complete when the call returns.
+     */
+    uint64_t queriesLaunched() const { return m_nQueriesLaunched; }
+
 private:
     /**
      * ROADMAP Phase 2 ("File imports / include", SPEC.md section 15):
@@ -3029,6 +3038,9 @@ private:
     vault::unify::WorldPtr m_spWorld;
 
     vault::unify::Engine* m_pEngine;
+
+    /// See queriesLaunched(). Only the parsing thread writes it.
+    uint64_t m_nQueriesLaunched = 0;
 
     vault::unify::WorldChangeSink* m_pWorldChangeSink;
 

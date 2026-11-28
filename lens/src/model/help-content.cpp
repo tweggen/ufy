@@ -411,7 +411,30 @@ void HelpBook::addBuiltinTopics()
         "of it the engine had read is taken back, and the old definition",
         "stands.",
         "",
-        "See [[source]].",
+        "F3 can be taken back: see [[world-undo]]. See also [[source]].",
+    } );
+
+    add( m_topics, "world-undo", "World undo", {
+        "C-z (or M-x world.undo) takes back the last change F3 made to",
+        "the world. The predicate's old clauses return in their old order,",
+        "to the module they came from; a predicate the edit added is taken",
+        "away again. A hundred changes are kept, newest first.",
+        "",
+        "Undo is not the editor's undo: it changes what the engine",
+        "answers, not only the text in front of you.",
+        "",
+        "Some changes cannot be taken back, and are marked when they",
+        "happen. Undo stops at one, says why, and goes no further -- it",
+        "never skips past a change to undo an older one beneath it:",
+        "",
+        "  - the text ran a query. What a query printed, asserted or sent",
+        "    is not undone by taking clauses away.",
+        "  - a query has changed the world since (assert, retract).",
+        "  - the same predicate was defined again at the ?- prompt since.",
+        "  - the predicate also had clauses somewhere the Source panel did",
+        "    not show -- another module, or asserted at run time.",
+        "",
+        "See [[overwrite-policies]] and [[source]].",
     } );
 
     add( m_topics, "help", "Help", {

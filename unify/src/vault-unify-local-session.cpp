@@ -703,6 +703,21 @@ RequestId LocalSession::define( std::string text, Origin origin,
 }
 
 
+const vault::unify::FileDebugInfo*
+LocalSession::moduleFileDebugInfo( const std::string& file )
+{
+    std::map<std::string, vault::unify::FileDebugInfo*>::const_iterator it
+        = m_moduleFileInfos.find( file );
+    if( it != m_moduleFileInfos.end() ) {
+        return it->second;
+    }
+    vault::unify::FileDebugInfo* pInfo = new vault::unify::FileDebugInfo( file );
+    m_rt.getWorld()->adoptFileDebugInfo( pInfo );
+    m_moduleFileInfos[ file ] = pInfo;
+    return pInfo;
+}
+
+
 void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
                              OverwritePolicy policy )
 {
@@ -743,6 +758,27 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
     }
 
     /*
+     * A module origin that names its file is honoured: the clauses land in
+     * that file's module, at that line. Lens G3.8 depends on it -- undoing a
+     * redefinition of a module's predicate sends the old text back with the
+     * old origin, and the clauses must return to their module rather than
+     * to the session's pseudo-module, or an image would file them as
+     * transcript text. The line is honoured by starting the parse that many
+     * lines down (the parser counts lines itself and has no offset), so
+     * the FIRST clause is exact and later ones keep their distance from it
+     * as the text has them -- which is the original distance only if the
+     * text kept the blank lines between clauses.
+     */
+    const vault::unify::FileDebugInfo* pFileInfo = m_pDefineFileDebugInfo;
+    if( Origin::Kind::Module == origin.kind && !origin.file.empty() ) {
+        pFileInfo = moduleFileDebugInfo( origin.file );
+        if( origin.line > 1 ) {
+            text.insert( 0, std::string( origin.line - 1, '\n' ) );
+        }
+    }
+    const uint64_t queriesBefore = m_rt.queriesLaunched();
+
+    /*
      * Deliberately NOT counted in m_pendingJobs. Defined text may contain
      * `query { ... }` blocks, and parseExecuteSegment() gives no way to know
      * how many jobs it will start before it starts them -- so an increment
@@ -762,7 +798,8 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
             Guard g( m_mutex );
             m_cond.notify_all();
         },
-        m_pDefineFileDebugInfo, kind );
+        pFileInfo, kind );
+    const uint64_t queriesRun = m_rt.queriesLaunched() - queriesBefore;
 
     {
         Guard g( m_mutex );
@@ -806,6 +843,7 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
     defined.req = req;
     defined.module = origin.module;
     defined.errorCount = (std::uint32_t) errorCount;
+    defined.queriesRun = (std::uint32_t) queriesRun;
 
     // Diff the catalogue rather than asking the parser what it did: the
     // parser reports a count, and a clause it desugars produces predicates

@@ -92,15 +92,21 @@ public:
         }
     }
 
-    /** Type a line and press Enter. */
-    void submit( const std::string& line )
+    /** Type text into whatever has focus, without pressing Enter. */
+    void type( const std::string& text )
     {
-        for ( char c : line ) {
+        for ( char c : text ) {
             Event event;
             event.kind = Event::Kind::Key;
             event.key = Key::character( (char32_t) (unsigned char) c );
             ( void ) fold( m_model, event );
         }
+    }
+
+    /** Type a line and press Enter. */
+    void submit( const std::string& line )
+    {
+        type( line );
         press( "Enter" );
     }
 
@@ -231,6 +237,51 @@ std::uint32_t clausesNamed( Rig& rig, const std::string& name, std::uint32_t ari
         if ( e.key.name == name && e.key.arity == arity ) { n += e.clauseCount; }
     }
     return n;
+}
+
+/** The solutions the last query delivered, as the transcript shows them. */
+std::vector<std::string> solutionTexts( Rig& rig )
+{
+    std::vector<std::string> out;
+    for ( const TranscriptEntry& e : rig.transcript().entries ) {
+        if ( e.kind == TranscriptEntry::Kind::Solution && e.query == rig.lastQuery() ) {
+            out.push_back( e.text );
+        }
+    }
+    return out;
+}
+
+/** Ask the engine, in the transcript: which colours, in trial order? */
+std::vector<std::string> askColours( Rig& rig )
+{
+    rig.focus( PanelKind::Transcript );
+    rig.submit( "colour( $x )" );
+    return solutionTexts( rig );
+}
+
+bool mentions( const std::string& haystack, const std::string& needle )
+{
+    return haystack.find( needle ) != std::string::npos;
+}
+
+/** Three colours typed at the prompt, red first. */
+void threeColours( Rig& rig )
+{
+    rig.submit( "colour( red );" );
+    rig.submit( "colour( green );" );
+    rig.submit( "colour( blue );" );
+}
+
+/** In the Source panel, delete line `n` (0-based) of the definition. */
+void deleteSourceLine( Rig& rig, int n )
+{
+    rig.focus( PanelKind::Source );
+    SourceDefinition& d = rig.model().sourceDefinition();
+    while ( d.cursor > n ) { rig.press( "Up" ); }
+    while ( d.cursor < n ) { rig.press( "Down" ); }
+    rig.press( "End" );
+    const std::size_t length = d.lines[ (std::size_t) n ].size();
+    for ( std::size_t i = 0; i <= length; ++i ) { rig.press( "Backspace" ); }
 }
 
 } // namespace
@@ -653,6 +704,213 @@ int main()
         Rig rig( "browse", 120, 40 );
         rig.submit( "colour( red ); colour( ;" );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    // -- G3.8: world undo ----------------------------------------------------
+
+    registry.add( "G3.8 C-z after a redefinition restores the clauses in their "
+                  "trial order", []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        openDefinition( rig, "colour/1" );
+        const std::vector<std::string> before = rig.model().sourceDefinition().lines;
+        deleteSourceLine( rig, 1 );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+
+        rig.press( "C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "undone" ),
+                      "message: " << rig.model().message() );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+
+        /* Asked of the engine: the order a query tries them in. */
+        const std::vector<std::string> rows = askColours( rig );
+        UT_CHECK_EQ( rows.size(), std::size_t( 3 ) );
+        if ( rows.size() == 3 ) {
+            UT_CHECK_MSG( mentions( rows[0], "red" ) && mentions( rows[1], "green" )
+                              && mentions( rows[2], "blue" ),
+                          "trial order: " << rows[0] << " | " << rows[1] << " | " << rows[2] );
+        }
+        /* And the Source panel shows the definition that is back. */
+        UT_CHECK_MSG( rig.model().sourceDefinition().lines == before,
+                      "the Source panel still shows the undone edit" );
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+    } );
+
+    registry.add( "G3.8 a module's predicate comes back to its module", []() {
+        Rig rig( "browse", 120, 40 );
+        us::Origin module;
+        module.kind = us::Origin::Kind::Module;
+        module.file = "lib/colours.ufy";
+        module.line = 3;
+        rig.bridge().session().define( "colour( red );\ncolour( green );\n", module,
+                                       us::OverwritePolicy::Append );
+        rig.settle();
+        rig.model().refreshCatalogue();
+        rig.settle();
+        openDefinition( rig, "colour/1" );
+        deleteSourceLine( rig, 1 );
+        rig.press( "F3" );
+        rig.press( "C-z" );
+
+        std::uint32_t inModule = 0, elsewhere = 0;
+        for ( const us::CatalogueEntry& e : rig.model().catalogue().entries ) {
+            if ( e.key.name != "colour" || e.key.arity != 1 ) { continue; }
+            if ( e.origin.kind == us::Origin::Kind::Module
+                 && e.origin.file == "lib/colours.ufy" ) {
+                inModule += e.clauseCount;
+                UT_CHECK_EQ( e.origin.line, std::uint32_t( 3 ) );
+            } else {
+                elsewhere += e.clauseCount;
+            }
+        }
+        UT_CHECK_EQ( inModule, std::uint32_t( 2 ) );
+        UT_CHECK_EQ( elsewhere, std::uint32_t( 0 ) );
+    } );
+
+    registry.add( "G3.8 two redefinitions, two undos, back where it started", []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        openDefinition( rig, "colour/1" );
+        deleteSourceLine( rig, 2 );
+        rig.press( "F3" );
+        deleteSourceLine( rig, 1 );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK_EQ( rig.model().worldUndo().entries.size(), std::size_t( 2 ) );
+
+        rig.press( "C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+        rig.press( "C-z" );
+        UT_CHECK_EQ( askColours( rig ).size(), std::size_t( 3 ) );
+
+        rig.press( "C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "nothing to undo" ),
+                      "message: " << rig.model().message() );
+    } );
+
+    registry.add( "G3.8 a predicate the edit added is taken away again", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        rig.press( "End" );
+        rig.press( "Enter" );
+        rig.type( "shade( dark );" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 1 ) );
+
+        rig.press( "C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    registry.add( "G3.8 an entry whose text ran a query is marked, and undo "
+                  "stops at it", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "colour( green );" );
+        openDefinition( rig, "colour/1" );
+        deleteSourceLine( rig, 1 );
+        rig.press( "End" );
+        rig.type( " query { print( \"rung\" ); }" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "cannot be undone" ),
+                      "F3 did not say so: " << rig.model().message() );
+
+        const WorldUndoState& undo = rig.model().worldUndo();
+        UT_CHECK_EQ( undo.entries.size(), std::size_t( 1 ) );
+        if ( !undo.entries.empty() ) {
+            UT_CHECK( !undo.entries.back().undoable );
+            UT_CHECK_MSG( mentions( undo.entries.back().reason, "query" ),
+                          "reason: " << undo.entries.back().reason );
+        }
+        rig.press( "C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "cannot undo" ),
+                      "message: " << rig.model().message() );
+        /* Not half-applied: the redefinition stands, whole. */
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK_EQ( undo.entries.size(), std::size_t( 1 ) );
+    } );
+
+    registry.add( "G3.8 a query that changes the world marks what came before",
+                  []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        openDefinition( rig, "colour/1" );
+        deleteSourceLine( rig, 1 );
+        rig.press( "F3" );
+
+        /* An undo now would silently retract the asserted fact as well. */
+        rig.focus( PanelKind::Transcript );
+        rig.submit( "assert( colour( pink ) )" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+
+        rig.press( "C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "cannot undo" ),
+                      "message: " << rig.model().message() );
+        UT_CHECK_EQ( askColours( rig ).size(), std::size_t( 3 ) );
+    } );
+
+    registry.add( "G3.8 a define at the prompt marks only the entries it touches",
+                  []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        openDefinition( rig, "colour/1" );
+        deleteSourceLine( rig, 1 );
+        rig.press( "F3" );
+
+        /* Another predicate: the entry is still sound. */
+        rig.focus( PanelKind::Transcript );
+        rig.submit( "size( big );" );
+        UT_CHECK( !rig.model().worldUndo().entries.empty()
+                  && rig.model().worldUndo().entries.back().undoable );
+
+        /* The same predicate: undo would wipe pink without a word. */
+        rig.submit( "colour( pink );" );
+        UT_CHECK( !rig.model().worldUndo().entries.empty()
+                  && !rig.model().worldUndo().entries.back().undoable );
+        rig.press( "C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "size", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    registry.add( "G3.8 a predicate with clauses in two places is marked", []() {
+        /*
+         * ReplacePredicates retires the key in EVERY module; the Source
+         * panel showed only one module's text, so an undo could not put
+         * the other module's clauses back.
+         */
+        Rig rig( "browse", 120, 40 );
+        us::Origin module;
+        module.kind = us::Origin::Kind::Module;
+        module.file = "lib/colours.ufy";
+        rig.bridge().session().define( "colour( red );\n", module,
+                                       us::OverwritePolicy::Append );
+        rig.settle();
+        rig.submit( "colour( green );" );
+        openDefinition( rig, "colour/1" );
+        rig.press( "F3" );
+        const WorldUndoState& undo = rig.model().worldUndo();
+        UT_CHECK_EQ( undo.entries.size(), std::size_t( 1 ) );
+        if ( !undo.entries.empty() ) {
+            UT_CHECK( !undo.entries.back().undoable );
+        }
+    } );
+
+    registry.add( "G3.8 the stack holds a hundred, and drops the oldest", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        for ( int i = 0; i < 101; ++i ) { rig.press( "F3" ); }
+        UT_CHECK_EQ( rig.model().worldUndo().entries.size(), WorldUndoState::kDepth );
+        for ( std::size_t i = 0; i < WorldUndoState::kDepth; ++i ) { rig.press( "C-z" ); }
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        rig.press( "C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "nothing to undo" ),
+                      "message: " << rig.model().message() );
     } );
 
     return registry.run( "lens session: the transcript and results against a "

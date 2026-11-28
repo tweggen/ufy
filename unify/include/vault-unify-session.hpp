@@ -417,6 +417,12 @@ struct Defined {
      * separate events: a bad `define` must produce both, never one alone.
      */
     std::uint32_t             errorCount = 0;
+    /**
+     * How many top-level `query { ... }` blocks the text ran. Lens G3.8:
+     * a world undo can take clauses back but not what a query did, so an
+     * undo entry for a define that ran one must say it cannot be undone.
+     */
+    std::uint32_t             queriesRun = 0;
 };
 
 struct Listing {

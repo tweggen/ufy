@@ -199,6 +199,27 @@ int main()
         }
     } );
 
+    registry.add( "a first clause under a comment is on its own line", []() {
+        // Found by lens G3.8: the line counter started at 1 and only moved
+        // after a clause, so a segment opening with a comment or blank
+        // lines filed its first clause on line 1. The comment must still
+        // be the clause's text (E5): the probe that finds the line may not
+        // consume it.
+        Fixture f;
+        f.load( "// the colours\n"
+                "\n"
+                "colour( red );\n"
+                "colour( green );\n" );
+        const std::vector<vault::unify::ClauseOrigin> colour = f.origins( "colour" );
+        UT_CHECK_EQ( colour.size(), std::size_t( 2 ) );
+        if( colour.size() == 2 ) {
+            UT_CHECK_EQ( colour[0].line, uint64_t( 3 ) );
+            UT_CHECK_EQ( colour[1].line, uint64_t( 4 ) );
+            UT_CHECK_EQ( colour[0].sourceText,
+                         std::string( "// the colours\n\ncolour( red );" ) );
+        }
+    } );
+
     registry.add( "E5 builtins have no text", []() {
         Fixture f;
         for( const vault::unify::ClauseOrigin& o : f.origins( "print" ) ) {

@@ -119,6 +119,12 @@ struct SourceDefinition {
     bool             set = false;
     us::PredicateKey key;
     std::vector<std::string> lines;
+    /**
+     * The definition as the core holds it -- what the engine sent, or what
+     * F3 last had accepted. Not `lines`, which are the user's edit: an undo
+     * has to put back what WAS there (G3.8).
+     */
+    std::string      text;
     us::Origin       origin;
     std::uint32_t    clauses = 0;
 

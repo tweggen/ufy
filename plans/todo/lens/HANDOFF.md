@@ -73,18 +73,14 @@ Bindings now cross the boundary as trees rather than as strings.
 
 ### What is next, in the order I would do it
 
-1. **The rest of G3.** Done: G3.1–G3.5 and H, on engine items E3 and E5.
-   Open, in the order I would take them:
-   - **G3.7**: the baseline is measured (ACCEPTANCE.md, 2026-11-28) --
-     1,000 redefinitions of a 10-clause predicate take queries from 0.04
-     to 0.2 ms and memory from 5.2 to 11.5 MB, linearly. The bound is not
-     agreed; it is the maintainer's call, and it decides whether ROADMAP
-     Phase 3 indexing (or compacting tombstones) becomes mandatory.
-   - **G3.8** (world undo). `retirePredicate` and `retireAppendedSince`
-     are its raw material: undoing a replacement means retiring the new
-     clauses and re-appending the old text, which E5 now keeps.
+1. **The rest of G3.** Done: G3.1–G3.5, G3.8 and H, on engine items E3
+   and E5. G3.7's bounds are agreed and the gate deliberately deferred
+   (see section 5). Open:
    - **G3.6**, the editor, the largest single item in the plan
      (UI.md §3.1). The Source panel's line editor is where it starts.
+     World undo (G3.8) already owns `C-z`; the editor's text undo will
+     have to share it in the Source panel -- decide which one a `C-z`
+     there means before writing either binding again.
 
 Everything else — G4, G6–G9, engine items E3, E5, E6, E9, E11, E12, E13,
 E15 — is untouched. **E9 (world reset) and E12 (staged parse and commit)
