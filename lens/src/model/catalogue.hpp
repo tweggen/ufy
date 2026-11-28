@@ -19,6 +19,7 @@
  * group is read off it.
  */
 
+#include "editor.hpp"
 #include "vault-unify-session.hpp"
 
 #include <cstdint>
@@ -118,13 +119,21 @@ inline int catalogueListRows( int innerHeight, const CatalogueState& catalogue )
 struct SourceDefinition {
     bool             set = false;
     us::PredicateKey key;
-    std::vector<std::string> lines;
+
+    /** The definition being edited (G3.6). */
+    EditBuffer       editor;
+    std::vector<std::string> lines() const { return editor.lines(); }
+
     /**
      * The definition as the core holds it -- what the engine sent, or what
-     * F3 last had accepted. Not `lines`, which are the user's edit: an undo
-     * has to put back what WAS there (G3.8).
+     * F3 last had accepted. Not the editor's text, which is the user's
+     * edit: a world undo has to put back what WAS there (G3.8).
      */
     std::string      text;
+
+    /** The editor's text when it last agreed with the core; `dirty` is
+     * "differs from this", so typing a change and undoing it is clean. */
+    std::string      baseline;
     us::Origin       origin;
     std::uint32_t    clauses = 0;
 
@@ -132,8 +141,6 @@ struct SourceDefinition {
     bool             pending = false;
     us::PredicateKey pendingKey;
 
-    int cursor = 0;          //!< the line being edited
-    std::size_t column = 0;  //!< in BYTES, as TranscriptState::cursor is
     int top = 0;
 
     /** G3.3: the text differs from what the engine last sent. */

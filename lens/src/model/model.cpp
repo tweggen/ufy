@@ -872,6 +872,7 @@ void Model::foldResults( const us::Event& event )
                    << "; the old definition stands";
             } else {
                 d.dirty = false;
+                d.baseline = d.editor.text();
                 os << " redefined";
                 /* G3.8: said when it happens, not only when C-z finds out. */
                 if( !m_undo.entries.empty() && !m_undo.entries.back().undoable
@@ -950,20 +951,12 @@ void Model::foldResults( const us::Event& event )
         d.key = text->key;
         d.origin = text->origin;
         d.text = text->text;
-        d.lines.clear();
-        std::string line;
-        for( std::size_t i = 0; i < text->text.size(); ++i ) {
-            if( text->text[i] == '\n' ) {
-                d.lines.push_back( line );
-                line.clear();
-            } else {
-                line += text->text[i];
-            }
-        }
-        if( !line.empty() ) { d.lines.push_back( line ); }
+        /* The core ends every clause with a newline; the last is not a line. */
+        std::string shown = text->text;
+        if( !shown.empty() && shown.back() == '\n' ) { shown.pop_back(); }
+        d.editor.setText( shown );
+        d.baseline = shown;
         d.clauses = clausesOf( m_catalogue, d.key );
-        d.cursor = 0;
-        d.column = 0;
         d.top = 0;
         d.dirty = false;
         d.redefinePending = false;
@@ -1231,13 +1224,13 @@ ScrollView Model::observeFocusedScroll( bool& out_valid ) const
         return view;
     }
     case PanelKind::Source:
-        if( m_sourceShows != SourceShows::Definition || m_definition.lines.empty() ) {
+        if( m_sourceShows != SourceShows::Definition || !m_definition.set ) {
             break;
         }
-        view.cursorLine = m_definition.cursor;
+        view.cursorLine = (int) m_definition.editor.pointLine();
         view.topLine = m_definition.top;
         view.viewportRows = sourceTextRows( inner.h );
-        view.totalLines = (int) m_definition.lines.size();
+        view.totalLines = (int) m_definition.editor.lineCount();
         out_valid = view.viewportRows > 0;
         return view;
     case PanelKind::Placeholder:
@@ -1829,7 +1822,7 @@ void followCursor( Model& model, Buffer& buffer )
     }
     case PanelKind::Source: {
         SourceDefinition& d = model.sourceDefinition();
-        d.top = ensureVisible( d.cursor, (int) d.lines.size(),
+        d.top = ensureVisible( (int) d.editor.pointLine(), (int) d.editor.lineCount(),
                                sourceTextRows( inner.h ), d.top );
         return;
     }
@@ -2521,40 +2514,32 @@ std::vector<CommandRequest> foldCatalogue( Model& model, const Key& key )
     return requests;
 }
 
-/** Byte offset of the codepoint before `at` in a UTF-8 string. */
-std::size_t previousCodepoint( const std::string& text, std::size_t at )
-{
-    if( at == 0 ) { return 0; }
-    std::size_t i = at - 1;
-    while( i > 0 && ( (unsigned char) text[i] & 0xC0 ) == 0x80 ) { --i; }
-    return i;
-}
-
-/** Byte offset of the codepoint after `at`. */
-std::size_t nextCodepoint( const std::string& text, std::size_t at )
-{
-    if( at >= text.size() ) { return text.size(); }
-    std::size_t i = at + 1;
-    while( i < text.size() && ( (unsigned char) text[i] & 0xC0 ) == 0x80 ) { ++i; }
-    return i;
-}
-
 /**
- * G3.3: the Source panel's definition, edited in place.
+ * G3.3 and G3.6: the Source panel's definition, edited in place.
  *
- * A line editor over the definition's lines -- insert, delete, split and
- * join, by codepoint -- which is what editing one definition needs. It is
- * NOT the editor of UI.md section 3.1: no undo, no kill ring, no
- * selection. Those, and the property test that gates them, are G3.6.
+ * The keys only; the editing is EditBuffer's (editor.hpp), which the
+ * property test holds to never losing text. Undo and redo are commands
+ * (`edit.undo` on C-z, `edit.redo` on M-z) because the keymap sees them
+ * first; everything else unbound reaches here.
  */
+/** The Source panel has the keyboard, on a definition's text (not the selector). */
+bool sourceEditorFocused( const Model& model )
+{
+    const Buffer* focused = model.focusedBuffer();
+    return focused && focused->kind == PanelKind::Source
+        && model.sourceShows() == Model::SourceShows::Definition
+        && model.sourceDefinition().set
+        && !model.sourceDefinition().selectorFocused;
+}
+
+
 std::vector<CommandRequest> foldSource( Model& model, const Key& key )
 {
     if( model.sourceShows() != Model::SourceShows::Definition ) {
         return std::vector<CommandRequest>();
     }
     SourceDefinition& d = model.sourceDefinition();
-    if( d.lines.empty() ) { d.lines.push_back( std::string() ); }
-    const int total = (int) d.lines.size();
+    EditBuffer& e = d.editor;
     const Rect inner = model.innerRectOf( model.layout().focused() );
     const int page = std::max( 1, sourceTextRows( inner.h ) );
 
@@ -2569,96 +2554,49 @@ std::vector<CommandRequest> foldSource( Model& model, const Key& key )
         return std::vector<CommandRequest>();
     }
 
-    if( d.cursor < 0 ) { d.cursor = 0; }
-    if( d.cursor >= total ) { d.cursor = total - 1; }
-    std::string& line = d.lines[ (std::size_t) d.cursor ];
-    if( d.column > line.size() ) { d.column = line.size(); }
-
     switch( key.code ) {
     case Key::Code::Up:
-        if( d.cursor == 0 ) { d.selectorFocused = true; }
-        else                { --d.cursor; }
+        if( key.ctrl )                   { e.moveParagraphUp(); }
+        else if( e.pointLine() == 0 )    { d.selectorFocused = true; }
+        else                             { e.moveUp(); }
         break;
     case Key::Code::Down:
-        if( d.cursor + 1 < total ) { ++d.cursor; }
+        if( key.ctrl ) { e.moveParagraphDown(); } else { e.moveDown(); }
         break;
     case Key::Code::PageUp:
-        d.cursor = std::max( 0, d.cursor - page );
+        for( int i = 0; i < page; ++i ) { e.moveUp(); }
         break;
     case Key::Code::PageDown:
-        d.cursor = std::min( total - 1, d.cursor + page );
+        for( int i = 0; i < page; ++i ) { e.moveDown(); }
         break;
     case Key::Code::Left:
-        if( d.column > 0 ) {
-            d.column = previousCodepoint( line, d.column );
-        } else if( d.cursor > 0 ) {
-            --d.cursor;
-            d.column = d.lines[ (std::size_t) d.cursor ].size();
-        }
-        return std::vector<CommandRequest>();
+        if( key.ctrl ) { e.moveWordLeft(); } else { e.moveLeft(); }
+        break;
     case Key::Code::Right:
-        if( d.column < line.size() ) {
-            d.column = nextCodepoint( line, d.column );
-        } else if( d.cursor + 1 < total ) {
-            ++d.cursor;
-            d.column = 0;
-        }
-        return std::vector<CommandRequest>();
+        if( key.ctrl ) { e.moveWordRight(); } else { e.moveRight(); }
+        break;
     case Key::Code::Home:
-        d.column = 0;
-        return std::vector<CommandRequest>();
+        if( key.ctrl ) { e.moveBufferStart(); } else { e.moveLineStart(); }
+        break;
     case Key::Code::End:
-        d.column = line.size();
-        return std::vector<CommandRequest>();
-    case Key::Code::Enter: {
-        const std::string rest = line.substr( d.column );
-        line.erase( d.column );
-        d.lines.insert( d.lines.begin() + d.cursor + 1, rest );
-        ++d.cursor;
-        d.column = 0;
-        d.dirty = true;
-        return std::vector<CommandRequest>();
-    }
-    case Key::Code::Backspace:
-        if( d.column > 0 ) {
-            const std::size_t from = previousCodepoint( line, d.column );
-            line.erase( from, d.column - from );
-            d.column = from;
-            d.dirty = true;
-        } else if( d.cursor > 0 ) {
-            std::string& above = d.lines[ (std::size_t)( d.cursor - 1 ) ];
-            d.column = above.size();
-            above += line;
-            d.lines.erase( d.lines.begin() + d.cursor );
-            --d.cursor;
-            d.dirty = true;
-        }
-        return std::vector<CommandRequest>();
-    case Key::Code::Delete:
-        if( d.column < line.size() ) {
-            line.erase( d.column, nextCodepoint( line, d.column ) - d.column );
-            d.dirty = true;
-        } else if( d.cursor + 1 < total ) {
-            line += d.lines[ (std::size_t)( d.cursor + 1 ) ];
-            d.lines.erase( d.lines.begin() + d.cursor + 1 );
-            d.dirty = true;
-        }
-        return std::vector<CommandRequest>();
+        if( key.ctrl ) { e.moveBufferEnd(); } else { e.moveLineEnd(); }
+        break;
+    case Key::Code::Enter:     e.insert( "\n" ); break;
+    case Key::Code::Backspace: e.backspace(); break;
+    case Key::Code::Delete:    e.deleteForward(); break;
     case Key::Code::Char:
-        if( !key.ctrl && !key.alt && key.ch >= 0x20 ) {
-            const std::string encoded = encodeUtf8( key.ch );
-            line.insert( d.column, encoded );
-            d.column += encoded.size();
-            d.dirty = true;
+        if( key.ctrl && !key.alt && key.ch == U'k' ) {
+            e.killLine();
+        } else if( key.ctrl && !key.alt && key.ch == U'y' ) {
+            if( !e.yank() ) { model.setMessage( "nothing to yank: C-k kills a line first" ); }
+        } else if( !key.ctrl && !key.alt && key.ch >= 0x20 ) {
+            e.insert( encodeUtf8( key.ch ) );
         }
-        return std::vector<CommandRequest>();
+        break;
     default:
-        return std::vector<CommandRequest>();
+        break;
     }
-
-    /* A line move keeps the column where it can. */
-    const std::string& now = d.lines[ (std::size_t) d.cursor ];
-    if( d.column > now.size() ) { d.column = now.size(); }
+    d.dirty = e.text() != d.baseline;
     return std::vector<CommandRequest>();
 }
 
@@ -3182,10 +3120,7 @@ void registerShellCommands( Model& model )
                        SourceDefinition& d = m.sourceDefinition();
                        CommandRequest request;
                        request.kind = "redefine";
-                       for( std::size_t i = 0; i < d.lines.size(); ++i ) {
-                           request.text += d.lines[i];
-                           request.text += "\n";
-                       }
+                       request.text = d.editor.text() + "\n";
                        request.index = (std::uint64_t) d.policy;
                        d.redefinePending = true;
                        m.captureRedefinition( request.text );
@@ -3196,6 +3131,43 @@ void registerShellCommands( Model& model )
                        std::vector<CommandRequest> requests;
                        requests.push_back( request );
                        return requests;
+                   } ) );
+
+    table.add( Command( "edit.undo", "Undo",
+                        "In the Source panel, take back the last edit to the "
+                        "text: a burst of typing, a deletion, a kill or a "
+                        "yank. Anywhere else, undo the last change to the "
+                        "world, as C-x C-z does everywhere." )
+                   .category( "Edit" )
+                   .helpTopic( "source" )
+                   .onRun( []( Model& m ) {
+                       if( !sourceEditorFocused( m ) ) {
+                           return m.beginUndo();
+                       }
+                       SourceDefinition& d = m.sourceDefinition();
+                       if( !d.editor.undo() ) {
+                           m.setMessage( "no edit to undo here -- C-x C-z undoes the world" );
+                       }
+                       d.dirty = d.editor.text() != d.baseline;
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "edit.redo", "Redo",
+                        "In the Source panel, put back the edit C-z took "
+                        "away. A new edit forgets what could be redone." )
+                   .category( "Edit" )
+                   .helpTopic( "source" )
+                   .onRun( []( Model& m ) {
+                       if( !sourceEditorFocused( m ) ) {
+                           m.setMessage( "redo is for the Source panel's text" );
+                           return std::vector<CommandRequest>();
+                       }
+                       SourceDefinition& d = m.sourceDefinition();
+                       if( !d.editor.redo() ) {
+                           m.setMessage( "nothing to redo" );
+                       }
+                       d.dirty = d.editor.text() != d.baseline;
+                       return std::vector<CommandRequest>();
                    } ) );
 
     table.add( Command( "world.undo", "Undo world change",

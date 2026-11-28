@@ -299,7 +299,9 @@ Keymap defaultKeymap()
         { "F1",     "help.contextual" },
         { "F5",     "transcript.rerun" },
         { "F3",     "source.redefine" },
-        { "C-z",    "world.undo" },
+        { "C-z",    "edit.undo" },     // the text in Source; the world elsewhere
+        { "M-z",    "edit.redo" },
+        { "C-x C-z","world.undo" },    // the world, from anywhere
         { "F10",    "menu.open" },
         { "M-x",    "command.palette" },
         { "C-g",    "app.abort" },

@@ -741,20 +741,21 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
     }
 
     const int rows = sourceTextRows( inner.h );
-    const int total = (int) d.lines.size();
-    const int top = ensureVisible( d.cursor, total, rows, d.top );
+    const int total = (int) d.editor.lineCount();
+    const int cursorLine = (int) d.editor.pointLine();
+    const int top = ensureVisible( cursorLine, total, rows, d.top );
     const bool editing = focused && !d.selectorFocused;
     for( int row = 0; row < rows; ++row ) {
         const int index = top + row;
         if( index >= total ) { break; }
-        const std::string& line = d.lines[ (std::size_t) index ];
+        const std::string line = d.editor.line( (std::size_t) index );
         const int y = inner.y + 2 + row;
-        if( !editing || index != d.cursor ) {
+        if( !editing || index != cursorLine ) {
             grid.drawText( inner.x, y, line, inner.w, Attr() );
             continue;
         }
         /* The editing line: a block cursor at the column, as the prompt has. */
-        const std::size_t column = std::min( d.column, line.size() );
+        const std::size_t column = std::min( d.editor.pointColumn(), line.size() );
         int at = grid.drawText( inner.x, y, line.substr( 0, column ), inner.w, Attr() );
         Attr cursor;
         cursor.reverse = true;
