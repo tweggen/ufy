@@ -134,6 +134,13 @@ struct SessionDriver {
     us::PredicateKey   goodDefineKey;
 
     /**
+     * Text that defines goodDefineKey AND holds one top-level
+     * `query { ... }` block. Lens G3.8 needs to know a define ran a query,
+     * because what a query did cannot be undone by retracting clauses.
+     */
+    std::string        queryDefineText;
+
+    /**
      * Optional capabilities of the harness itself, as opposed to the core.
      * A subject that cannot drop its own connection skips the resume case
      * rather than pretending to test it -- and says so in the run output.

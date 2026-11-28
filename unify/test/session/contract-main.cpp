@@ -185,6 +185,7 @@ SessionDriver makeFakeDriver( FakeSession::Policy policy )
     }
 
     d.goodDefineText = "colour( red ).";
+    d.queryDefineText = "colour( red ). query { colour( $x ) }";
     d.goodDefineKey.name = "colour";
     d.goodDefineKey.arity = 0;   /* the fake does not parse arity; see define() */
     d.goodDefineKey.module = us::kNoModule;
@@ -470,6 +471,7 @@ SessionDriver makeLocalDriver()
 
     d.badDefineText = "this is not a program";
     d.goodDefineText = "colour( red );\n";
+    d.queryDefineText = "colour( red );\nquery { colour( $x ); }\n";
     d.goodDefineKey.name = "colour";
     d.goodDefineKey.arity = 1;
     d.goodDefineKey.module = 1;   /* the session's own pseudo-module */

@@ -109,7 +109,7 @@ rather than a proxy-private trick (§5).
 
 | Request | Serves | Why it is not something else |
 | --- | --- | --- |
-| `define` | (b) insert, and all editing | The single ingestion path. A transcript line, a file, an edited predicate and an `insert` are one operation with different `Origin`/`OverwritePolicy`; collapsing them is most of what keeps the API small |
+| `define` | (b) insert, and all editing | The single ingestion path. A transcript line, a file, an edited predicate and an `insert` are one operation with different `Origin`/`OverwritePolicy`; collapsing them is most of what keeps the API small. *(2026-11-28, lens G3.8: a `Module` origin that names a `file` is honoured -- the clauses land in that file's module, the first at `origin.line` -- so a world undo can put a module's predicate back where it came from.)* |
 | `undefine` | editing, `ReplacePredicates` | "Define nothing for this key" cannot express deletion. Engine item **E3** (predicate-scoped retract) — done 2026-11-28 |
 | `listing` | browser | Catalogue *metadata* only. The browser shows thousands of keys and the source of none of them |
 | `source` | source panel | One definition's text is a rarer, larger payload than `listing`. Splitting them is the difference between a browser that opens instantly over a socket and one that does not. Since engine item E5 (2026-11-28) the text is what the user typed, per clause, and parses back |
@@ -195,7 +195,10 @@ struct Failed     { RequestId req; std::string reason; bool fatal; };
 struct Defined    { RequestId req; ModuleId module;
                     std::vector<PredicateKey> added, replaced, removed;
                     std::vector<uint32_t> replacedClauses;  // parallel to replaced
-                    uint32_t errorCount; };
+                    uint32_t errorCount;
+                    uint32_t queriesRun; };  // top-level query blocks the text ran
+                                             // (2026-11-28, lens G3.8: what a query
+                                             // did cannot be undone by retraction)
 struct Listing    { RequestId req; std::vector<CatalogueEntry> entries; bool more; };
 struct SourceText { RequestId req; PredicateKey key; std::string text; Origin origin; };
 

@@ -254,7 +254,20 @@ int RuntimeContext::parseExecuteSegment(
         prologContext.setFileDebugInfo( pFileDebugInfo );
     }
 
+    // The line the next event starts on. After each event the parser's
+    // post-skip has already stepped over blank lines and comments, so the
+    // position it leaves is exact; before the FIRST event nothing has
+    // skipped yet, so it is probed on a copy -- advancing the real iterator
+    // would cut a comment above the first clause out of its kept text (E5).
+    // Without the probe a segment that opens with a comment, or with blank
+    // lines (a define given a module origin's line, lens G3.8), puts its
+    // first clause on line 1.
     int lastStartLine = 1;
+    {
+        ParseIterator itProbe( itPosLine );
+        boost::spirit::qi::skip_over( itProbe, itPosLineEnd, ufySkipper );
+        lastStartLine = (int) itProbe.position();
+    }
     int errorCount = 0;
 
     // Engine item E5: what the previous event's post-skip consumed that
@@ -349,6 +362,7 @@ int RuntimeContext::parseExecuteSegment(
                     lastStartLine,
                     pGoal->toString().c_str() );
                 jobSolve->startJob( m_pEngine );
+                ++m_nQueriesLaunched;
                 m_pEngine->addJob( boost::shared_ptr<vault::unify::Job>( jobSolve ) );
                 clauseContext.reset();
             }

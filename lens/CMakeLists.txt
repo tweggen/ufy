@@ -150,6 +150,7 @@ add_library(lens-model STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/cell-grid.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/help-content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/results.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/undo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/transcript.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/text-wrap.cpp"
 )

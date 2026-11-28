@@ -484,6 +484,14 @@ not be filed under Phase 4 tooling.
       comment the parser's post-skip consumed after one clause is handed to
       the next (a same-line comment stays), with string literals stepped
       over. Synthesized and asserted clauses have no text of their own.
+      *(2026-11-28, found by lens G3.8: the parser filed a segment's
+      FIRST clause on line 1 whenever comments or blank lines came before
+      it -- the line counter only moved after a clause. It now probes the
+      first clause's line on a copy of the iterator, so the comment above
+      it still belongs to its kept text. Also new for G3.8, at the session
+      boundary: `Defined::queriesRun`, from
+      `RuntimeContext::queriesLaunched()`, and `define` honouring a
+      module origin's file and line.)*
 - [ ] **E6, E9, E11, E12, E13, E15** — not started. (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through

@@ -12,7 +12,7 @@ by gates whose criteria are executable.
 > | **G1** Shell | **CLOSED** 2026-09-07 | tiling, four layouts, degradation, `--script`, commands, help, palette |
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
-> | **G3** Browser | **PARTIAL** | G3.1–G3.5 and H done; G3.6 (the editor) and G3.8 (world undo) open; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
+> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) open; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G4, G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E7, E10, E14, E16** are done; **E6,
@@ -275,7 +275,8 @@ Three harnesses, all in the repo's established golden style
 > editor. Both items are recorded in `unify/ROADMAP.md`.
 >
 > Open: G3.6 (the editor proper — the Source panel is a line editor for
-> now, with no undo) and G3.8 (world undo). G3.7: see the note below.
+> now, with no text undo). G3.7: see the note below. G3.8: done, see the
+> note after G3.7's.
 >
 > **2026-11-28 — G3.7: bounds agreed, gate deferred.** The maintainer
 > chose B1–B3 (in the table) and, in the same breath, chose not to make
@@ -312,6 +313,57 @@ Three harnesses, all in the repo's established golden style
 > it out of B3 rather than charging it to the edits. Recorded against
 > engine item E9 in `unify/ROADMAP.md`.
 >
+> **2026-11-28 — G3.8 passes.** `C-z` (or `M-x world.undo`) takes back
+> the newest F3. lens keeps the stack (UI.md §8), and every inverse is an
+> ordinary Session request: `define( old text, old origin,
+> ReplacePredicates )` for the redefined predicate, `undefine` for one the
+> edit added. So it needs nothing a different core would not also give,
+> and nothing of the clause store's tombstones — which matters given
+> G3.7's deferral. Nine cases in `lens-session-test`, against the real
+> engine: trial order restored (asked of the engine, red–green–blue);
+> a module's predicate back in its module, file and line; two
+> redefinitions undone in turn; an added predicate taken away; the stack
+> bounded at 100 with the oldest dropped. Marked, with the reason, and
+> undo STOPS at the mark rather than skipping past it: a text that ran a
+> query; a query that changed the world afterwards; a define at the
+> prompt of the same predicate (one of another predicate does not mark —
+> also tested); a predicate with clauses in a second module. Thirteen
+> mutations, one per mechanism, each caught by its case.
+>
+> How "an entry spanning a query side effect" is read, since the
+> criterion does not say: an entry is marked if its OWN text ran a query
+> (`Defined::queriesRun`, new), or if the world changed after it in a way
+> lens's own requests do not account for. The second is seen through
+> invariant 5 — every event carries the world generation — so a runtime
+> `assert` is caught although nothing names it. A query that only prints
+> after an entry does not mark it: undoing the redefinition does not
+> claim to un-print anything, and it was not the redefinition that
+> printed.
+>
+> Engine and boundary work it needed, each with a failing case first:
+> `Defined::queriesRun` (contract suite, all three subjects); `define`
+> honouring a `Module` origin's file and line (contract suite; it lands
+> in that module via the world's file-to-module map); and the parser's
+> first-clause line — a segment opening with a comment or blank lines
+> filed its first clause on line 1, in any module file, until now
+> (`unify-engine-source-retention`).
+>
+> Found on the way, fixed: a runtime `assert` or `retract` never
+> refreshed the Catalogue, because only `define`/`undefine` emit
+> `WorldChanged` (a G3.4 gap: "refresh on every world change"). lens now
+> also refreshes when the generation moves without a request of its own.
+>
+> Not done, and not claimed: redo; an undo history panel (UI.md §8 puts
+> it in the Image panel, G4); undo of a line typed at the prompt (it marks
+> entries instead). Known imprecisions: a restored module predicate's
+> first clause gets its old line, later clauses keep their distance from
+> it as the kept text has it, which is the original only if no blank
+> lines separated them; and a query that changes the world while one of
+> lens's own world requests is still unanswered is credited to lens — a
+> single FIFO core makes that window empty today, a concurrent one would
+> not. `C-z` is bound globally; when G3.6 brings text undo to the Source
+> panel the two will need to be told apart there.
+>
 > One mechanism came with it that later panels will reuse. A session
 > event can now ask for something: `Model::takeRequests()` holds what
 > `foldSession` decided, and every loop that folds events issues it. That
@@ -326,7 +378,7 @@ Three harnesses, all in the repo's established golden style
 | G3.5 **[done]** | Filter-as-you-type over a catalogue of 5,000 keys stays within the frame budget. *(2026-11-28: the budget is 50 ms, the interactive loop's poll interval, measured as the WORST keystroke of fold plus a full render. The first implementation took 51 ms and failed: it re-sorted every key on each of the several calls a keystroke makes. Sorting once per listing brought it to 20 ms. Asserted only in optimised builds; an unoptimised or sanitizer build skips the timing check and says so, since it would measure the build. A filter searches the stubs too, because it is how you find a builtin.)* |
 | G3.6 | **Editor.** A property test applying 10,000 random edit operations (insert, delete, kill, yank, undo, redo) never corrupts the buffer and always round-trips to the same text under full undo. A width corpus of CJK and combining-mark clause heads renders with correct column alignment. Completion offers catalogue predicates, builtins and in-scope variables. |
 | G3.7 | **Growth under redefinition.** Redefining one predicate under `ReplacePredicates` 1,000 and 10,000 times keeps, against the same world before the first edit: **(B1)** a query on an *unrelated* predicate within 1.5× its starting time; **(B2)** a query on the *redefined* predicate within 2× its starting time; **(B3)** resident memory within the starting figure plus what an undo history of 100 redefinitions may hold (1 KB a clause) plus 1 MB of slack — memory follows the undo depth, not the number of edits. Measured through `Session` only, by `unify-growth-bench` (`unify/test/session/growth-bench.cpp`), so the bounds describe behaviour, not mechanism, and hold for whatever core sits behind the boundary. *(Bounds agreed 2026-11-28; gate **deferred**, see the note below. The bench reports and does not fail the build; `--enforce` makes it fail, for the day the gate is meant to pass.)* |
-| G3.8 | **World undo.** `Ctrl-z` after a `ReplacePredicates` redefinition restores the previous clauses in their original trial order; an entry spanning a query side effect is marked non-undoable rather than silently half-applied. |
+| G3.8 | **World undo.** `Ctrl-z` after a `ReplacePredicates` redefinition restores the previous clauses in their original trial order; an entry spanning a query side effect is marked non-undoable rather than silently half-applied. *(Passed 2026-11-28 — `lens-session-test`, nine G3.8 cases against the real engine; how "spanning" is read is in the dated note above.)* |
 | **H** **[done]** | Help topics for the browser and for the three overwrite policies exist and are reachable by `F1` from the source panel with the policy selector focused. *(2026-11-28: topics `catalogue`, `source` and `overwrite-policies`. The selector is a line of its own under the Source panel's header, reached with Up from the first line. Left and Right change the policy, and F1 there opens the policies page; F1 in the text opens `source`. Fail is explained as refused until engine item E12, which is what the core does.)* |
 
 ## G4 — Image

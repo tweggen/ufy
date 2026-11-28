@@ -428,6 +428,73 @@ void registerContractSuite( Registry& registry,
         } );
 
     registry.add(
+        name( "G3.8 a define says how many queries its text ran" ),
+        [ factory ]() {
+            /*
+             * Undo can take back clauses; it cannot take back what a query
+             * printed, asserted or sent. So a front end has to know that a
+             * define ran one -- and a count, not a flag, so the case can
+             * tell "ran its query" from "ran something".
+             */
+            SessionDriver d = factory();
+            Recorder rec;
+            d.session->subscribe( rec, 0 );
+            us::Origin origin;
+            origin.kind = us::Origin::Kind::Transcript;
+
+            d.session->define( d.goodDefineText, origin, us::OverwritePolicy::Append );
+            d.settle();
+            d.session->define( d.queryDefineText, origin, us::OverwritePolicy::Append );
+            d.settle();
+            rec.checkInvariants();
+
+            const std::vector<us::Defined> defined = rec.all<us::Defined>();
+            UT_CHECK_EQ( defined.size(), std::size_t( 2 ) );
+            if ( defined.size() == 2 ) {
+                UT_CHECK_EQ( defined[ 0 ].queriesRun, std::uint32_t( 0 ) );
+                UT_CHECK_EQ( defined[ 1 ].queriesRun, std::uint32_t( 1 ) );
+            }
+        } );
+
+    registry.add(
+        name( "G3.8 a define with a module origin lands in that module" ),
+        [ factory ]() {
+            /*
+             * Undoing a redefinition of a module's predicate has to put its
+             * clauses back in THAT module -- with its file and its line --
+             * not in the transcript's: an image keeps module text and
+             * transcript text apart (IMAGE-FORMAT.md), so a predicate that
+             * came back as transcript would change what a save writes.
+             */
+            SessionDriver d = factory();
+            Recorder rec;
+            d.session->subscribe( rec, 0 );
+            us::Origin origin;
+            origin.kind = us::Origin::Kind::Module;
+            origin.file = "lib/colours.ufy";
+            origin.line = 7;
+            d.session->define( d.goodDefineText, origin, us::OverwritePolicy::Append );
+            d.settle();
+            rec.clear();
+
+            us::ListingFilter filter;
+            d.session->listing( filter );
+            d.settle();
+            bool found = false;
+            for ( const us::Listing& l : rec.all<us::Listing>() ) {
+                for ( const us::CatalogueEntry& e : l.entries ) {
+                    if ( e.key.name != d.goodDefineKey.name ) { continue; }
+                    found = true;
+                    UT_CHECK_MSG( e.origin.kind == us::Origin::Kind::Module,
+                                  "not a module predicate" );
+                    UT_CHECK_EQ( e.origin.file, std::string( "lib/colours.ufy" ) );
+                    UT_CHECK_EQ( e.origin.line, std::uint32_t( 7 ) );
+                }
+            }
+            UT_CHECK_MSG( found, "the predicate is not listed" );
+        } );
+
+    registry.add(
         name( "E5 source returns the definition as it was typed" ),
         [ factory ]() {
             SessionDriver d = factory();

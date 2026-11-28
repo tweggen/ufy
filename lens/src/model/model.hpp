@@ -32,6 +32,7 @@
 #include "catalogue.hpp"
 #include "help-content.hpp"
 #include "results.hpp"
+#include "undo.hpp"
 #include "transcript.hpp"
 
 #include <functional>
@@ -377,6 +378,8 @@ public:
     CatalogueState&         catalogue()              { return m_catalogue; }
     const SourceDefinition& sourceDefinition() const { return m_definition; }
     SourceDefinition&       sourceDefinition()       { return m_definition; }
+    const WorldUndoState&   worldUndo() const        { return m_undo; }
+    WorldUndoState&         worldUndo()              { return m_undo; }
     std::vector<CatalogueRow> catalogueRows() const
     {
         return lens::catalogueRows( m_catalogue );
@@ -400,6 +403,23 @@ public:
 
     /** Ask for a fresh listing, unless one is already on its way. */
     void refreshCatalogue();
+
+    /**
+     * G3.8. The bridge says which request id a world request got -- a
+     * define, a redefinition, an undo's inverse -- so the answers can be
+     * matched to it exactly, and a world generation lens did not cause can
+     * be told from one it did.
+     */
+    void noteWorldRequest( us::RequestId req, const std::string& kind );
+
+    /**
+     * G3.8: what F3 is about to replace, captured BEFORE it is sent --
+     * after, the old clauses are gone. Called by source.redefine.
+     */
+    void captureRedefinition( const std::string& newText );
+
+    /** G3.8, `world.undo`: the requests that take the newest entry back. */
+    std::vector<CommandRequest> beginUndo();
 
     /* Mutable, as menuBar() is: the panels' folds live outside the class. */
     ResultsState&     results()        { return m_results; }
@@ -467,6 +487,11 @@ private:
     /** The results half of foldSession(): tables, trees, diagnostics. */
     void foldResults( const us::Event& event );
 
+    /** G3.8: the undo stack's half -- attribution and invalidation. */
+    void foldUndo( const us::Event& event );
+    void recordRedefinition( const us::Defined& defined );
+    void finishUndo();
+
     /**
      * The body of fold().
      *
@@ -513,6 +538,7 @@ private:
 
     CatalogueState   m_catalogue;
     SourceDefinition m_definition;
+    WorldUndoState   m_undo;
     SourceShows      m_sourceShows = SourceShows::Nothing;
     std::vector<CommandRequest> m_outbox;
 

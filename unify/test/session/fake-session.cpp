@@ -532,6 +532,12 @@ us::RequestId FakeSession::define( std::string text, us::Origin origin,
     defined.req = req;
     defined.module = origin.module;
 
+    /* The fake does not parse; a query block is the literal "query {". */
+    for ( std::string::size_type at = text.find( "query {" );
+          at != std::string::npos; at = text.find( "query {", at + 1 ) ) {
+        ++defined.queriesRun;
+    }
+
     const auto errors = m_defineErrors.find( text );
     if ( errors != m_defineErrors.end() ) {
         /*

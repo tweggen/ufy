@@ -367,6 +367,11 @@ from the same `@changes` entries the journal already records
 - Not undoable across a `load`. `load` is the one bright line, which is why
   it confirms.
 
+*(2026-11-28: built for F3 -- gate G3.8. The inverses are Session requests
+rather than journal entries, since the journal (G4) does not exist yet;
+the change list in the Image panel waits for G4 too. See ACCEPTANCE.md's
+G3.8 note for exactly what is marked and why.)*
+
 ## 9. Smaller things a real environment needs
 
 Each is small; each is the kind of omission that makes an otherwise good

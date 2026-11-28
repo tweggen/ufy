@@ -201,6 +201,13 @@ private:
     vault::unify::FileDebugInfo* m_pDefineFileDebugInfo;
     Sinks*                       m_pSinks;
 
+    /**
+     * One FileDebugInfo per module file a `define` has named (G3.8), owned
+     * by the world like every other. Session thread only, so unlocked.
+     */
+    std::map<std::string, vault::unify::FileDebugInfo*> m_moduleFileInfos;
+    const vault::unify::FileDebugInfo* moduleFileDebugInfo( const std::string& file );
+
     boost::thread    m_sessionThread;
     boost::thread::id m_sessionThreadId;
 

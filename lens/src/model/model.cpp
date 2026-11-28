@@ -227,6 +227,7 @@ void Model::foldSession( const us::Event& event )
      * has an Inspector and no Transcript, and a fold that returned early for
      * want of a transcript would leave it empty for ever.
      */
+    foldUndo( event );
     foldResults( event );
 
     Buffer* buffer = transcript();
@@ -559,6 +560,295 @@ std::uint32_t clausesOf( const CatalogueState& c, const us::PredicateKey& key )
 } // namespace
 
 
+// ---------------------------------------------------------------------------
+// G3.8: world undo. See undo.hpp for what is undoable and why.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::string keyName( const us::PredicateKey& key )
+{
+    std::ostringstream os;
+    os << key.name << "/" << key.arity;
+    return os.str();
+}
+
+bool touches( const UndoEntry& entry, const std::vector<us::PredicateKey>& keys )
+{
+    for( const us::PredicateKey& k : keys ) {
+        for( const us::PredicateKey& t : entry.touched ) {
+            if( samePredicate( k, t ) ) { return true; }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+
+void Model::noteWorldRequest( us::RequestId req, const std::string& kind )
+{
+    m_undo.outstanding.insert( req );
+    if( kind == "redefine" && m_undo.capture.active
+        && m_undo.capture.req == us::kNoRequest ) {
+        m_undo.capture.req = req;
+    } else if( kind == "undo" ) {
+        m_undo.undoing.insert( req );
+    }
+}
+
+
+void Model::captureRedefinition( const std::string& newText )
+{
+    const SourceDefinition& d = m_definition;
+    UndoCapture& c = m_undo.capture;
+    c = UndoCapture();
+    c.active = true;
+    c.key = d.key;
+    c.oldText = d.text;
+    c.oldOrigin = d.origin;
+    c.newText = newText;
+
+    /*
+     * Known not to be enough before anything is sent. An asserted clause
+     * has no text of its own (the core sends its debug form), and
+     * ReplacePredicates retires the name in EVERY module while the panel
+     * holds one module's text: an undo would bring back what it was shown
+     * and lose the rest.
+     */
+    if( d.origin.kind == us::Origin::Kind::Asserted
+        || d.origin.kind == us::Origin::Kind::Builtin
+        || d.origin.kind == us::Origin::Kind::Synthesized ) {
+        c.reason = keyName( d.key ) + "'s clauses have no text of their own to put back";
+        return;
+    }
+    for( const us::CatalogueEntry& e : m_catalogue.entries ) {
+        if( samePredicate( e.key, d.key ) && e.key.module != d.key.module
+            && e.clauseCount > 0 ) {
+            c.reason = keyName( d.key ) + " also has clauses in "
+                     + catalogueGroupOf( e ) + ", which the Source panel did not show";
+            return;
+        }
+    }
+}
+
+
+void Model::recordRedefinition( const us::Defined& defined )
+{
+    UndoCapture c = m_undo.capture;
+    m_undo.capture = UndoCapture();
+    if( defined.errorCount > 0 && defined.added.empty() && defined.replaced.empty() ) {
+        /* Taken back by the core (E3): nothing happened to undo. */
+        return;
+    }
+    if( defined.added.empty() && defined.replaced.empty() ) {
+        return;
+    }
+
+    UndoEntry entry;
+    entry.key = c.key;
+    entry.label = keyName( c.key ) + " redefined";
+    entry.touched = defined.replaced;
+    entry.touched.insert( entry.touched.end(), defined.added.begin(), defined.added.end() );
+
+    bool restored = false;
+    std::vector<UndoInverse> undefines;
+    for( const us::PredicateKey& k : entry.touched ) {
+        if( samePredicate( k, c.key ) ) {
+            if( !restored ) {
+                UndoInverse inverse;
+                inverse.kind = UndoInverse::Kind::Define;
+                inverse.text = c.oldText;
+                inverse.origin = c.oldOrigin;
+                entry.inverse.push_back( inverse );
+                restored = true;
+            }
+            continue;
+        }
+        /*
+         * Another predicate. New -- the catalogue, not yet refreshed,
+         * still shows the world before this define -- is undone by taking
+         * it away; one that existed had clauses nobody fetched.
+         */
+        if( clausesOf( m_catalogue, k ) == 0 ) {
+            UndoInverse inverse;
+            inverse.kind = UndoInverse::Kind::Undefine;
+            inverse.key = k;
+            undefines.push_back( inverse );
+        } else if( entry.undoable ) {
+            entry.undoable = false;
+            entry.reason = "the edit also redefined " + keyName( k )
+                         + ", whose old clauses lens had not fetched";
+        }
+    }
+    /* Removals first, so the restore is the last thing the core does. */
+    entry.inverse.insert( entry.inverse.begin(), undefines.begin(), undefines.end() );
+
+    if( !c.reason.empty() && entry.undoable ) {
+        entry.undoable = false;
+        entry.reason = c.reason;
+    }
+    if( defined.queriesRun > 0 ) {
+        /* Last, so it is the reason given: it is the one nobody can fix. */
+        entry.undoable = false;
+        entry.reason = "its text ran a query, and what a query did cannot be taken back";
+    }
+
+    m_undo.entries.push_back( entry );
+    while( m_undo.entries.size() > WorldUndoState::kDepth ) {
+        m_undo.entries.pop_front();
+    }
+
+    /*
+     * The Source panel now shows what the core holds, so the NEXT F3's
+     * "old text" is this one. Replaced clauses were typed (the bridge
+     * sends a redefinition with a transcript origin) and live under the
+     * transcript's key.
+     */
+    SourceDefinition& d = m_definition;
+    if( samePredicate( d.key, c.key ) && !defined.replaced.empty() ) {
+        d.text = c.newText;
+        d.origin = us::Origin();
+        d.origin.kind = us::Origin::Kind::Transcript;
+        for( const us::PredicateKey& k : defined.replaced ) {
+            if( samePredicate( k, c.key ) ) { d.key = k; }
+        }
+    } else if( samePredicate( d.key, c.key ) ) {
+        d.text = c.oldText + c.newText;   /* appended: old first, as the core tries them */
+    }
+}
+
+
+std::vector<CommandRequest> Model::beginUndo()
+{
+    std::vector<CommandRequest> requests;
+    if( m_undo.undoPending ) {
+        m_message = "an undo is already on its way";
+        return requests;
+    }
+    if( m_undo.entries.empty() ) {
+        m_message = "nothing to undo";
+        return requests;
+    }
+    const UndoEntry& top = m_undo.entries.back();
+    if( !top.undoable ) {
+        /* Stops here: skipping it would undo older changes beneath it. */
+        m_message = "cannot undo " + top.label + ": " + top.reason;
+        return requests;
+    }
+    if( top.inverse.empty() ) {
+        /* Nothing to send, so no answer would ever finish it. */
+        m_undo.entries.pop_back();
+        m_message = "nothing to undo";
+        return requests;
+    }
+    m_undo.undoPending = true;
+    m_undo.undoErrors = 0;
+    m_message = "undoing " + top.label;
+    CommandRequest request;
+    request.kind = "undo";
+    requests.push_back( request );
+    return requests;
+}
+
+
+void Model::finishUndo()
+{
+    m_undo.undoPending = false;
+    if( m_undo.entries.empty() ) { return; }
+    UndoEntry& top = m_undo.entries.back();
+    if( m_undo.undoErrors > 0 ) {
+        top.undoable = false;
+        top.reason = "the core would not take the old text back";
+        m_message = "undo failed: " + top.label + " stands; " + top.reason;
+        return;
+    }
+    const UndoEntry done = top;
+    m_undo.entries.pop_back();
+    m_message = "undone: " + done.label;
+
+    /* Show what is back, if the Source panel shows that predicate. */
+    SourceDefinition& d = m_definition;
+    if( d.set && samePredicate( d.key, done.key ) ) {
+        d.pending = true;
+        d.pendingKey = done.key;
+        CommandRequest request;
+        request.kind = "source";
+        request.text = done.key.name;
+        request.index = done.key.arity;
+        request.handle = (std::uint64_t) done.key.module;
+        m_outbox.push_back( request );
+    }
+}
+
+
+void Model::foldUndo( const us::Event& event )
+{
+    WorldUndoState& u = m_undo;
+    const us::Gen generation = event.header.worldGeneration;
+
+    us::RequestId answered = us::kNoRequest;
+    std::uint32_t errors = 0;
+    const us::Defined* defined = std::get_if<us::Defined>( &event.body );
+    if( defined ) {
+        answered = defined->req;
+        errors = defined->errorCount;
+    } else if( const us::Failed* failed = std::get_if<us::Failed>( &event.body ) ) {
+        answered = failed->req;
+        errors = 1;
+    }
+
+    if( answered != us::kNoRequest && u.outstanding.erase( answered ) ) {
+        if( generation > u.knownGeneration ) { u.knownGeneration = generation; }
+
+        if( answered == u.capture.req && u.capture.active ) {
+            if( defined ) { recordRedefinition( *defined ); }
+            else          { u.capture = UndoCapture(); }
+            return;
+        }
+        if( u.undoing.erase( answered ) ) {
+            u.undoErrors += errors;
+            if( u.undoing.empty() ) { finishUndo(); }
+            return;
+        }
+        /*
+         * A define lens sent that is not on the stack -- a line typed at
+         * the prompt. Undoing an entry beneath it that names the same
+         * predicate would wipe what was just typed, without a word.
+         */
+        if( defined ) {
+            std::vector<us::PredicateKey> keys = defined->added;
+            keys.insert( keys.end(), defined->replaced.begin(), defined->replaced.end() );
+            keys.insert( keys.end(), defined->removed.begin(), defined->removed.end() );
+            for( UndoEntry& entry : u.entries ) {
+                if( entry.undoable && touches( entry, keys ) ) {
+                    entry.undoable = false;
+                    entry.reason = "it was defined again at the prompt since";
+                }
+            }
+        }
+        return;
+    }
+
+    if( generation <= u.knownGeneration ) { return; }
+    if( u.knownGeneration == 0 || !u.outstanding.empty() ) {
+        /* The first generation seen; or lens's own request is moving it. */
+        u.knownGeneration = generation;
+        return;
+    }
+    /*
+     * The world moved and no request of lens's moved it: a query asserted
+     * or retracted. Nothing names what it touched, so nothing beneath it
+     * can be trusted -- and the catalogue, which only WorldChanged used to
+     * refresh, is now out of date too (G3.4: a runtime assert never sent
+     * one).
+     */
+    u.knownGeneration = generation;
+    markAllNotUndoable( u, "the world changed since -- a query asserted or retracted" );
+    refreshCatalogue();
+}
+
+
 void Model::foldResults( const us::Event& event )
 {
     if( const us::Diagnostic* diagnostic =
@@ -583,6 +873,11 @@ void Model::foldResults( const us::Event& event )
             } else {
                 d.dirty = false;
                 os << " redefined";
+                /* G3.8: said when it happens, not only when C-z finds out. */
+                if( !m_undo.entries.empty() && !m_undo.entries.back().undoable
+                    && samePredicate( m_undo.entries.back().key, d.key ) ) {
+                    os << "; this cannot be undone: " << m_undo.entries.back().reason;
+                }
             }
             m_message = os.str();
         }
@@ -654,6 +949,7 @@ void Model::foldResults( const us::Event& event )
         d.set = true;
         d.key = text->key;
         d.origin = text->origin;
+        d.text = text->text;
         d.lines.clear();
         std::string line;
         for( std::size_t i = 0; i < text->text.size(); ++i ) {
@@ -2892,6 +3188,7 @@ void registerShellCommands( Model& model )
                        }
                        request.index = (std::uint64_t) d.policy;
                        d.redefinePending = true;
+                       m.captureRedefinition( request.text );
                        std::ostringstream os;
                        os << "redefining " << d.key.name << "/" << d.key.arity
                           << " (" << policyName( d.policy ) << ")";
@@ -2899,6 +3196,17 @@ void registerShellCommands( Model& model )
                        std::vector<CommandRequest> requests;
                        requests.push_back( request );
                        return requests;
+                   } ) );
+
+    table.add( Command( "world.undo", "Undo world change",
+                        "Take back the last change F3 made to the world: the "
+                        "redefined predicate's old clauses return, in their "
+                        "old order and their old module. Stops, and says why, "
+                        "at a change that cannot be taken back." )
+                   .category( "World" )
+                   .helpTopic( "world-undo" )
+                   .onRun( []( Model& m ) {
+                       return m.beginUndo();
                    } ) );
 
     table.add( Command( "view.catalogue", "Catalogue",

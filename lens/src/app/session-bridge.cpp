@@ -115,7 +115,9 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
     if( request.kind == "define" ) {
         us::Origin origin;
         origin.kind = us::Origin::Kind::Transcript;
-        m_session->define( request.text, origin, us::OverwritePolicy::Append );
+        model.noteWorldRequest(
+            m_session->define( request.text, origin, us::OverwritePolicy::Append ),
+            request.kind );
         return;
     }
 
@@ -156,7 +158,30 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         us::OverwritePolicy policy = us::OverwritePolicy::ReplacePredicates;
         if( request.index == 0 ) { policy = us::OverwritePolicy::Append; }
         if( request.index == 2 ) { policy = us::OverwritePolicy::Fail; }
-        m_session->define( request.text, origin, policy );
+        model.noteWorldRequest( m_session->define( request.text, origin, policy ),
+                                request.kind );
+        return;
+    }
+
+    if( request.kind == "undo" ) {
+        /*
+         * G3.8: the newest entry's inverse, as ordinary requests -- the old
+         * text under its OLD origin, so a module's predicate goes back to
+         * its module (the core honours a module origin's file and line).
+         */
+        const WorldUndoState& undo = model.worldUndo();
+        if( undo.entries.empty() ) { return; }
+        const UndoEntry entry = undo.entries.back();
+        for( const UndoInverse& inverse : entry.inverse ) {
+            us::RequestId req = us::kNoRequest;
+            if( inverse.kind == UndoInverse::Kind::Undefine ) {
+                req = m_session->undefine( inverse.key, inverse.key.module );
+            } else {
+                req = m_session->define( inverse.text, inverse.origin,
+                                         us::OverwritePolicy::ReplacePredicates );
+            }
+            model.noteWorldRequest( req, "undo" );
+        }
         return;
     }
 
