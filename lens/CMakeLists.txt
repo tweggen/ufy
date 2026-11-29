@@ -148,6 +148,7 @@ add_library(lens-model STATIC
     "${LENS_LANGUAGE_HELP}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/catalogue.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/cell-grid.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/completion.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/help-content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/results.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/undo.cpp"
@@ -240,6 +241,21 @@ if(NOT MSVC)
 endif()
 add_test(NAME lens-width COMMAND lens-width-test)
 set_tests_properties(lens-width PROPERTIES TIMEOUT 120)
+
+# Gate G3.6, part 3: Tab in the Source editor completes catalogue predicates,
+# builtins from describe() and the variables of the clause the point is in.
+add_executable(lens-completion-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/completion-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+)
+target_link_libraries(lens-completion-test PRIVATE lens-model lens-modreg lens-layout)
+if(NOT MSVC)
+    target_compile_options(lens-completion-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-completion COMMAND lens-completion-test)
+set_tests_properties(lens-completion PROPERTIES TIMEOUT 120)
 
 # The third test category: what happens BETWEEN frames. See the file's own
 # comment for why neither the model tests nor the golden screens could see

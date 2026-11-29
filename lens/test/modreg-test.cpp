@@ -186,7 +186,9 @@ int main()
             { "C-x 3", "window.split-columns" },
             { "C-x 0", "window.close" },
             { "C-x 1", "window.maximise" },
-            { "Tab",   "window.focus-next" },
+            { "Tab",   "edit.complete" },     /* completes in Source; next tile elsewhere */
+            { "C-x o", "window.focus-next" },
+            { "S-Tab", "window.focus-prev" },
             { "F1",    "help.contextual" },
             { "F10",   "menu.open" },
             { "M-x",   "command.palette" },

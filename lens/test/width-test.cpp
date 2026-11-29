@@ -108,7 +108,7 @@ void focus( Model& model, PanelKind kind )
     for ( int i = 0; i < 16; ++i ) {
         const Buffer* b = model.focusedBuffer();
         if ( b && b->kind == kind ) { return; }
-        press( model, "Tab" );
+        press( model, "C-x o" );
     }
     UT_FAIL( "the layout has no such panel" );
 }

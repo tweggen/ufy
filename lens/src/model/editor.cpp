@@ -445,10 +445,21 @@ bool EditBuffer::killLine()
 
 bool EditBuffer::yank()
 {
+    if( m_killRing.empty() ) {
+        m_killing = false;
+        m_vertical = false;
+        return false;
+    }
+    insertStep( m_killRing.front() );   // a yank is one step, whatever it holds
+    return true;
+}
+
+
+void EditBuffer::insertStep( const std::string& text )
+{
     m_killing = false;
     m_vertical = false;
-    if( m_killRing.empty() ) { return false; }
-    const std::string text = m_killRing.front();
+    if( text.empty() ) { return; }
     Change change;
     change.inserted = true;
     change.at = m_point;
@@ -457,8 +468,7 @@ bool EditBuffer::yank()
     rawInsert( m_point, text );
     change.pointAfter = snapForward( m_point + text.size() );
     m_point = change.pointAfter;
-    record( change, Burst::None );   // a yank is one step, whatever it holds
-    return true;
+    record( change, Burst::None );
 }
 
 // ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ ctest --test-dir build/unify --output-on-failure        # 31/31
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 74/74 -- see below
+ctest --test-dir build/lens --output-on-failure         # 77/77 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -73,16 +73,18 @@ Bindings now cross the boundary as trees rather than as strings.
 
 ### What is next, in the order I would do it
 
-1. **The rest of G3.** Done: G3.1–G3.5, G3.8 and H, on engine items E3
-   and E5. G3.7's bounds are agreed and the gate deliberately deferred
-   (see section 5). Open:
-   - **G3.6**, the editor. Parts 1 (the buffer, text undo, kill ring,
-     the 10,000-operation property test) and 2 (clusters and display
-     width over a CJK and combining-mark corpus, `lens/src/model/unicode.hpp`)
-     are done; `C-z` is text undo in Source and world undo elsewhere,
-     `C-x C-z` the world from anywhere, as the maintainer chose. Next:
-     part 3, completion -- catalogue predicates, builtins from
-     `describe()`, variables in scope in the buffer.
+1. **G3 is done but for G3.7**, whose bounds are agreed and whose gate
+   is deliberately deferred (see section 5). G3.1–G3.6, G3.8 and H pass,
+   on engine items E3 and E5. The editor (G3.6) is `EditBuffer`
+   (`lens/src/model/editor.hpp`), clusters and width
+   (`lens/src/model/unicode.hpp`) and completion
+   (`lens/src/model/completion.hpp`). Two key decisions came from the
+   maintainer. `C-z` is text undo in Source and world undo elsewhere, and
+   `C-x C-z` undoes the world from anywhere. `Tab` completes in the Source
+   editor and moves focus everywhere else, and `C-x o` moves focus from
+   anywhere. UI.md 3.1's other v1 editor items (selection, auto-indent,
+   bracket matching, highlighting, OSC 52) are not gate criteria and are
+   not started.
 
 Everything else — G4, G6–G9, engine items E3, E5, E6, E9, E11, E12, E13,
 E15 — is untouched. **E9 (world reset) and E12 (staged parse and commit)

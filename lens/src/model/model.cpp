@@ -3,6 +3,7 @@
  */
 
 #include "model.hpp"
+#include "completion.hpp"
 #include "text-wrap.hpp"
 
 #include <algorithm>
@@ -2511,6 +2512,58 @@ bool sourceEditorFocused( const Model& model )
 }
 
 
+/**
+ * Tab in the Source editor (G3.6 part 3): complete the name before the
+ * point from the catalogue and describe()'s builtins, or a `$name` from
+ * its clause. One undo step; the candidates go to the message line.
+ */
+void completeInSource( Model& model )
+{
+    std::vector<us::PredicateKey> predicates;
+    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+        /* A desugaring helper is the engine's, not something to call. */
+        if( e.origin.kind != us::Origin::Kind::Synthesized ) {
+            predicates.push_back( e.key );
+        }
+    }
+    const std::vector<us::PredicateKey>& builtins = model.capabilities().builtins;
+    predicates.insert( predicates.end(), builtins.begin(), builtins.end() );
+
+    SourceDefinition& d = model.sourceDefinition();
+    const Completion c = completeAt( d.editor.text(), d.editor.point(), predicates );
+    if( c.kind == Completion::Kind::Nothing ) {
+        model.setMessage( c.why );
+        return;
+    }
+    if( c.candidates.empty() ) {
+        model.setMessage( c.kind == Completion::Kind::Variable
+                              ? "no variable in this clause begins with " + c.prefix
+                              : "no predicate begins with " + c.prefix );
+        return;
+    }
+    if( c.common.size() > c.prefix.size() ) {
+        d.editor.insertStep( c.common.substr( c.prefix.size() ) );
+        d.dirty = d.editor.text() != d.baseline;
+    }
+
+    /* As many as the line holds, and how many it did not. */
+    const std::size_t budget = (std::size_t) std::max( 20, model.width() - 2 );
+    std::string list;
+    std::size_t listed = 0;
+    for( ; listed < c.shown.size(); ++listed ) {
+        const std::string more = "  (+" + std::to_string( c.shown.size() - listed ) + " more)";
+        const std::string next = ( listed ? "  " : "" ) + c.shown[listed];
+        if( list.size() + next.size()
+                + ( listed + 1 < c.shown.size() ? more.size() : 0 ) > budget ) {
+            list += more;
+            break;
+        }
+        list += next;
+    }
+    model.setMessage( list );
+}
+
+
 std::vector<CommandRequest> foldSource( Model& model, const Key& key )
 {
     if( model.sourceShows() != Model::SourceShows::Definition ) {
@@ -3127,6 +3180,23 @@ void registerShellCommands( Model& model )
                            m.setMessage( "no edit to undo here -- C-x C-z undoes the world" );
                        }
                        d.dirty = d.editor.text() != d.baseline;
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "edit.complete", "Complete",
+                        "In the Source panel, complete the name before the "
+                        "cursor: a predicate from the catalogue or a builtin, "
+                        "or a $variable of the clause you are in. Anywhere "
+                        "else, move to the next tile, as C-x o does "
+                        "everywhere." )
+                   .category( "Edit" )
+                   .helpTopic( "source" )
+                   .onRun( []( Model& m ) {
+                       if( !sourceEditorFocused( m ) ) {
+                           m.layout().focusNext();
+                       } else {
+                           completeInSource( m );
+                       }
                        return std::vector<CommandRequest>();
                    } ) );
 
