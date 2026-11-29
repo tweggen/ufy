@@ -936,7 +936,7 @@ int main()
 
     registry.add( "an empty drop-down says so and Enter does nothing", []() {
         Model model = makeModel();
-        type( model, "M-e" );   /* Edit: nothing registered there yet */
+        type( model, "M-i" );   /* Image: nothing registered there until G4 */
         UT_CHECK( model.menuItems( model.menuBar().heading ).empty() );
         const std::size_t tiles = model.layout().tileCount();
         type( model, "Enter" );

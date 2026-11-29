@@ -187,10 +187,13 @@ void populateResults( Driver& driver, std::uint64_t n )
     definition.set = true;
     definition.key.name = "p1";
     definition.key.arity = 1;
-    definition.lines.clear();
+    std::string text;
     for ( std::uint64_t i = 0; i < n; ++i ) {
-        definition.lines.push_back( "p1( x ) { line; }" );
+        text += ( i ? "\n" : "" );
+        text += "p1( x ) { line; }";
     }
+    definition.editor.setText( text );
+    definition.baseline = text;
     model.setSourceShows( Model::SourceShows::Definition );
 
     for ( std::uint64_t i = 0; i < n; ++i ) {

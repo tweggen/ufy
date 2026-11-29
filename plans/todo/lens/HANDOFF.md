@@ -76,11 +76,13 @@ Bindings now cross the boundary as trees rather than as strings.
 1. **The rest of G3.** Done: G3.1–G3.5, G3.8 and H, on engine items E3
    and E5. G3.7's bounds are agreed and the gate deliberately deferred
    (see section 5). Open:
-   - **G3.6**, the editor, the largest single item in the plan
-     (UI.md §3.1). The Source panel's line editor is where it starts.
-     World undo (G3.8) already owns `C-z`; the editor's text undo will
-     have to share it in the Source panel -- decide which one a `C-z`
-     there means before writing either binding again.
+   - **G3.6**, the editor. Part 1 (the buffer, text undo, kill ring,
+     the 10,000-operation property test) is done; `C-z` is text undo in
+     Source and world undo elsewhere, `C-x C-z` the world from anywhere,
+     as the maintainer chose. Next: part 2, grapheme clusters and display
+     width over a CJK and combining-mark corpus -- EditBuffer steps by
+     codepoint today, and the view measures nothing -- then part 3,
+     completion.
 
 Everything else — G4, G6–G9, engine items E3, E5, E6, E9, E11, E12, E13,
 E15 — is untouched. **E9 (world reset) and E12 (staged parse and commit)

@@ -312,7 +312,7 @@ int main()
 
         const SourceDefinition& shown = model.sourceDefinition();
         UT_CHECK( shown.set );
-        UT_CHECK( shown.lines == ( std::vector<std::string>{ "colour( red );",
+        UT_CHECK( shown.lines() == ( std::vector<std::string>{ "colour( red );",
                                                              "colour( green );" } ) );
         const std::string screen = view( model ).toText();
         UT_CHECK_MSG( screen.find( "colour( green );" ) != std::string::npos,
@@ -496,15 +496,15 @@ int main()
 
         const SourceDefinition& d = model.sourceDefinition();
         std::string shown;
-        for ( const std::string& line : d.lines ) { shown += "\n          | " + line; }
-        UT_CHECK_MSG( d.lines == ( std::vector<std::string>{
+        for ( const std::string& line : d.lines() ) { shown += "\n          | " + line; }
+        UT_CHECK_MSG( d.lines() == ( std::vector<std::string>{
                           "colour( red ); // primary", "colour( green )", "x" } ),
                       "lines:" << shown );
         UT_CHECK( d.dirty );
 
         /* Backspace at the start of a line joins it to the one above. */
         typeKeys( model, "Home Backspace" );
-        UT_CHECK( d.lines == ( std::vector<std::string>{
+        UT_CHECK( d.lines() == ( std::vector<std::string>{
                       "colour( red ); // primary", "colour( green )x" } ) );
     } );
 
@@ -516,7 +516,7 @@ int main()
         typeKeys( model, "Backspace Backspace Backspace Backspace Backspace Backspace "
                          "Backspace Backspace Backspace Backspace Backspace Backspace "
                          "Backspace Backspace Backspace Backspace Backspace" );
-        UT_CHECK( model.sourceDefinition().lines
+        UT_CHECK( model.sourceDefinition().lines()
                   == ( std::vector<std::string>{ "colour( red );" } ) );
 
         std::vector<CommandRequest> requests = typeKeys( model, "F3" );

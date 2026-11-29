@@ -233,10 +233,13 @@ In Source you can edit the definition in place and press `F3` to redefine
 it: the predicate's old clauses are replaced, the transcript says
 `colour/1 replaced (1 clause)`, and an edit that does not parse changes
 nothing. Up from the first line reaches the policy selector (replace,
-append, fail); `F1` there explains them. It is a line editor for now, with
-no undo of the text.
+append, fail); `F1` there explains them. The editor keeps an undo history
+of the text (`C-z` undoes a burst of typing, `M-z` redoes) and a kill ring
+(`C-k` kills to the end of the line, `C-y` yanks); `C-Left`/`C-Right` move
+by word, `C-Up`/`C-Down` by paragraph.
 
-`C-z` undoes the last `F3` in the **world**: the old clauses come back in
+`C-x C-z` undoes the last `F3` in the **world** -- as does `C-z` anywhere
+but the Source panel: the old clauses come back in
 their old order and to their old module, and a predicate the edit added
 goes away. A hundred are kept. A change that cannot be taken back -- its
 text ran a query, a query has asserted or retracted since, the predicate
@@ -425,8 +428,8 @@ is showing, and releases each one it stops showing.
 Gate **G3** (the browser) is mostly done: the catalogue, definitions into
 Source as typed, editing them and redefining with `F3`, refresh on every
 world change, and a filter that stays inside a frame over five thousand
-keys, and world undo. The editor proper (text undo, kill ring) is still to
-come; the growth bounds are agreed and their gate deferred (ACCEPTANCE.md
+keys, world undo, and the editor's text undo and kill ring. The editor's
+width handling and completion are still to come; the growth bounds are agreed and their gate deferred (ACCEPTANCE.md
 G3.7).
 
 Gates **G4 and G6–G9** have not started.

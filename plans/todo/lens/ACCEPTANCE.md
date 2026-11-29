@@ -12,7 +12,7 @@ by gates whose criteria are executable.
 > | **G1** Shell | **CLOSED** 2026-09-07 | tiling, four layouts, degradation, `--script`, commands, help, palette |
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
-> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) open; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
+> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) one of three parts done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G4, G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E7, E10, E14, E16** are done; **E6,
@@ -274,8 +274,7 @@ Three harnesses, all in the repo's established golden style
 > press F3" could not have worked on any definition, however good the
 > editor. Both items are recorded in `unify/ROADMAP.md`.
 >
-> Open: G3.6 (the editor proper — the Source panel is a line editor for
-> now, with no text undo). G3.7: see the note below. G3.8: done, see the
+> Open: G3.6 (the editor — part 1 of 3 done, see its note). G3.7: see the note below. G3.8: done, see the
 > note after G3.7's.
 >
 > **2026-11-28 — G3.7: bounds agreed, gate deferred.** The maintainer
@@ -362,7 +361,36 @@ Three harnesses, all in the repo's established golden style
 > lens's own world requests is still unanswered is credited to lens — a
 > single FIFO core makes that window empty today, a concurrent one would
 > not. `C-z` is bound globally; when G3.6 brings text undo to the Source
-> panel the two will need to be told apart there.
+> panel the two will need to be told apart there. *(Settled by the
+> maintainer 2026-11-28, with G3.6 part 1: `C-z` undoes the text in the
+> Source panel and the world everywhere else; `C-x C-z` undoes the world
+> from anywhere; `M-z` redoes text, since terminals cannot send C-S-z.)*
+>
+> **2026-11-28 — G3.6 part 1 of 3: the buffer, its undo and its kill
+> ring.** `EditBuffer` (`lens/src/model/editor.hpp`): a gap buffer, a
+> point always on a codepoint boundary, undo/redo unbounded and grouped
+> by edit burst (a run of typing, a run of deleting; a newline, a kill and
+> a yank are steps of their own; any movement ends a burst), and a kill
+> ring of 60 where kills in a row are one entry. The Source panel's line
+> editor is gone; it drives an `EditBuffer`. The criterion's property
+> test is `lens-editor`: three seeds of 10,000 random operations (insert,
+> backspace, delete, kill, yank, undo, redo, twelve movements), with the
+> invariants checked after every one, every edit compared with a naive
+> std::string model, every undo and redo required to land on a text the
+> buffer has held, and full undo / full redo required to return to the
+> start and to the last edit. It found one real bug on its first run:
+> Up on the first line (Down on the last) returned without ending the
+> kill sequence, so the next kill joined the one before. Sixteen
+> mutations of the buffer and six of the Source wiring, each caught.
+> The text is capped at 4 KB inside the property test (past it, inserts
+> and yanks become moves): unchecked, kill-append-and-yank doubles the
+> text per cycle and the first version of the test exhausted memory.
+>
+> Open in G3.6: part 2, the width corpus (grapheme clusters -- today a
+> combining mark is its own step, and nothing measures display width),
+> and part 3, completion. UI.md 3.1's other v1 items -- selection,
+> auto-indent, bracket matching, highlighting, OSC 52 -- are not gate
+> criteria and are not started.
 >
 > One mechanism came with it that later panels will reuse. A session
 > event can now ask for something: `Model::takeRequests()` holds what

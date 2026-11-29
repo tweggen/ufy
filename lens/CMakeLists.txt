@@ -151,6 +151,7 @@ add_library(lens-model STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/help-content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/results.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/undo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/editor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/transcript.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/text-wrap.cpp"
 )
@@ -211,6 +212,18 @@ if(NOT MSVC)
 endif()
 add_test(NAME lens-browser COMMAND lens-browser-test)
 set_tests_properties(lens-browser PROPERTIES TIMEOUT 120)
+
+# Gate G3.6, part 1: the editor's buffer never loses text. The buffer alone,
+# with no model, no keys and no screen.
+add_executable(lens-editor-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/editor-test.cpp"
+)
+target_link_libraries(lens-editor-test PRIVATE lens-model)
+if(NOT MSVC)
+    target_compile_options(lens-editor-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-editor COMMAND lens-editor-test)
+set_tests_properties(lens-editor PROPERTIES TIMEOUT 120)
 
 # The third test category: what happens BETWEEN frames. See the file's own
 # comment for why neither the model tests nor the golden screens could see

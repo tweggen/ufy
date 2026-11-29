@@ -277,10 +277,10 @@ void deleteSourceLine( Rig& rig, int n )
 {
     rig.focus( PanelKind::Source );
     SourceDefinition& d = rig.model().sourceDefinition();
-    while ( d.cursor > n ) { rig.press( "Up" ); }
-    while ( d.cursor < n ) { rig.press( "Down" ); }
+    while ( (int) d.editor.pointLine() > n ) { rig.press( "Up" ); }
+    while ( (int) d.editor.pointLine() < n ) { rig.press( "Down" ); }
     rig.press( "End" );
-    const std::size_t length = d.lines[ (std::size_t) n ].size();
+    const std::size_t length = d.editor.line( (std::size_t) n ).size();
     for ( std::size_t i = 0; i <= length; ++i ) { rig.press( "Backspace" ); }
 }
 
@@ -608,9 +608,9 @@ int main()
         UT_CHECK_EQ( rig.asked( "source" ), std::size_t( 1 ) );
         const SourceDefinition& d = rig.model().sourceDefinition();
         UT_CHECK_MSG( d.set, "the source never arrived" );
-        UT_CHECK_EQ( d.lines.size(), std::size_t( 2 ) );
-        UT_CHECK_MSG( !d.lines.empty() && d.lines[0].find( "red" ) != std::string::npos,
-                      "first line: " << ( d.lines.empty() ? "" : d.lines[0] ) );
+        UT_CHECK_EQ( d.lines().size(), std::size_t( 2 ) );
+        UT_CHECK_MSG( !d.lines().empty() && d.lines()[0].find( "red" ) != std::string::npos,
+                      "first line: " << ( d.lines().empty() ? "" : d.lines()[0] ) );
         UT_CHECK_EQ( d.clauses, std::uint32_t( 2 ) );
     } );
 
@@ -632,14 +632,14 @@ int main()
         const std::vector<std::string> edited = { "colour( red );" };
 
         const SourceDefinition& d = rig.model().sourceDefinition();
-        UT_CHECK_MSG( d.lines == asTyped,
+        UT_CHECK_MSG( d.lines() == asTyped,
                       "the source is not the text as typed (E5)" );
 
         /* Delete the second clause: end of it, sixteen characters, join. */
         rig.focus( PanelKind::Source );
         rig.press( "Down End" );
         for ( int i = 0; i < 17; ++i ) { rig.press( "Backspace" ); }
-        UT_CHECK( d.lines == edited );
+        UT_CHECK( d.lines() == edited );
         rig.press( "F3" );
 
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
@@ -713,12 +713,12 @@ int main()
         Rig rig( "browse", 120, 40 );
         threeColours( rig );
         openDefinition( rig, "colour/1" );
-        const std::vector<std::string> before = rig.model().sourceDefinition().lines;
+        const std::vector<std::string> before = rig.model().sourceDefinition().lines();
         deleteSourceLine( rig, 1 );
         rig.press( "F3" );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
 
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_MSG( mentions( rig.model().message(), "undone" ),
                       "message: " << rig.model().message() );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
@@ -732,7 +732,7 @@ int main()
                           "trial order: " << rows[0] << " | " << rows[1] << " | " << rows[2] );
         }
         /* And the Source panel shows the definition that is back. */
-        UT_CHECK_MSG( rig.model().sourceDefinition().lines == before,
+        UT_CHECK_MSG( rig.model().sourceDefinition().lines() == before,
                       "the Source panel still shows the undone edit" );
         UT_CHECK( rig.model().worldUndo().entries.empty() );
     } );
@@ -751,7 +751,7 @@ int main()
         openDefinition( rig, "colour/1" );
         deleteSourceLine( rig, 1 );
         rig.press( "F3" );
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
 
         std::uint32_t inModule = 0, elsewhere = 0;
         for ( const us::CatalogueEntry& e : rig.model().catalogue().entries ) {
@@ -779,12 +779,12 @@ int main()
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
         UT_CHECK_EQ( rig.model().worldUndo().entries.size(), std::size_t( 2 ) );
 
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_EQ( askColours( rig ).size(), std::size_t( 3 ) );
 
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_MSG( mentions( rig.model().message(), "nothing to undo" ),
                       "message: " << rig.model().message() );
     } );
@@ -800,7 +800,7 @@ int main()
         rig.press( "F3" );
         UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 1 ) );
 
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
     } );
@@ -826,7 +826,7 @@ int main()
             UT_CHECK_MSG( mentions( undo.entries.back().reason, "query" ),
                           "reason: " << undo.entries.back().reason );
         }
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_MSG( mentions( rig.model().message(), "cannot undo" ),
                       "message: " << rig.model().message() );
         /* Not half-applied: the redefinition stands, whole. */
@@ -847,7 +847,7 @@ int main()
         rig.submit( "assert( colour( pink ) )" );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
 
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_MSG( mentions( rig.model().message(), "cannot undo" ),
                       "message: " << rig.model().message() );
         UT_CHECK_EQ( askColours( rig ).size(), std::size_t( 3 ) );
@@ -871,7 +871,7 @@ int main()
         rig.submit( "colour( pink );" );
         UT_CHECK( !rig.model().worldUndo().entries.empty()
                   && !rig.model().worldUndo().entries.back().undoable );
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
         UT_CHECK_EQ( clausesNamed( rig, "size", 1 ), std::uint32_t( 1 ) );
     } );
@@ -906,11 +906,73 @@ int main()
         rig.focus( PanelKind::Source );
         for ( int i = 0; i < 101; ++i ) { rig.press( "F3" ); }
         UT_CHECK_EQ( rig.model().worldUndo().entries.size(), WorldUndoState::kDepth );
-        for ( std::size_t i = 0; i < WorldUndoState::kDepth; ++i ) { rig.press( "C-z" ); }
+        for ( std::size_t i = 0; i < WorldUndoState::kDepth; ++i ) { rig.press( "C-x C-z" ); }
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
-        rig.press( "C-z" );
+        rig.press( "C-x C-z" );
         UT_CHECK_MSG( mentions( rig.model().message(), "nothing to undo" ),
                       "message: " << rig.model().message() );
+    } );
+
+    // -- G3.6: the editor's keys in the Source panel --------------------------
+
+    registry.add( "G3.6 in Source C-z undoes the text; C-x C-z, or C-z "
+                  "elsewhere, the world", []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        openDefinition( rig, "colour/1" );
+        const std::vector<std::string> three = rig.model().sourceDefinition().lines();
+
+        /* Text only: the engine is not asked anything. */
+        deleteSourceLine( rig, 1 );
+        UT_CHECK( rig.model().sourceDefinition().dirty );
+        rig.press( "C-z" );
+        UT_CHECK_MSG( rig.model().sourceDefinition().lines() == three,
+                      "C-z did not put the line back" );
+        UT_CHECK_MSG( !rig.model().sourceDefinition().dirty,
+                      "back to what the engine holds, and still marked modified" );
+        rig.press( "M-z" );
+        UT_CHECK_EQ( rig.model().sourceDefinition().lines().size(), std::size_t( 2 ) );
+
+        /* F3, then C-z in Source is still the TEXT: the world keeps two. */
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+        rig.press( "Home" );
+        UT_CHECK_MSG( !rig.model().sourceDefinition().dirty,
+                      "the text F3 sent is what the engine holds, yet marked modified" );
+        rig.press( "C-z" );
+        UT_CHECK_EQ( rig.model().sourceDefinition().lines().size(), std::size_t( 3 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+
+        /* C-z from the transcript is the world's. */
+        rig.focus( PanelKind::Transcript );
+        rig.press( "C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+    } );
+
+    registry.add( "G3.6 C-k and C-y move a clause, and F3 sends the new order",
+                  []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "colour( green );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        rig.press( "C-Home" );
+        rig.press( "C-k" );        // colour( red );
+        rig.press( "C-k" );        // and its newline: one kill
+        rig.press( "End" );
+        rig.press( "Enter" );
+        rig.press( "C-y" );
+        const std::vector<std::string> moved = { "colour( green );",
+                                                 "colour( red );", "" };
+        UT_CHECK_MSG( rig.model().sourceDefinition().lines() == moved,
+                      "the kill and yank did not move the clause" );
+        rig.press( "F3" );
+        const std::vector<std::string> rows = askColours( rig );
+        UT_CHECK_EQ( rows.size(), std::size_t( 2 ) );
+        if ( rows.size() == 2 ) {
+            UT_CHECK_MSG( mentions( rows[0], "green" ) && mentions( rows[1], "red" ),
+                          "trial order: " << rows[0] << " | " << rows[1] );
+        }
     } );
 
     return registry.run( "lens session: the transcript and results against a "
