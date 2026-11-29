@@ -447,16 +447,34 @@ not be filed under Phase 4 tooling.
       engine too — an integer literal is an `Atom`-named `ConsTerm` — so
       Int/Float/Str classification is a lexical decision this item has to
       make and document.
-- [ ] **A negative literal in a data position loses its sign.** *(Found
-      2026-09-08.)* `d( [ x, -1, 2 ] );` is stored as `d( [x, ( 1 ), 2] )`.
-      The parser reads the `-` as something other than part of the number
-      and silently drops it — silently is the bad part; a term that means
-      something else than it says is worse than a parse error.
-- [ ] **An empty list literal does not parse.** *(Found 2026-09-08.)*
-      `f( [] );` is a parse error, although `findall` produces `[]` as a
-      value and prints it. The language can therefore write a value it
-      cannot read back, which breaks the round trip an image writer (E6)
-      will need.
+- [x] **A negative literal in a data position loses its sign.** *(Found
+      2026-09-08, fixed 2026-11-29 with E6.)* `d( [ x, -1, 2 ] );` was
+      stored as `d( [x, ( 1 ), 2] )`: the prefix `-` reached a factory
+      `switch` with no case for it, which built an empty-named functor
+      around the operand. `-` and digits written together are now a number
+      (`m_ruleNumber`); a `-` before anything else is `0 - x`, the term
+      `0 - x` already parsed to. SPEC.md sections 2 and 4.
+- [x] **An empty list literal does not parse.** *(Found 2026-09-08, fixed
+      2026-11-29 with E6.)* `f( [] );` was a parse error, although
+      `findall` produces `[]` as a value and prints it. The array rule's
+      contents are optional now; `{}` still does not parse, and no engine
+      path builds an empty map.
+- [x] **E6 — Canonical printing of ground terms.** *(2026-11-29.)*
+      `printGroundTerm()` / `printGroundFact()`
+      (`src/vault-unify-term-print.hpp`): text the parser reads back to a
+      term of the same shape, name for name -- what an image writes for a
+      fact a program asserted, which has no source text. A name is bare
+      when the parser reads it back bare (an identifier, `-?[0-9]+`) and
+      quoted otherwise; the engine has no types at term level, so `"7"`
+      and `7` are the same atom either way. REFUSED, with the reason, and
+      never approximated: an unbound variable; a name starting with `$`
+      (the parser makes it a variable, quotes or not); `cut`/0,
+      `assert`/1 and `retract`/1 (renamed to builtins wherever they
+      appear); and a control character followed by a hex digit (`\x`
+      takes every hex digit after it). Tested by a round trip over 6,000
+      random terms built from the names that break printers, with the
+      parser as the judge, plus 24 mutations, each caught
+      (`unify-engine-term-print`).
 - [x] **E3 — Predicate-scoped retract.** *(2026-11-28.)*
       `World::retirePredicate( name, arity, beforeIndex )` tombstones every
       live clause of a predicate below a store index, builtins never, all
@@ -492,7 +510,7 @@ not be filed under Phase 4 tooling.
       boundary: `Defined::queriesRun`, from
       `RuntimeContext::queriesLaunched()`, and `define` honouring a
       module origin's file and line.)*
-- [ ] **E6, E9, E11, E12, E13, E15** — not started. (E7 is above,
+- [ ] **E9, E11, E12, E13, E15** — not started. (E6 is above.) (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through
       E7's grounded clones (lens G5.2 runs on it); whether anything is

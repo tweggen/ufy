@@ -26,12 +26,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 31/31
+ctest --test-dir build/unify --output-on-failure        # 32/32
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 77/77 -- see below
+ctest --test-dir build/lens --output-on-failure         # 78/78 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -86,7 +86,15 @@ Bindings now cross the boundary as trees rather than as strings.
    bracket matching, highlighting, OSC 52) are not gate criteria and are
    not started.
 
-Everything else — G4, G6–G9, engine items E3, E5, E6, E9, E11, E12, E13,
+2. **G4, the image** -- the maintainer's choice, 2026-11-29. In steps,
+   each its own PR: E6, canonical printing of asserted facts (done,
+   2026-11-29, with the parser's negative-literal and `[]` defects); the
+   core's ordered change log and `save`; E9, world reset; `load`, with
+   imports resolved against the image's own modules (E13); `insert` on a
+   staged parse (E12); lens's commands, image panel and confirmation;
+   then journal recovery and compaction.
+
+Everything else — G6–G9, engine items E9, E11, E12, E13,
 E15 — is untouched. **E9 (world reset) and E12 (staged parse and commit)
 are larger than they look**: `RuntimeContext` binds one `Engine` and
 `World` for life and `~RuntimeContext` deliberately leaks the `Engine`, so
@@ -127,13 +135,11 @@ are larger than they look**: `RuntimeContext` binds one `Engine` and
   the warning is gone. Lesson: a dangling-reference warning in a test
   harness is never "harmless", whatever the reasoning sounds like.
 
-- **Two parser defects, recorded in `unify/ROADMAP.md`, unfixed.** A
-  negative literal in a data position **silently** loses its sign
-  (`d([-1])` is stored as `d([1])`), and an empty list literal does not
-  parse (`f([])` is a parse error) although `findall` produces `[]` as a
-  value — so the language can write a value it cannot read back. Both are
-  designed around in `lens/test/spec/interaction.ufy`; the silent one is
-  the sort that bites someone months later.
+- **Fixed 2026-11-29, with E6: the two parser defects.** A negative
+  literal in a data position silently lost its sign (`d([-1])` was stored
+  as `d([( 1 )])`), and `f([])` did not parse although `findall` produces
+  `[]`. `lens/test/spec/interaction.ufy` was written around both; its
+  vocabulary keeps the shape it grew, and its comment says so.
 - `lens/src/term/ftxui-terminal.cpp` uses `_isatty` on Windows.
   `GetConsoleMode` is the right test under mintty.
 - `SolveJob::getSolutionList()` (the string form) has one caller left,
@@ -239,7 +245,7 @@ the claims, in [ACCEPTANCE.md](ACCEPTANCE.md)'s dated notes and in
 [E7-STRUCTURED-VALUES.md](E7-STRUCTURED-VALUES.md)'s per-phase findings.
 
 **The caveat still applies to everything nobody has reached.** G3–G9 and
-engine items E3, E5, E6, E9, E11, E12, E13 and E15 are still described by
+engine items E9, E11, E12, E13 and E15 are still described by
 documents written from reading. Treat those claims the way the first
 handoff asked: as hypotheses with a `file:line`, not as facts.
 

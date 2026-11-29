@@ -693,7 +693,14 @@ public:
 
         m_ruleId %= qi::char_( "$a-zA-Z_" ) >> *qi::char_( "a-zA-Z_0-9" );
 
-        m_ruleNumber %= + qi::char_( "0-9" );
+        // A negative literal is a NUMBER, `-` and all (lens G4, engine item
+        // E6): `d( [ -1 ] )` used to reach m_rulePrefixTerm's `-`, which the
+        // factory had no case for, and was stored as `d( [ ( 1 ) ] )` -- the
+        // sign gone, under a functor with no name. Lexeme, so `- 1` is not a
+        // literal; m_rulePrefixTerm takes that one.
+        m_ruleNumber %=
+                qi::lexeme[ qi::char_( '-' ) >> + qi::char_( "0-9" ) ]
+            |   + qi::char_( "0-9" );
 
         m_ruleAtom %=
                 ( m_ruleId >> qi::attr( 1 ) /* boost::spirit::repository::qi::iter_pos.position()*/ )
@@ -713,9 +720,11 @@ public:
                 )
             ;
 
+        // `[]` is a value findall produces, so the language has to be able
+        // to write it (engine item E6: an image writes asserted facts back).
         m_ruleArrayTerm %=
                 ( '['
-                    >> ( m_ruleAnyTerm % ',' )
+                    >> -( m_ruleAnyTerm % ',' )
                     >> ']'
                 )
             ;
@@ -743,9 +752,11 @@ public:
                 ( m_ruleArrayDeref >> ( -( qi::lit( "->" ) >> m_ruleArrayDeref ) ) )
             ;
 
+        // A prefix `-` is one NOT followed by a digit (a digit makes it a
+        // negative literal, m_ruleNumber above); the factory makes it
+        // `0 - x` (AnyTermFactory::operator()( const PrefixTermInput& )).
         m_rulePrefixTerm %=
-                //m_ruleAssignmentPart
-                -qi::char_( '-' ) >> m_ruleAssignmentPart
+                -qi::lexeme[ qi::char_( '-' ) >> !qi::digit ] >> m_ruleAssignmentPart
             ;
 
         // Arithmetic/comparison precedence levels (ROADMAP Phase 2,

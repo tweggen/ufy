@@ -65,10 +65,10 @@
 // it to the same checker (src/app/spec.cpp), so a case means the same thing
 // whichever way it is spelled -- and the vocabulary stays closed in both.
 //
-// TWO NOTATION TRAPS SURVIVE. They are the parser's, they are recorded in
-// unify/ROADMAP.md, and both are designed around here rather than papered
-// over -- a workaround with no note beside it is how a bug becomes a
-// convention:
+// TWO NOTATION TRAPS SHAPED THIS VOCABULARY. Both were the parser's, both
+// were fixed 2026-11-29 (engine item E6, unify/ROADMAP.md), and the
+// vocabulary keeps the shape they gave it -- a workaround with no note
+// beside it is how a bug becomes a convention, so the note stays:
 //
 //   - A negative literal in a data position loses its sign: `d( [ -1 ] )` is
 //     stored as `d( [( 1 )] )`, silently. So a distance is written with a
