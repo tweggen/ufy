@@ -397,7 +397,13 @@ size_t World::retirePredicate( const std::string& strName, int nArity,
                                size_t beforeIndex )
 {
     Guard g( clauseDbMutex() );
+    return retirePredicateLocked( strName, nArity, beforeIndex );
+}
 
+
+size_t World::retirePredicateLocked( const std::string& strName, int nArity,
+                                     size_t beforeIndex )
+{
     ExecutionState* pRoot = getRootState();
     const size_t nEnd = std::min( beforeIndex, pRoot->m_clauseStore.size() );
 
@@ -461,6 +467,71 @@ size_t World::clauseStoreSize()
 {
     Guard g( clauseDbMutex() );
     return getRootState()->m_clauseStore.size();
+}
+
+
+size_t World::undefinePredicate( const std::string& strName, int nArity )
+{
+    Guard g( clauseDbMutex() );
+    const size_t retired = retirePredicateLocked(
+        strName, nArity, getRootState()->m_clauseStore.size() );
+    if( retired > 0 ) {
+        m_changeLog.noteUndefine( strName, nArity, (uint32_t) retired,
+                                  currentGeneration() );
+    }
+    return retired;
+}
+
+
+uint32_t World::beginText( bool moduleText, const std::string& uri,
+                           const boost::shared_ptr<const std::string>& text,
+                           ChangeEntry::Policy policy,
+                           const std::string& canonicalKey )
+{
+    Guard g( clauseDbMutex() );
+    return m_changeLog.openText( moduleText, uri, text, policy,
+                                 currentGeneration(), canonicalKey );
+}
+
+
+void World::endText( uint32_t id, uint32_t errors )
+{
+    Guard g( clauseDbMutex() );
+    m_changeLog.closeText( id, errors );
+}
+
+
+void World::noteImportAlias( const std::string& canonicalKey,
+                             const std::string& resolvedPath )
+{
+    Guard g( clauseDbMutex() );
+    m_changeLog.noteImportAlias( canonicalKey, resolvedPath );
+}
+
+
+void World::snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
+                               uint64_t& out_generation )
+{
+    Guard g( clauseDbMutex() );
+    out_lsEntries = m_changeLog.entries();
+    out_generation = currentGeneration();
+}
+
+
+void World::changeLogAppend( const Clause* pClause, ClauseOrigin& io_origin )
+{
+    m_changeLog.noteAppend( pClause,
+                            io_origin.kind == ClauseOrigin::ASSERTED,
+                            currentGeneration(),
+                            io_origin.changeEntry, io_origin.changeOrdinal );
+}
+
+
+void World::changeLogRetract( const Clause* pClause )
+{
+    const ClauseOrigin& origin = pClause->getOrigin();
+    m_changeLog.noteRetract( pClause, origin.changeEntry, origin.changeOrdinal,
+                             currentGeneration() );
 }
 
 

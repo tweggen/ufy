@@ -432,6 +432,10 @@ int RuntimeContext::processImport(
     // does not recurse again.
     std::string strCanonicalKey = canonicalPath.string();
     if( !m_importedFiles.insert( strCanonicalKey ).second ) {
+        // Lens gate G4: a loader that cannot canonicalise -- an image's
+        // files need not exist where it is loaded -- has to know that this
+        // spelling meant the file already read.
+        getWorld()->noteImportAlias( strCanonicalKey, resolvedPath.string() );
         return 0;
     }
 
@@ -447,13 +451,6 @@ int RuntimeContext::processImport(
     }
     std::ostringstream buf;
     buf << in.rdbuf();
-    // Owned locally: only the imported file's *content* string needs to
-    // outlive its own parse (the recursive parseExecuteSegment() call
-    // below) -- nothing keeps a reference to it once that call returns
-    // (unlike the FileDebugInfo just below, which terms parsed from this
-    // content DO keep referencing, via TermDebugInfo, for the lifetime of
-    // the World).
-    std::string strContent = buf.str();
 
     // See this function's own header comment above for the ownership rule.
     // Using resolvedPath (not the canonical, absolute form) for the
@@ -464,12 +461,24 @@ int RuntimeContext::processImport(
         new vault::unify::FileDebugInfo( resolvedPath.string() );
     getWorld()->adoptFileDebugInfo( pImportedFileDebugInfo );
 
+    // Lens gate G4: the file's text is logged as it was read, nested in the
+    // text whose `import` read it -- an image carries it, so loading never
+    // has to read the file again. Shared with the log; the parse below reads
+    // the same string.
+    boost::shared_ptr<const std::string> spContent(
+        new std::string( buf.str() ) );
+    const uint32_t textId = getWorld()->beginText(
+        true, resolvedPath.string(), spContent, ChangeEntry::APPEND,
+        strCanonicalKey );
+
     // An imported file is a module however it was reached: importing from
     // the prompt yields module clauses, not transcript ones, so the kind is
     // fixed here rather than inherited from the importing segment.
-    return parseExecuteSegment(
-        strContent.begin(), strContent.end(),
+    const int errors = parseExecuteSegment(
+        spContent->begin(), spContent->end(),
         onFinished, pImportedFileDebugInfo, ClauseOrigin::MODULE );
+    getWorld()->endText( textId, (uint32_t) errors );
+    return errors;
 }
 
 

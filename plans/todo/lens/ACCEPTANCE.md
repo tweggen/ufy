@@ -13,11 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4, G6–G9** | not started | |
+> | **G4** Image | **PARTIAL** | E6 and the change log with `save` done; G4.15 discharged; `load`, `insert`, lens's side, journal and compaction to come |
+> | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E10, E14, E16** are done;
-> **E9, E11, E12, E13, E15** are not. `ctest` is 32/32 on `build/unify` and
-> 78/78 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> **E9, E11, E12, E13, E15** are not. `ctest` is 33/33 on `build/unify` and
+> 79/79 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -500,6 +501,41 @@ Three harnesses, all in the repo's established golden style
 *Requirement (b), completely.* All seven obligations of
 [IMAGE-FORMAT.md](IMAGE-FORMAT.md) §7 are gate criteria; restated in short:
 
+> **2026-11-29 — G4 step 2 of 7: the change log and `save`.** The World
+> keeps an ordered log of every mutation: texts parsed into it, including
+> each imported file nested in the text that imported it; the worker's
+> asserts and retracts; undefines. `LocalSession::save` writes the log as
+> `#!ufy-image 1` (IMAGE-FORMAT.md §4, revised today), through a
+> temporary and a rename. `unify-engine-image-save` has 22 cases:
+>
+> - exact image text for modules, defines, asserts, retracts, undefines,
+>   imports and refusals;
+> - the anchoring of a mutation inside a text, driven by hand at the World;
+> - a property over 200 runs of the real parser/worker race. In every run
+>   the image's anchor predicts the live trial order; the assert landed
+>   mid-text in between 27 and 187 of the 200 across runs.
+>
+> Every guard was mutated, 68 mutations in all, and each was caught. Two
+> pieces of code were removed before the run because no mutation of them
+> could have been caught: a builtin flag (no text is ever open while
+> builtins are made) and an ordinal for asserted clauses that nothing
+> read. The list is in the PR.
+>
+> **G4.15 is discharged.** An interrupted save, simulated by stopping after
+> the temporary is on disk, leaves the previous image byte-identical, and
+> the next save is not put off by the leftover. G4.2, G4.3, G4.4, G4.5 and
+> G4.9 are recorded but not yet loaded, so none of them is claimed until
+> `load` exists.
+>
+> **One question for the maintainer, on G4.1.** A load runs no query but
+> `@startup`, because a module's embedded queries are events whose effects
+> are already in the log. So `mediaplayer.ufy`'s own output is not
+> repeated by a load. Re-running its queries against the loaded world
+> would also answer differently, since they change playback state. The
+> proposal is to read G4.1's "golden query output" as G4.14 already does:
+> a read-only query set asked of both worlds. IMAGE-FORMAT.md §10 item 1
+> has the detail.
+
 | # | Criterion |
 | --- | --- |
 | G4.1 | Round trip: `mediaplayer.ufy` → save → load in a fresh session → golden query output byte-identical to the original run. |
@@ -516,7 +552,7 @@ Three harnesses, all in the repo's established golden style
 | G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). |
 | G4.13 | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. |
 | G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
-| G4.15 | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). |
+| G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |
 | **H** | Help pages for save/load/insert and for the startup goal, reachable by `F1` from the image panel; the confirm dialog links to the `load` topic. |
 
 ## G5 — Inspect

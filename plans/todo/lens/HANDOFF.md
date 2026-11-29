@@ -14,8 +14,8 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2 and G5 are CLOSED. G3 is half done; G4 and G6–G9 are
-untouched.**
+**Gates G0, G1, G2 and G5 are CLOSED. G3 is half done; G4 is under way
+(two of its seven steps, see item 2 below); G6–G9 are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -26,12 +26,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 32/32
+ctest --test-dir build/unify --output-on-failure        # 33/33
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 78/78 -- see below
+ctest --test-dir build/lens --output-on-failure         # 79/79 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -89,7 +89,9 @@ Bindings now cross the boundary as trees rather than as strings.
 2. **G4, the image** -- the maintainer's choice, 2026-11-29. In steps,
    each its own PR: E6, canonical printing of asserted facts (done,
    2026-11-29, with the parser's negative-literal and `[]` defects); the
-   core's ordered change log and `save`; E9, world reset; `load`, with
+   core's ordered change log and `save` (done, 2026-11-29: the World logs
+   every mutation, `LocalSession::save` writes it; IMAGE-FORMAT.md §4 is
+   now the format as written); E9, world reset; `load`, with
    imports resolved against the image's own modules (E13); `insert` on a
    staged parse (E12); lens's commands, image panel and confirmation;
    then journal recovery and compaction.
@@ -179,7 +181,7 @@ the last three was added *after* a bug got past the ones before it.
 | --- | --- |
 | `unify-golden-*` (23) | The engine's stdout, byte for byte. **Must stay byte-identical** through everything below. |
 | `unify-session-*` (3) | The boundary: compile isolation, header hygiene, and the contract suite over three subjects. |
-| `unify-engine-*` (5) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
+| `unify-engine-*` (7) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
 | `lens-layout`, `lens-modreg`, `lens-grid`, `lens-shell` (78 cases) | Model tests. Assert on the model, never on pixels. |
 | `lens-screen-*` (26) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
 | `lens-interaction` (10) | What happens *between* frames, including a seeded random walk. Written after a user reported that pressing Up after Down did nothing the first time — a bug no single-frame assertion can see. |

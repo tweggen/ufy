@@ -170,6 +170,7 @@ private:
     void doRelease( RequestId req, QueryId qid );
     void doInspect( RequestId req, QueryId qid, std::uint64_t index,
                     ValuePath path, ValueBudget budget );
+    void doSave( RequestId req, std::string path, SaveOptions options );
 
     /** Emit up to `n` buffered solutions plus the resulting status. */
     void pump( QueryId qid, std::uint32_t n );

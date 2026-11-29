@@ -280,11 +280,21 @@ struct QueryOptions {
     bool retain = true;
 };
 
-/** Options for writing an image. */
+/**
+ * Options for writing an image (plans/todo/lens/IMAGE-FORMAT.md).
+ *
+ * There is deliberately no way to leave part of the world out. An image is
+ * a replay of the world's change log, and a later change can name a clause
+ * an earlier one made -- a retract of an asserted fact, a redefinition of a
+ * predicate typed at the prompt -- so an image missing the earlier entry
+ * does not load to a smaller world, it loads to a wrong one.
+ */
 struct SaveOptions {
-    bool includeAsserted = true;   //!< ground facts created at run time (E6)
-    bool includeTranscript = false;//!< predicates defined at the prompt
-    std::optional<ModuleId> onlyModule;
+    /**
+     * A goal run after `load` completes, as if typed at the prompt: written
+     * as the image's `@startup`. Empty for none. One line.
+     */
+    std::string startupGoal;
 };
 
 /** Severity of a Diagnostic. */
@@ -519,6 +529,18 @@ struct Diagnostic {
     std::string   sourceLine;
 };
 
+// -- image -----------------------------------------------------------------
+
+/** A `save` finished: the image is at `path`, complete. */
+struct Saved {
+    RequestId     req = kNoRequest;
+    std::string   path;
+    Gen           generation = 0;   //!< the world as of this generation
+    std::uint32_t modules = 0;      //!< `@module` blocks written
+    std::uint32_t changes = 0;      //!< `@change` entries written
+    std::uint64_t bytes = 0;
+};
+
 /** One signal every view can invalidate on, instead of each panel polling. */
 struct WorldChanged {
     Gen           generation = 0;
@@ -540,7 +562,8 @@ using EventBody = std::variant<
     TraceEvent,
     Output,
     Diagnostic,
-    WorldChanged >;
+    WorldChanged,
+    Saved >;
 
 struct Event {
     EventHeader header;
@@ -566,7 +589,7 @@ public:
 // ---------------------------------------------------------------------------
 
 /**
- * Fifteen requests, twelve events, one value model.
+ * Fifteen requests, thirteen events, one value model.
  *
  * Every method except describe() returns immediately with an id; the answer
  * arrives on the event stream. Deliberately so even for LocalSession, which
