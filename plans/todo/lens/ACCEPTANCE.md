@@ -15,9 +15,9 @@ by gates whose criteria are executable.
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G4, G6–G9** | not started | |
 >
-> Engine items **E1, E2, E3, E4, E5, E7, E10, E14, E16** are done; **E6,
-> E9, E11, E12, E13, E15** are not. `ctest` is 31/31 on `build/unify` and
-> 77/77 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> Engine items **E1, E2, E3, E4, E5, E6, E7, E10, E14, E16** are done;
+> **E9, E11, E12, E13, E15** are not. `ctest` is 32/32 on `build/unify` and
+> 78/78 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**

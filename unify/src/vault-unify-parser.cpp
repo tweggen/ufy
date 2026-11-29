@@ -265,9 +265,21 @@ public:
         case '!': {
             atomName = "__builtin_not";
             break;
-        default:
+        }
+        case '-': {
+            // `-x` is `0 - x`: the term m_ruleAdditive builds for that
+            // text (see the ArithTermInput overload below). There was no
+            // case here, so the sign vanished under a functor with no name.
+            // A `-` followed by digits never arrives: it is a negative
+            // literal (m_ruleNumber).
+            vault::unify::ConsTerm* pOpAtom = new vault::unify::ConsTerm( "-" );
+            vault::unify::ConsTerm* pZero = new vault::unify::ConsTerm( "0" );
+            termResult = new vault::unify::ConsTerm(
+                "__builtin_arith", pOpAtom, pZero, rhs );
             break;
         }
+        default:
+            break;
         }
 
         // Create cons term, if not done yet.

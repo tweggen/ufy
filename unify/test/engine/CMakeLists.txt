@@ -109,3 +109,26 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-source-retention COMMAND unify-engine-source-retention)
 set_tests_properties(unify-engine-source-retention PROPERTIES TIMEOUT 120)
+
+# Engine item E6 -- canonical printing of ground terms, which an image needs
+# for the facts a program asserted (lens gate G4). With the two parser
+# defects it could not live with: a negative literal losing its sign, and
+# `[]` not parsing.
+add_executable(unify-engine-term-print
+    "${CMAKE_CURRENT_SOURCE_DIR}/term-print-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/unify-tool-support.cpp"
+)
+set_target_properties(unify-engine-term-print PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-term-print PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools"
+)
+target_link_libraries(unify-engine-term-print PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-term-print PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-term-print COMMAND unify-engine-term-print)
+set_tests_properties(unify-engine-term-print PROPERTIES TIMEOUT 120)

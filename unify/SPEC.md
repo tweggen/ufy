@@ -47,9 +47,11 @@ reset after each clause/query (`clauseContext.reset()`,
 `src/vault-unify-runtime-context.cpp:RuntimeContext::parseExecuteSegment`),
 so variable scope is exactly one clause body or one top-level query.
 
-**Numbers**: `m_ruleNumber %= + qi::char_("0-9");` — unsigned digit runs
-only; no floats, no literal negative numbers written by hand (the leading
-`-` prefix rule does something else entirely, section 4). A number reaches
+**Numbers**: `m_ruleNumber` is a digit run with an optional leading `-`,
+the `-` and the digits written together (`-7`, never `- 7`, which is the
+prefix operator of section 4); no floats. *(The `-` was added 2026-11-29,
+engine item E6: before it a negative literal silently lost its sign.)* A
+number reaches
 the same `m_ruleAtom` alternative as an identifier or string and becomes an
 ordinary 0-arity `ConsTerm` — **numbers are not a distinct term kind**
 (sections 6, 9). That said, an *evaluated* arithmetic result (section 4.1)
@@ -98,10 +100,13 @@ is what lets the solver treat a fact as having no further sub-goal
 A cons term's argument list, if present, requires **at least one** element
 (`'(' >> (m_ruleAnyTerm % ',') >> ')'`, Spirit's `%` never matches zero) —
 `foo()` does not parse; a 0-arity call must omit the parens (`foo`), as
-`test2.ufy` does throughout. Map (`{ ... }`) and array (`[ ... ]`) literals
-use the same `%` operator for their contents, so `{}` and `[]` also do not
-parse, even though `MapTerm` itself supports zero entries when built
-programmatically (`MapTerm::MapTerm`, `include/vault-unify.hpp`).
+`test2.ufy` does throughout. A map literal (`{ ... }`) uses the same `%`
+operator for its contents, so `{}` does not parse, even though `MapTerm`
+itself supports zero entries when built programmatically
+(`MapTerm::MapTerm`, `include/vault-unify.hpp`). An array literal's
+contents are optional, so `[]` is the empty array -- the value `findall`
+produces for no solutions *(2026-11-29, engine item E6: it was a parse
+error, so the language could not write a value it printed)*.
 
 **Top-level queries**: `m_ruleQuery %= qi::lit("query") >> '{' >>
 m_ruleGoal >> '}';` — the keyword `query` followed by a brace-delimited
@@ -279,24 +284,15 @@ statement's operator is `'!'` and its term is a `ConsTerm`, it calls
 desugared to a bare `VarTerm`), negation is silently dropped with only a
 debug log — no parse or runtime error surfaces.
 
-**Prefix `-` — QUIRK, not numeric negation**:
-`AnyTermFactory::operator()(const PrefixTermInput&)` contains
-```cpp
-switch( op ) {
-case '!': { atomName = "__builtin_not"; break;
-default: break;
-} }
-```
-`default:` is lexically nested inside `case '!':`'s block, but C++ still
-treats it as an ordinary label of the enclosing `switch`. Since `'-'` is
-the only reachable operator here, every real invocation takes `default:`,
-leaving `atomName` empty; the function then builds an arity-1 `ConsTerm`
-**with an empty-string name** wrapping the operand. So `-5` is not negative
-five — it is an anonymous unary wrapper that only unifies with another
-`-`-prefixed term built the same way. Looks like an abandoned/incomplete
-feature; no existing sample program uses prefix `-`, and it is not covered
-by a dedicated conformance test (documenting it here was judged more
-valuable than a ninth program for an effectively-dead operator).
+**Prefix `-` is `0 - x`.** A `-` not followed by a digit (a digit makes it
+a negative literal, section 1) applies to the term after it, and
+`AnyTermFactory::operator()(const PrefixTermInput&)` builds
+`__builtin_arith("-", 0, x)` -- exactly the term `0 - x` parses to, so
+`- $n` and `0 - $n` mean the same in arithmetic and in data alike.
+*(2026-11-29, engine item E6. Until then the factory's `switch` had no
+case for `-`, so it built an arity-1 `ConsTerm` with an EMPTY name around
+the operand: `-5` was not negative five, and `d( [ -1 ] )` was stored as
+`d( [ ( 1 ) ] )`, silently.)*
 
 ### 4.1 Arithmetic and comparison expressions (ROADMAP Phase 2)
 
@@ -919,9 +915,10 @@ All verified by direct code reading, collected here for quick reference.
 - Prefix `!`'s handling inside `PrefixTermInput` (`__builtin_not`) is dead
   code; the grammar only ever feeds `'-'` there. The `!` that matters is
   parsed at the statement (`SingleGoalInput`) level (section 4).
-- Prefix `-` does not implement negation: due to `case`/`default` label
-  nesting, it always builds an anonymous, empty-named wrapper `ConsTerm`
-  around its operand rather than negating a number (section 4).
+- *(Fixed 2026-11-29.)* Prefix `-` did not implement negation: the
+  factory had no case for it and built an empty-named wrapper `ConsTerm`
+  around its operand. A `-` with digits is now a negative number and any
+  other prefix `-` is `0 - x` (sections 1 and 4).
 - *(Superseded, ROADMAP Phase 2 "Cut", 2026-08-20)* `if (cond) { body }`
   used to be a soft-if (`( cond, body ; true )`, section 4) with no cut: the
   synthesized fallback clause was tried on backtracking even after `cond`
