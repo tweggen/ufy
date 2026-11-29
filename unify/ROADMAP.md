@@ -459,6 +459,27 @@ not be filed under Phase 4 tooling.
       `findall` produces `[]` as a value and prints it. The array rule's
       contents are optional now; `{}` still does not parse, and no engine
       path builds an empty map.
+- [x] **The change log and `save` (lens gate G4, step 2).** *(2026-11-29.)*
+      `World` keeps an ordered log of every mutation
+      (`include/vault-unify-change-log.hpp`), recorded at the choke points
+      every mutation already passes through and under the lock they already
+      hold, so its order is the world's whichever thread mutated. A TEXT is
+      a segment parsed into the world, either a session `define` or a file
+      an `import` read, nested in the text that imported it. ASSERT and
+      RETRACT are the worker's mutations; UNDEFINE is
+      `World::undefinePredicate()`. Each clause records which entry
+      appended it and which of that entry's clauses it is
+      (`ClauseOrigin::changeEntry`/`changeOrdinal`), which is how a retract
+      names its clause in a form a replay can name again. A mutation made
+      while a text is open is anchored at that text's clause count, because
+      a module's query asserts on the worker while the parser goes on.
+      `renderImage()` and `writeFileReplacing()`
+      (`src/vault-unify-image.hpp`) write it as `#!ufy-image 1`, through a
+      temporary and a rename. `LocalSession::save` answers `Saved`. Tested
+      by `unify-engine-image-save`: exact image text through a real
+      LocalSession, the anchoring driven by hand at the World, and a
+      200-run property against the real parser/worker race. Not yet
+      `load`, which is E9 and E13.
 - [x] **E6 — Canonical printing of ground terms.** *(2026-11-29.)*
       `printGroundTerm()` / `printGroundFact()`
       (`src/vault-unify-term-print.hpp`): text the parser reads back to a

@@ -223,9 +223,20 @@ struct Diagnostic { std::optional<RequestId> req; Severity sev;
                     std::string file; int line, column;
                     std::string message, sourceLine; };
 struct WorldChanged { Gen generation; uint32_t clauseCount, predicateCount; };
+
+// image (2026-11-29, lens G4)
+struct Saved      { RequestId req; std::string path; Gen generation;
+                    uint32_t modules, changes; uint64_t bytes; };
 ```
 
-Twelve kinds. The five added in revision are `Expanded`, `TraceEvent`, and
+Thirteen kinds. `Saved` is the thirteenth (2026-11-29): a `save` that
+succeeded has to say so, and `Defined` (which the first fake answered
+with) is a claim about the program, not about a file. `SaveOptions` carries
+only `startupGoal`: an image is a replay of the change log, so it cannot
+leave out the transcript or the asserted facts. See
+[IMAGE-FORMAT.md](IMAGE-FORMAT.md), revision note of 2026-11-29.
+
+Of the original twelve, the five added in revision are `Expanded`, `TraceEvent`, and
 the `query`/`querySeq`/`droppedBytes` attribution fields that turn `Output`,
 `Diagnostic` and `QueryStatus` into things a concurrent core can emit
 truthfully.

@@ -1,0 +1,119 @@
+#if !defined( _VAULT_UNIFY_IMAGE_HPP )
+#define _VAULT_UNIFY_IMAGE_HPP
+
+/**
+ * @file vault-unify-image.hpp
+ *
+ * Writing an image -- plans/todo/lens/IMAGE-FORMAT.md, gate G4. The change
+ * log (vault-unify-change-log.hpp) rendered as text, and the text put on
+ * disk so that an interrupted save never costs the previous image.
+ *
+ * The rendering, in the order a loader needs it:
+ *
+ *   #!ufy-image 1
+ *   @meta engine "vault-unify-core 0"
+ *   @meta created "2026-11-29T14:22:10Z"
+ *   @meta generation 212
+ *   @startup boot()
+ *
+ *   @module 1 origin "mediaplayer.ufy" line 1 bytes 5123 lines 214 digest "sha256:..." imports 2
+ *   ...the text, byte for byte...
+ *   @end-module
+ *   @module 2 origin "audio-lib.ufy" line 1 bytes 812 lines 51 digest "sha256:..." imported-by module 1
+ *   ...
+ *   @end-module
+ *
+ *   @changes
+ *   @change 1 gen 180 define origin "<session>" kind transcript policy replace-predicates line 1 bytes 61 lines 1
+ *   play( $room, $track ) { device( $room, $dev ); send( $dev, "play", $track ); }
+ *   @end-change
+ *   @change 2 gen 190 retract keys volume/2 from module 1 clause 7
+ *   volume( hall, 7 );
+ *   @end-change
+ *   @change 3 gen 191 assert keys volume/2 during module 1 after 12
+ *   volume( hall, 9 );
+ *   @end-change
+ *   @change 4 gen 200 undefine keys play/2
+ *   @end-change
+ *   @end-changes
+ *
+ * The @module blocks are the texts that built the world before anything
+ * else changed it -- the files it was loaded from -- and every file any
+ * text imported, wherever it was imported. Everything after is a @change,
+ * in the order it happened. A loader parses the modules not imported by
+ * anything, in order, reading an imported one where its `import` is; then
+ * applies the changes in order; and applies a change that says `during X
+ * after K` at the moment text X has appended its K-th clause instead.
+ *
+ * A block's text is framed by `bytes`, not by its terminator: Unify source
+ * can hold `@end-module` at the start of a line inside a string literal.
+ * After those bytes comes a newline if the text did not end with one, then
+ * the terminator. Leading blank lines are not written; `line` says where
+ * the text starts instead (a define given a module origin's line is padded
+ * that way -- engine G3.8). `digest` is the SHA-256 of the bytes written.
+ *
+ * Header strings are quoted, with `\"`, `\\` and `\xHH` (exactly two hex
+ * digits) for any byte below 0x20 and for 0x7f. A predicate name in `keys`
+ * is written bare when it is an identifier and quoted otherwise.
+ *
+ * `from` names a retracted clause by where it came from, which is what a
+ * replay can name again: `from module M clause K`, `from change C clause K`
+ * (a define's K-th clause), `from change C` (an assert). The text below it
+ * is the clause as written, for a reader; a loader checks `keys`.
+ */
+
+#include <vault-unify.hpp>
+
+#include <boost/function.hpp>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vault {
+namespace unify {
+
+struct ImageMeta {
+    std::string engine;       //!< `@meta engine`; omitted when empty
+    std::string created;      //!< `@meta created`; omitted when empty
+    std::string startupGoal;  //!< `@startup`; omitted when empty. One line.
+};
+
+struct ImageStats {
+    ImageStats() : modules( 0 ), changes( 0 ) {}
+    uint32_t modules;
+    uint32_t changes;
+};
+
+/**
+ * The image text of a change-log snapshot taken at `generation`. Returns
+ * false, with `out_why` set, when the world holds something an image cannot
+ * write so that it reads back the same -- a fact E6 refuses to print, a
+ * retract of a clause no recorded text appended -- rather than write an
+ * image that loads to a different world.
+ */
+bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
+                  const ImageMeta& meta, std::string& out_text,
+                  std::string& out_why, ImageStats* out_stats = NULL );
+
+/**
+ * Put `content` at `path` by writing `<path>.saving`, flushing it to disk,
+ * and renaming it over `path` -- so `path` holds the old file or the new
+ * one, never part of either (IMAGE-FORMAT.md section 9, gate G4.15).
+ *
+ * `beforeRename`, for tests: called once the temporary is on disk; when it
+ * returns false the write stops there, as if the process had died, and the
+ * temporary is left behind as a dead process would leave it.
+ */
+bool writeFileReplacing( const std::string& path, const std::string& content,
+                         std::string& out_why,
+                         const boost::function<bool ()>& beforeRename
+                             = boost::function<bool ()>() );
+
+/** Lower-case hex SHA-256 of `bytes` (FIPS 180-4). */
+std::string sha256Hex( const std::string& bytes );
+
+} // namespace unify
+} // namespace vault
+
+#endif // _VAULT_UNIFY_IMAGE_HPP

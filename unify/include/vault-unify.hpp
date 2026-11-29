@@ -104,6 +104,7 @@ void setDebugTraceEnabled( bool enabled );
 #define VAULT_UNIFY_USE_VIRTUAL_DEREF 0
 
 #include <vault-unify-debug-interface.hpp>
+#include <vault-unify-change-log.hpp>
 
 
 namespace vault {
@@ -209,6 +210,8 @@ struct ClauseOrigin {
         , module( NO_MODULE )
         , line( 0 )
         , endLine( 0 )
+        , changeEntry( 0 )
+        , changeOrdinal( 0 )
     {
     }
 
@@ -242,6 +245,15 @@ struct ClauseOrigin {
     /// judgement is made, so it cannot drift between the REPL, the
     /// catalogue and the image writer.
     bool isInternal() const { return kind == BUILTIN || kind == SYNTHESIZED; }
+
+    /// Lens gate G4: which change-log entry appended this clause, and which
+    /// of that entry's clauses it is (1-based; 0 for an asserted clause,
+    /// which its entry names alone) -- the name a replay gives it again,
+    /// which is how an image says WHICH clause a retract took. Both 0 for a
+    /// builtin, or a clause parsed with no text open in the log.
+    /// See vault-unify-change-log.hpp.
+    uint32_t    changeEntry;
+    uint32_t    changeOrdinal;
 };
 
 
@@ -2374,6 +2386,49 @@ public:
     /** How many clauses the root state's store holds, retired included. */
     size_t clauseStoreSize();
 
+    // -- lens gate G4: the change log (vault-unify-change-log.hpp) ----------
+
+    /**
+     * Retire a predicate as a whole, and log it as an UNDEFINE: the session's
+     * `undefine`. retirePredicate() is the same tombstoning without the log
+     * entry, for a ReplacePredicates text whose own TEXT entry already says
+     * what the retirement was for.
+     */
+    size_t undefinePredicate( const std::string& strName, int nArity );
+
+    /**
+     * Open a TEXT entry for a segment about to be parsed into this world;
+     * every clause appended until the matching endText() is one of its. An
+     * entry opened while another is open is nested in it -- that is how an
+     * import is recorded inside the text that imported it. `canonicalKey`
+     * names an imported file for noteImportAlias(); empty otherwise.
+     */
+    uint32_t beginText( bool moduleText, const std::string& uri,
+                        const boost::shared_ptr<const std::string>& text,
+                        ChangeEntry::Policy policy,
+                        const std::string& canonicalKey = std::string() );
+    void endText( uint32_t id, uint32_t errors );
+
+    /** An `import` the once-registry answered: see ChangeEntry::aliases. */
+    void noteImportAlias( const std::string& canonicalKey,
+                          const std::string& resolvedPath );
+
+    /**
+     * Copy the log, and the generation it is complete up to, in one critical
+     * section -- so a concurrent assert is wholly in the copy or wholly out
+     * of it (IMAGE-FORMAT.md section 9).
+     */
+    void snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
+                            uint64_t& out_generation );
+
+    /**
+     * Log an append or a runtime retract. LOCKING: the caller holds
+     * clauseDbMutex(); public only for ExecutionState::appendClause() and
+     * `retract`'s special form, the two call sites, like catalogueAppend().
+     */
+    void changeLogAppend( const Clause* pClause, ClauseOrigin& io_origin );
+    void changeLogRetract( const Clause* pClause );
+
     /**
      * Snapshot the catalogue -- engine items E2 and E14.
      *
@@ -2515,6 +2570,13 @@ private:
 
     /// See clauseDbMutex() above.
     boost::mutex m_mutexClauseDb;
+
+    /// Lens gate G4: see beginText()/snapshotChangeLog(). Guarded by
+    /// clauseDbMutex(), like everything else every mutation touches.
+    ChangeLog m_changeLog;
+
+    size_t retirePredicateLocked( const std::string& strName, int nArity,
+                                  size_t beforeIndex );
 
     /**
      * Engine item E14: guards m_mapDebugInfos and

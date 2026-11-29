@@ -132,3 +132,23 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-term-print COMMAND unify-engine-term-print)
 set_tests_properties(unify-engine-term-print PROPERTIES TIMEOUT 120)
+
+# Lens gate G4, step 2: the world's ordered change log, and `save` writing it
+# as an image (plans/todo/lens/IMAGE-FORMAT.md). Through a real LocalSession,
+# because the log's claim is that it sees what the engine's worker does.
+add_executable(unify-engine-image-save
+    "${CMAKE_CURRENT_SOURCE_DIR}/image-save-test.cpp"
+)
+set_target_properties(unify-engine-image-save PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-image-save PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-image-save PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-image-save PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-image-save COMMAND unify-engine-image-save)
+set_tests_properties(unify-engine-image-save PROPERTIES TIMEOUT 300)

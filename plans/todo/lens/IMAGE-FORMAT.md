@@ -15,6 +15,37 @@ particular previous definitions" means precisely.
 > mechanism, §3: an ordered change log. That log doubles as the crash
 > journal the first draft also lacked (§8).
 
+> **Revision note (2026-11-29, with `save`).** §4 is now the format as
+> written, not as sketched. What changed, and why:
+>
+> - **A loader never runs a query, except `@startup`.** A `query { … }` in
+>   module text is an event, not state: what it did to the world is in
+>   `@changes` like any other mutation, and replaying the text replays its
+>   clauses only. The alternative, re-running it, re-applies its side
+>   effects on top of the logged ones and repeats its output on every load.
+>   This bears on G4.1; see §10.
+> - **Mutations are anchored inside texts.** A module's query runs on the
+>   worker while the parser goes on appending that module's later clauses,
+>   so its assert can land between two of them, and trial order is
+>   definition order. A change made while a text was being parsed says
+>   `during module M after K`, and is applied at exactly that point.
+> - **A retract names its clause by provenance**, `from module M clause K`,
+>   because that names the same clause again after a replay. Matching the
+>   clause's text would not when two clauses read the same.
+> - **Changes are numbered densely and carry their generation**, `@change 3
+>   gen 190`, so references are unique even when two entries share a
+>   generation.
+> - **Every imported file is its own `@module`**, read where its `import`
+>   is, so `load` never reads the disk (§6). The other spellings that reached
+>   the same file are recorded as `alias`, for a loader that cannot
+>   canonicalise paths.
+> - **Text is framed by byte count**, not by its terminator, because a
+>   string literal can hold `@end-module` at the start of a line.
+> - **`SaveOptions` lost its filters.** An image cannot leave out the
+>   transcript or the asserted facts: a later entry can name a clause one of
+>   them made, so a partial log does not load to a smaller world but to a
+>   wrong one. `SaveOptions` now carries only the startup goal.
+
 ---
 
 ## 1. The three verbs
@@ -92,54 +123,102 @@ need a canonical printer (E6).
 
 ## 4. Format
 
-A single UTF-8 text file, `.ufyimg`, line-oriented; directives begin `@` at
-column 0, everything else is ordinary `.ufy` source.
+A single UTF-8 text file, `.ufyimg`, line-oriented. Directives begin with `@`
+at column 0. Everything between a block's header and its terminator is
+ordinary `.ufy` source, byte for byte. Written by `renderImage()`
+(`unify/src/vault-unify-image.hpp`); every element below is pinned by
+`unify-engine-image-save`.
 
 ```
 #!ufy-image 1
-@meta engine  "unify 0.4 (a20ddda)"
-@meta created "2026-09-06T14:22:10Z"
-@meta lens    "unify-lens 0.1"
-@startup query { boot(); }
+@meta engine "vault-unify-core 0"
+@meta created "2026-11-29T14:22:10Z"
+@meta generation 212
+@startup boot( fast )
 
-@module 1 origin "mediaplayer.ufy" digest "sha256:1f3c…" lines 214 imports 2
+@module 1 origin "mediaplayer.ufy" line 1 bytes 5123 lines 214 digest "sha256:1f3c…" imports 2
 room( hall );
 play( $room, $track ) { ... }
 @end-module
-
-@module 2 origin "audio-lib.ufy" digest "sha256:77b2…" lines 51 imported-by 1
+@module 2 origin "audio-lib.ufy" line 1 bytes 812 lines 51 digest "sha256:77b2…" imported-by module 1
 ...
 @end-module
 
 @changes
-@change 41 define module 2 policy replace keys play/2
+@change 1 gen 180 assert keys volume/2 during module 1 after 12
+volume( hall, 9 );
+@end-change
+@change 2 gen 190 define origin "mediaplayer.ufy" kind module policy replace-predicates line 40 bytes 81 lines 1
 play( $room, $track ) { device( $room, $dev ); send( $dev, "play", $track ); }
 @end-change
-@change 47 retract keys volume/2
+@change 3 gen 191 retract keys volume/2 from module 1 clause 7
 volume( hall, 7 );
 @end-change
-@change 48 assert keys volume/2
-volume( hall, 9 );
+@change 4 gen 200 undefine keys pause/1
 @end-change
 @end-changes
 ```
 
-- `#!ufy-image 1` — magic and format version on line 1. An unknown version
-  is refused, not guessed at.
-- `@startup` — the **startup entity** of requirement (b): a goal run after
-  load completes, in a fresh query, with its output and solutions reaching
-  the transcript exactly as a typed query's would. Optional; set via
-  `SaveOptions.startupGoal`, the image panel, or `:startup <goal>`.
-- `@module` — one per loaded segment, in load order. `origin` is
-  provenance for display and "reveal in file"; `digest` lets lens say *the
-  file on disk has changed since this image was saved*, the most useful
-  single thing it can report when source and image diverge.
-- `imports` / `imported-by` record the import graph as it was **resolved at
-  save time**, so the graph is documented without being re-followed (§6).
-- `@change N` entries carry the world generation they occurred at, so the
-  log is orderable and merge conflicts in git are legible.
+- **`#!ufy-image 1`**: the magic and format version, on line 1. A loader
+  refuses an unknown version outright rather than guessing at it.
+- **`@meta generation`**: the world generation the image is complete up to
+  (§9). `engine` and `created` are for a reader.
+- **`@startup`**: the **startup entity** of requirement (b). It is a goal,
+  exactly as typed at the prompt and on one line, and it runs after load
+  completes, its output reaching the transcript as a typed query's would.
+  It is set through `SaveOptions.startupGoal`. It is the only query a load
+  runs.
+- **`@module`**: the texts the world was built from before anything else
+  changed it, in load order, plus every file any text imported. A module
+  without `imported-by` is parsed at top level, in order. One with
+  `imported-by` is parsed where its `import` statement is, and never on
+  its own.
+  - `origin` is the URI its clauses report.
+  - `digest` is the SHA-256 of the bytes written, which lets lens say *the
+    file on disk has changed since this image was saved*.
+  - `imports` and `imported-by` record the import graph as it was resolved
+    at save time (§6).
+  - `alias` gives another spelling an `import` reached this file by.
+- **`@change`**: everything after, in the order it happened. A loader
+  applies changes in order. A change marked `during X after K` is applied
+  at the moment text X has appended its K-th clause instead; K counts the
+  clauses its desugaring made too, since a replay makes those again in the
+  same order.
+  - `define` is a text applied under its `policy`, `append` or
+    `replace-predicates`, from a prompt (`kind transcript`) or a module
+    file (`kind module`). A file loaded after the world was first changed
+    is a `define` too, because its place among the changes is its trial
+    order.
+  - `assert` is a fact, printed canonically (E6).
+  - `retract` names its clause `from module M clause K`, `from change C
+    clause K` (a define's K-th clause) or `from change C` (an assert). The
+    text below it is the clause as written, for a reader; a loader checks
+    `keys`.
+  - `undefine` retired every clause of `keys`.
+- **Framing.** A block's text is exactly `bytes` bytes. After it comes a
+  newline if the text lacks one, then the terminator. Leading blank lines
+  are not written: `line` says where the text starts instead, so a define
+  given a module origin's line does not carry two hundred empty lines.
+  `lines` and `errors` (parse errors the text had) are for a reader.
+- **Header strings** are quoted, with `\"`, `\\` and `\xHH` (exactly two
+  hex digits) for bytes below 0x20 and for 0x7f. A predicate name in
+  `keys` is bare when it is an identifier and quoted otherwise.
 
-Module ids are file-local and dense; they are not session `ModuleId`s.
+Module ids and change numbers are file-local and dense; they are not
+session `ModuleId`s.
+
+**Left out, because a replay gives the same world without it:**
+- a text that appended nothing and imported nothing, such as a line that
+  was only a comment or only a query. Its query's effects are still logged;
+- a retirement a text's own policy made;
+- the builtins;
+- the clauses a typed query's own desugaring makes, which serve only that
+  query.
+
+**Refused, with the reason, rather than written approximately:**
+- a fact E6 cannot print;
+- a retract of a clause no recorded text appended;
+- a startup goal of more than one line.
 
 ## 5. Overwrite policies
 
@@ -271,7 +350,14 @@ Gate G4 in [ACCEPTANCE.md](ACCEPTANCE.md); listed here because they define
 the format as much as §4 does:
 
 1. **Round trip.** `mediaplayer.ufy` → save → load in a fresh session →
-   golden query output byte-identical to the original run.
+   golden query output byte-identical to the original run. *(2026-11-29:
+   open question for the maintainer. Since a load runs no query but
+   `@startup` (§4), the output of `mediaplayer.ufy`'s own embedded queries
+   is not repeated by a load, and re-running them against the loaded world
+   would answer differently, because they change playback state. The
+   proposal is that the "golden query set" be read-only queries asked of
+   both worlds: every predicate's solutions, in order. That is what G4.14
+   already says.)*
 2. **Runtime state survives.** Assert three facts, save, load: identical
    catalogue and identical answers.
 3. **Desugaring survives.** A program using `for`/`foreach`/`if`

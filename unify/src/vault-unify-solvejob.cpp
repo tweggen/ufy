@@ -1399,6 +1399,8 @@ int SolveJob::performSlice()
                             // section, so no reader can observe a clause
                             // count that disagrees with the clause list.
                             m_spWorld->catalogueRetire( pCand );
+                            // Lens gate G4: and the change log, the same way.
+                            m_spWorld->changeLogRetract( pCand );
                             foundMatch = true;
                         } else if( UnifyError==trialResult ) {
                             // Defensive: no plain ConsTerm/VarTerm/MapTerm/

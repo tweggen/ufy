@@ -13,8 +13,10 @@
 #include "vault-unify-debug.hpp"
 #include "vault-unify-solvejob.hpp"
 #include "vault-unify-term-value.hpp"
+#include "vault-unify-image.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <set>
 
 namespace vault {
@@ -792,8 +794,23 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
         m_currentRequest = req;
     }
 
+    /*
+     * Lens gate G4: the text is logged exactly as it is parsed -- the lines
+     * a module origin's line added included, which is how a replay puts the
+     * clauses on the same lines -- and stays open until the policy below has
+     * done its retiring, so a mutation that lands meanwhile is anchored
+     * inside it.
+     */
+    boost::shared_ptr<const std::string> spText( new std::string( text ) );
+    const uint32_t textId = m_rt.getWorld()->beginText(
+        kind == vault::unify::ClauseOrigin::MODULE,
+        pFileInfo ? pFileInfo->getFileUri() : std::string(),
+        spText,
+        replacing ? vault::unify::ChangeEntry::REPLACE_PREDICATES
+                  : vault::unify::ChangeEntry::APPEND );
+
     const int errorCount = m_rt.parseExecuteSegment(
-        text.begin(), text.end(),
+        spText->begin(), spText->end(),
         [this]( boost::shared_ptr<vault::unify::Job> ) {
             Guard g( m_mutex );
             m_cond.notify_all();
@@ -835,6 +852,8 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
             }
         }
     }
+
+    m_rt.getWorld()->endText( textId, (uint32_t) errorCount );
 
     std::vector<vault::unify::CatalogueEntry> after;
     m_rt.getWorld()->copyCatalogue( after );
@@ -929,8 +948,7 @@ void LocalSession::doUndefine( RequestId req, PredicateKey key, ModuleId scope )
      * nothing.
      */
     vault::unify::World* pWorld = m_rt.getWorld().get();
-    const size_t retired = pWorld->retirePredicate(
-        key.name, (int) key.arity, pWorld->clauseStoreSize() );
+    const size_t retired = pWorld->undefinePredicate( key.name, (int) key.arity );
 
     Defined defined;
     defined.req = req;
@@ -1452,10 +1470,10 @@ void LocalSession::doInspect( RequestId req, QueryId qid, std::uint64_t index,
 }
 
 // ---------------------------------------------------------------------------
-// Image and debug -- declared, honestly unimplemented
+// Image -- save (gate G4); load and insert still to come
 // ---------------------------------------------------------------------------
 
-RequestId LocalSession::save( std::string, SaveOptions )
+RequestId LocalSession::save( std::string path, SaveOptions options )
 {
     RequestId req;
     {
@@ -1463,8 +1481,67 @@ RequestId LocalSession::save( std::string, SaveOptions )
         req = m_nextRequest++;
     }
     emit( Started{ req } );
-    emit( Failed{ req, "images need engine items E5, E6 and E13", false } );
+    post( [this, req, path, options]() { doSave( req, path, options ); } );
     return req;
+}
+
+
+namespace {
+
+std::string utcNow()
+{
+    const std::time_t now = std::time( NULL );
+    std::tm tm;
+#if defined( _WIN32 )
+    gmtime_s( &tm, &now );
+#else
+    gmtime_r( &now, &tm );
+#endif
+    char buf[32];
+    std::strftime( buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm );
+    return buf;
+}
+
+} // namespace
+
+
+void LocalSession::doSave( RequestId req, std::string path, SaveOptions options )
+{
+    /*
+     * On the session thread, so no define is half-parsed: every text in the
+     * log is closed. A query may still be asserting on the worker; the
+     * snapshot is taken in one critical section with the generation, so
+     * such an assert is wholly in this image or wholly out of it.
+     */
+    std::vector<vault::unify::ChangeEntry> log;
+    uint64_t generation = 0;
+    m_rt.getWorld()->snapshotChangeLog( log, generation );
+
+    const Capabilities caps = describe();
+    vault::unify::ImageMeta meta;
+    meta.engine = caps.coreName + " " + caps.coreVersion;
+    meta.created = utcNow();
+    meta.startupGoal = options.startupGoal;
+
+    std::string text, why;
+    vault::unify::ImageStats stats;
+    if( !vault::unify::renderImage( log, generation, meta, text, why, &stats ) ) {
+        emit( Failed{ req, "cannot save: " + why, false } );
+        return;
+    }
+    if( !vault::unify::writeFileReplacing( path, text, why ) ) {
+        emit( Failed{ req, "cannot save: " + why, false } );
+        return;
+    }
+
+    Saved saved;
+    saved.req = req;
+    saved.path = path;
+    saved.generation = generation;
+    saved.modules = stats.modules;
+    saved.changes = stats.changes;
+    saved.bytes = text.size();
+    emit( saved );
 }
 
 

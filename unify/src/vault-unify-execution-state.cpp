@@ -187,6 +187,9 @@ int ExecutionState::appendClause( WorldPtr spWorld, Clause* clause,
         // World::moduleIdForFile() is called under this lock deliberately
         // -- see its comment.
         stamped.module = spWorld->moduleIdForFile( stamped.uriFile );
+        // Lens gate G4: the change log, from the same choke point and under
+        // the same lock, so its order is the clause store's.
+        spWorld->changeLogAppend( clause, stamped );
         clause->setOrigin( stamped );
     }
 

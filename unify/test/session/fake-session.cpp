@@ -911,12 +911,13 @@ us::RequestId FakeSession::save( std::string path, us::SaveOptions )
     if ( !m_policy.images ) {
         a.body = us::Failed{ req, "images unavailable", false };
     } else {
-        us::Defined d;
-        d.req = req;
-        a.body = d;
+        us::Saved saved;
+        saved.req = req;
+        saved.path = path;
+        saved.generation = m_generation;
+        a.body = saved;
     }
     enqueue( std::move( a ) );
-    ( void ) path;
     return req;
 }
 
