@@ -22,6 +22,7 @@
 #include "../../unify/test/session/test-harness.hpp"
 
 #include "../src/model/editor.hpp"
+#include "../src/model/unicode.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -48,20 +49,57 @@ struct Rng {
 
 bool continuation( char c ) { return ( (unsigned char) c & 0xC0 ) == 0x80; }
 
+/*
+ * The naive model's own idea of a character: decode everything, then walk
+ * codepoints. It shares only the TABLE of what extends a cluster with the
+ * code under test (lens::extendsCluster, held to real terminals by the
+ * width corpus) -- not the walking, which is the part that could be wrong.
+ */
+struct Decoded {
+    std::vector<std::size_t> offsets;   //!< where each codepoint starts
+    std::vector<char32_t> cps;
+};
+
+Decoded decode( const std::string& t )
+{
+    Decoded d;
+    for( std::size_t i = 0; i < t.size(); ) {
+        std::size_t end = i + 1;
+        while( end < t.size() && continuation( t[end] ) ) { ++end; }
+        d.offsets.push_back( i );
+        const std::vector<char32_t> one = lens::decodeUtf8( t.substr( i, end - i ) );
+        d.cps.push_back( one.empty() ? 0xFFFD : one[0] );
+        i = end;
+    }
+    return d;
+}
+
+std::size_t indexAt( const Decoded& d, std::size_t offset )
+{
+    std::size_t i = 0;
+    while( i < d.offsets.size() && d.offsets[i] < offset ) { ++i; }
+    return i;
+}
+
 std::size_t naivePrevious( const std::string& t, std::size_t at )
 {
     if( at == 0 ) { return 0; }
-    --at;
-    while( at > 0 && continuation( t[at] ) ) { --at; }
-    return at;
+    const Decoded d = decode( t );
+    std::size_t j = indexAt( d, at ) - 1;
+    while( j > 0 && lens::extendsCluster( d.cps[j] ) && d.cps[j - 1] != U'\n' ) { --j; }
+    return d.offsets[j];
 }
 
 std::size_t naiveNext( const std::string& t, std::size_t at )
 {
     if( at >= t.size() ) { return t.size(); }
-    ++at;
-    while( at < t.size() && continuation( t[at] ) ) { ++at; }
-    return at;
+    const Decoded d = decode( t );
+    std::size_t j = indexAt( d, at );
+    const bool newline = d.cps[j] == U'\n';
+    ++j;
+    while( !newline && j < d.cps.size() && d.cps[j] != U'\n'
+           && lens::extendsCluster( d.cps[j] ) ) { ++j; }
+    return j < d.offsets.size() ? d.offsets[j] : t.size();
 }
 
 /** What C-k removes from `t` at `at`. */
@@ -75,7 +113,10 @@ std::string naiveKill( const std::string& t, std::size_t at )
 
 const char* const kInserts[] = {
     "a", "b", " ", "\n", "$x", "{", "}", "\xc3\xa9" /* é */,
-    "\xe6\xbc\xa2" /* 漢 */, "\xf0\x9f\x98\x80" /* 😀 */, "ab\ncd", "colour( red );"
+    "\xe6\xbc\xa2" /* 漢 */, "\xf0\x9f\x98\x80" /* 😀 */, "ab\ncd", "colour( red );",
+    /* G3.6 part 2: what joins the character before it, alone and attached */
+    "\xcc\x81" /* combining acute */, "e\xcc\x81", "\xe1\x85\xa1" /* jamo vowel */,
+    "\xe1\x84\x92" /* jamo initial */, "\xf0\x9f\x8f\xbd" /* skin tone */
 };
 
 enum Op { Insert, Backspace, Delete, Kill, Yank, Undo, Redo, Move, OpCount };

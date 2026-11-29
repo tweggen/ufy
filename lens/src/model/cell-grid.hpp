@@ -24,6 +24,8 @@
  * accidentally start depending on it.
  */
 
+#include "unicode.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -62,39 +64,19 @@ struct Attr {
 
 struct Cell {
     char32_t ch = U' ';
+    /**
+     * What belongs to `ch` and is drawn with it, in the same cell: combining
+     * marks, a variation selector (G3.6 part 2). Empty for nearly every cell,
+     * and short enough to live in the string's own storage when it is not.
+     */
+    std::u32string marks;
     Attr     attr;
 
     bool operator == ( const Cell& o ) const
     {
-        return ch == o.ch && attr == o.attr;
+        return ch == o.ch && marks == o.marks && attr == o.attr;
     }
 };
-
-/**
- * How many columns a character occupies.
- *
- * Zero for combining marks, two for East Asian wide characters, one
- * otherwise. Without this a single CJK character in a clause head misaligns
- * every column to its right, in every panel and in every golden -- UI.md
- * section 3.1 names it explicitly for that reason.
- *
- * The honest limit: this is per-CODEPOINT, so it handles wide characters and
- * combining marks but not full grapheme clusters (an emoji with a skin-tone
- * modifier, a regional-indicator flag). Correct clustering arrives with the
- * editor in G3, where it is gated by a test over a CJK and combining-mark
- * corpus. Until then this is right for the cases lens actually renders and
- * wrong only for cases it cannot yet produce.
- */
-int displayWidth( char32_t ch );
-
-/** Columns occupied by a UTF-8 string, summing displayWidth(). */
-int displayWidth( const std::string& utf8 );
-
-/** Decode UTF-8 into codepoints. Invalid bytes become U+FFFD. */
-std::vector<char32_t> decodeUtf8( const std::string& utf8 );
-
-/** Encode one codepoint as UTF-8. */
-std::string encodeUtf8( char32_t ch );
 
 class CellGrid {
 public:

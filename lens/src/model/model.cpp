@@ -1623,13 +1623,9 @@ std::vector<CommandRequest> foldPrompt( Model& model, Buffer& palette,
         return std::vector<CommandRequest>();
     }
     if( key.code == Key::Code::Backspace ) {
-        /* A codepoint, not a byte -- see foldTranscript. */
+        /* A whole character, accents and all -- see foldTranscript. */
         if( !input.empty() ) {
-            std::size_t at = input.size() - 1;
-            while( at > 0 && ( (unsigned char) input[at] & 0xC0 ) == 0x80 ) {
-                --at;
-            }
-            input.erase( at );
+            input.erase( previousCluster( input, input.size() ) );
         }
         return std::vector<CommandRequest>();
     }
@@ -2132,12 +2128,10 @@ std::vector<CommandRequest> foldTranscript( Model& model, Buffer& buffer,
 
     if( key.code == Key::Code::Backspace ) {
         if( t.cursor > 0 ) {
-            /* Back over a whole codepoint, not a byte: deleting half of a
-             * multi-byte character leaves the buffer holding invalid UTF-8. */
-            std::size_t at = t.cursor - 1;
-            while( at > 0 && ( (unsigned char) t.input[at] & 0xC0 ) == 0x80 ) {
-                --at;
-            }
+            /* Back over a whole character, not a byte or a codepoint:
+             * half a multi-byte character is invalid UTF-8, and a letter
+             * without its accent is a different letter (G3.6). */
+            const std::size_t at = previousCluster( t.input, t.cursor );
             t.input.erase( at, t.cursor - at );
             t.cursor = at;
         }
@@ -2146,31 +2140,17 @@ std::vector<CommandRequest> foldTranscript( Model& model, Buffer& buffer,
 
     if( key.code == Key::Code::Delete ) {
         if( t.cursor < t.input.size() ) {
-            std::size_t end = t.cursor + 1;
-            while( end < t.input.size()
-                   && ( (unsigned char) t.input[end] & 0xC0 ) == 0x80 ) {
-                ++end;
-            }
-            t.input.erase( t.cursor, end - t.cursor );
+            t.input.erase( t.cursor, nextCluster( t.input, t.cursor ) - t.cursor );
         }
         return requests;
     }
 
     if( key.code == Key::Code::Left ) {
-        while( t.cursor > 0 ) {
-            --t.cursor;
-            if( ( (unsigned char) t.input[t.cursor] & 0xC0 ) != 0x80 ) { break; }
-        }
+        t.cursor = previousCluster( t.input, t.cursor );
         return requests;
     }
     if( key.code == Key::Code::Right ) {
-        while( t.cursor < t.input.size() ) {
-            ++t.cursor;
-            if( t.cursor >= t.input.size()
-                || ( (unsigned char) t.input[t.cursor] & 0xC0 ) != 0x80 ) {
-                break;
-            }
-        }
+        t.cursor = nextCluster( t.input, t.cursor );
         return requests;
     }
     if( key.code == Key::Code::Home ) { t.cursor = 0; return requests; }
@@ -2433,10 +2413,8 @@ std::vector<CommandRequest> foldCatalogue( Model& model, const Key& key )
         return requests;
     }
     if( key.code == Key::Code::Backspace ) {
-        while( !c.filter.empty() ) {
-            const unsigned char last = (unsigned char) c.filter.back();
-            c.filter.pop_back();
-            if( ( last & 0xC0 ) != 0x80 ) { break; }   /* a whole codepoint */
+        if( !c.filter.empty() ) {
+            c.filter.erase( previousCluster( c.filter, c.filter.size() ) );   /* a whole character */
         }
         c.selected = 0;
         c.top = 0;
