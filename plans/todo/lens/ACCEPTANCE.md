@@ -17,8 +17,8 @@ by gates whose criteria are executable.
 > | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E10, E14, E16** are done;
-> **E9, E11, E12, E13, E15** are not. `ctest` is 33/33 on `build/unify` and
-> 79/79 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> **E11, E12, E13, E15** are not (E9 done 2026-11-29). `ctest` is 34/34 on `build/unify` and
+> 80/80 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -549,7 +549,7 @@ Three harnesses, all in the repo's established golden style
 | G4.9 | Imports inside module text are not re-followed on load, and a post-load `import` of a module already in the image does not duplicate it — on a machine where the original imported files do **not** exist (engine item E13). |
 | G4.10 | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. |
 | G4.11 | `#!ufy-image 2` is refused with a clear message and no partial read. |
-| G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). |
+| G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* |
 | G4.13 | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. |
 | G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
 | G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |

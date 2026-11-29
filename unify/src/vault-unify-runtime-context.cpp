@@ -505,6 +505,19 @@ RuntimeContext::~RuntimeContext()
 }
 
 
+int RuntimeContext::resetWorld()
+{
+    // Built and initialised before it is published, so a reader on another
+    // thread never sees a World without its builtins.
+    vault::unify::WorldPtr spWorld( new vault::unify::World() );
+    spWorld->init();
+    boost::atomic_store( &m_spWorld, spWorld );
+    m_esRoot = m_spWorld->getRootState();
+    m_importedFiles.clear();
+    return 0;
+}
+
+
 int RuntimeContext::setupDone()
 {
     /*

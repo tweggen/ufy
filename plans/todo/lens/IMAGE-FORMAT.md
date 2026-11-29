@@ -319,6 +319,14 @@ fresh `World` and root `ExecutionState`, and reuses the existing worker
 thread. It is a subset of ROADMAP 5.1's shutdown work, not a replacement
 for it.
 
+*(2026-11-29: done, as `RuntimeContext::resetWorld()`, and smaller than
+this section feared. Nothing needs draining: the Engine holds no World,
+and every job holds a `WorldPtr` to its own world. A query running across a
+reset finishes on the old world and keeps it alive until it does. What
+`load` must still decide is whether to wait for such a query or refuse
+while one runs, since its effects land in a world nobody can see. That is
+step 4's call.)*
+
 ## 8. Journal and crash recovery
 
 The `@changes` log is the same data a session accumulates as it runs, so
