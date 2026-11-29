@@ -135,6 +135,10 @@ public:
 
                 ftxui::Pixel& pixel = screen.PixelAt( x, y );
                 pixel.character = encodeUtf8( cell.ch );
+                for( char32_t mark : cell.marks ) {
+                    /* G3.6: a cluster is one pixel; the terminal composes it. */
+                    pixel.character += encodeUtf8( mark );
+                }
                 applyAttr( pixel, cell.attr, m_tier );
             }
         }

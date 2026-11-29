@@ -11,11 +11,11 @@
  * buffer, a point, an undo history grouped by edit burst, and a kill ring.
  * The Source panel owns one; the keys that drive it live in model.cpp.
  *
- * Offsets are BYTES into UTF-8 text, and the point is always on a codepoint
- * boundary -- every movement and every deletion steps whole codepoints, so
- * no operation can leave half a character behind. (Grapheme clusters --
- * a base and its combining marks as one step -- are the width corpus's
- * business, G3.6 part 2.)
+ * Offsets are BYTES into UTF-8 text, and the point is always on a CLUSTER
+ * boundary (unicode.hpp): every movement and every deletion steps a whole
+ * user-perceived character -- a letter with its accents, a syllable spelled
+ * in jamo -- so no operation leaves half a character, or a letter without
+ * its accent, behind.
  *
  * Undo is unbounded within a session (UI.md 3.1) and SEPARATE from world
  * undo (G3.8): it changes the text in front of you, never what the engine
@@ -131,6 +131,13 @@ private:
 
     std::size_t previousBoundary( std::size_t offset ) const;
     std::size_t nextBoundary( std::size_t offset ) const;
+    bool onBoundary( std::size_t offset ) const;
+    std::size_t lineOfOffset( std::size_t offset ) const;
+    /** The nearest cluster boundary at or before / after `offset`. */
+    std::size_t snapBack( std::size_t offset ) const;
+    std::size_t snapForward( std::size_t offset ) const;
+    /** Where on a line the screen column `column` falls (G3.6 part 2). */
+    std::size_t offsetAtColumn( std::size_t lineIndex, std::size_t column ) const;
     char byteAt( std::size_t offset ) const;
     void indexLines() const;
     void setVerticalGoal();
@@ -147,7 +154,7 @@ private:
     std::deque<std::string> m_killRing;
     bool m_killing = false;      //!< the last command was a kill
 
-    /** Up/Down keep the column they started from, in codepoints. */
+    /** Up/Down keep the screen column they started from (display width). */
     bool m_vertical = false;
     std::size_t m_goalColumn = 0;
 

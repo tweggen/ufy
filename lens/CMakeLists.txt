@@ -154,6 +154,7 @@ add_library(lens-model STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/editor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/transcript.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/text-wrap.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/unicode.cpp"
 )
 target_link_libraries(lens-model PUBLIC lens-modreg)
 # The session boundary only -- a header of pure standard C++ (gate G0.1), so
@@ -224,6 +225,21 @@ if(NOT MSVC)
 endif()
 add_test(NAME lens-editor COMMAND lens-editor-test)
 set_tests_properties(lens-editor PROPERTIES TIMEOUT 120)
+
+# Gate G3.6, part 2: a CJK and combining-mark corpus lines up -- measured,
+# drawn, in the Solutions table and under the Source panel's cursor.
+add_executable(lens-width-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/width-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+)
+target_link_libraries(lens-width-test PRIVATE lens-model lens-modreg lens-layout)
+if(NOT MSVC)
+    target_compile_options(lens-width-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-width COMMAND lens-width-test)
+set_tests_properties(lens-width PROPERTIES TIMEOUT 120)
 
 # The third test category: what happens BETWEEN frames. See the file's own
 # comment for why neither the model tests nor the golden screens could see

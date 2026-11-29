@@ -5,6 +5,7 @@
  */
 
 #include "editor.hpp"
+#include "unicode.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -185,9 +186,7 @@ std::vector<std::string> EditBuffer::lines() const
 
 std::size_t EditBuffer::pointLine() const
 {
-    indexLines();
-    return (std::size_t)( std::upper_bound( m_lineStarts.begin(), m_lineStarts.end(),
-                                            m_point ) - m_lineStarts.begin() ) - 1;
+    return lineOfOffset( m_point );
 }
 
 
@@ -200,12 +199,19 @@ std::size_t EditBuffer::pointColumn() const
 // Boundaries
 // ---------------------------------------------------------------------------
 
+/*
+ * Boundaries are CLUSTER boundaries (G3.6 part 2): a letter and its accents,
+ * a Hangul syllable spelled in jamo, an emoji and its skin tone, are one
+ * step. A cluster never spans a newline, so the line holding `offset` is
+ * all the text that can decide it.
+ */
 std::size_t EditBuffer::previousBoundary( std::size_t offset ) const
 {
     if( offset == 0 ) { return 0; }
-    --offset;
-    while( offset > 0 && continuation( byteAt( offset ) ) ) { --offset; }
-    return offset;
+    const std::size_t lineIndex = lineOfOffset( offset );
+    const std::size_t from = lineStart( lineIndex );
+    if( offset == from ) { return offset - 1; }     // back over the newline
+    return from + previousCluster( line( lineIndex ), offset - from );
 }
 
 
@@ -213,10 +219,51 @@ std::size_t EditBuffer::nextBoundary( std::size_t offset ) const
 {
     const std::size_t n = size();
     if( offset >= n ) { return n; }
-    ++offset;
-    while( offset < n && continuation( byteAt( offset ) ) ) { ++offset; }
-    return offset;
+    const std::size_t lineIndex = lineOfOffset( offset );
+    const std::size_t from = lineStart( lineIndex );
+    const std::string text = line( lineIndex );
+    if( offset - from >= text.size() ) { return offset + 1; }   // over the newline
+    return from + nextCluster( text, offset - from );
 }
+
+
+bool EditBuffer::onBoundary( std::size_t offset ) const
+{
+    const std::size_t lineIndex = lineOfOffset( offset );
+    const std::size_t from = lineStart( lineIndex );
+    return isClusterBoundary( line( lineIndex ), offset - from );
+}
+
+
+std::size_t EditBuffer::lineOfOffset( std::size_t offset ) const
+{
+    indexLines();
+    return (std::size_t)( std::upper_bound( m_lineStarts.begin(), m_lineStarts.end(),
+                                            offset ) - m_lineStarts.begin() ) - 1;
+}
+
+
+std::size_t EditBuffer::snapBack( std::size_t offset ) const
+{
+    if( onBoundary( offset ) ) { return offset; }
+    const std::size_t lineIndex = lineOfOffset( offset );
+    const std::size_t from = lineStart( lineIndex );
+    const std::string text = line( lineIndex );
+    std::size_t at = 0;
+    while( true ) {
+        const std::size_t next = nextCluster( text, at );
+        if( from + next > offset || next == at ) { return from + at; }
+        at = next;
+    }
+}
+
+
+std::size_t EditBuffer::snapForward( std::size_t offset ) const
+{
+    const std::size_t back = snapBack( offset );
+    return back == offset ? offset : nextBoundary( back );
+}
+
 
 // ---------------------------------------------------------------------------
 // Undo history
@@ -311,8 +358,10 @@ void EditBuffer::insert( const std::string& text )
     change.at = m_point;
     change.text = text;
     change.pointBefore = m_point;
-    change.pointAfter = m_point + text.size();
     rawInsert( m_point, text );
+    /* Text that joins what follows it -- a letter typed before a lone
+     * accent -- would leave the point inside the cluster it made. */
+    change.pointAfter = snapForward( m_point + text.size() );
     m_point = change.pointAfter;
     /*
      * A burst of typing is one undo step; a newline is a step of its own
@@ -335,9 +384,11 @@ bool EditBuffer::backspace()
     change.inserted = false;
     change.at = from;
     change.pointBefore = m_point;
-    change.pointAfter = from;
     change.text = rawErase( from, m_point - from );
-    m_point = from;
+    /* Deleting a newline can put a lone accent after a letter, and the
+     * point inside the cluster that makes. */
+    change.pointAfter = snapBack( from );
+    m_point = change.pointAfter;
     record( change, Burst::Deleting );
     return true;
 }
@@ -353,8 +404,9 @@ bool EditBuffer::deleteForward()
     change.inserted = false;
     change.at = m_point;
     change.pointBefore = m_point;
-    change.pointAfter = m_point;
     change.text = rawErase( m_point, to - m_point );
+    change.pointAfter = snapBack( m_point );
+    m_point = change.pointAfter;
     record( change, Burst::Deleting );
     return true;
 }
@@ -375,8 +427,9 @@ bool EditBuffer::killLine()
     change.inserted = false;
     change.at = m_point;
     change.pointBefore = m_point;
-    change.pointAfter = m_point;
     change.text = rawErase( m_point, to - m_point );
+    change.pointAfter = snapBack( m_point );
+    m_point = change.pointAfter;
     record( change, Burst::None );
 
     if( m_killing && !m_killRing.empty() ) {
@@ -401,8 +454,8 @@ bool EditBuffer::yank()
     change.at = m_point;
     change.text = text;
     change.pointBefore = m_point;
-    change.pointAfter = m_point + text.size();
     rawInsert( m_point, text );
+    change.pointAfter = snapForward( m_point + text.size() );
     m_point = change.pointAfter;
     record( change, Burst::None );   // a yank is one step, whatever it holds
     return true;
@@ -420,7 +473,7 @@ void EditBuffer::setPoint( std::size_t offset )
     const std::size_t n = size();
     if( offset > n ) { offset = n; }
     while( offset > 0 && offset < n && continuation( byteAt( offset ) ) ) { --offset; }
-    m_point = offset;
+    m_point = snapBack( offset );
 }
 
 
@@ -439,11 +492,26 @@ void EditBuffer::moveLineEnd()
 void EditBuffer::setVerticalGoal()
 {
     if( m_vertical ) { return; }
-    std::size_t column = 0;
-    for( std::size_t at = lineStart( pointLine() ); at < m_point; at = nextBoundary( at ) ) {
-        ++column;
+    /* In COLUMNS, as the screen has them: across a line of ideographs the
+     * cursor stays over the same place, not the same character count. */
+    const std::string text = line( pointLine() );
+    m_goalColumn = (std::size_t) displayWidth( text.substr( 0, pointColumn() ) );
+}
+
+
+std::size_t EditBuffer::offsetAtColumn( std::size_t lineIndex, std::size_t column ) const
+{
+    /* The last place on the line at or before `column`: a wide character
+     * the column falls inside is not entered. */
+    const std::string text = line( lineIndex );
+    std::size_t used = 0;
+    std::size_t at = 0;
+    for( const Cluster& c : clusters( text ) ) {
+        if( used + (std::size_t) c.width > column ) { break; }
+        used += (std::size_t) c.width;
+        at = c.end;
     }
-    m_goalColumn = column;
+    return lineStart( lineIndex ) + at;
 }
 
 
@@ -456,12 +524,8 @@ void EditBuffer::moveUp()
     setVerticalGoal();
     const std::size_t lineIndex = pointLine();
     if( lineIndex == 0 ) { return; }
-    const std::size_t from = lineStart( lineIndex - 1 );
-    const std::size_t end = from + line( lineIndex - 1 ).size();
-    std::size_t at = from;
-    for( std::size_t c = 0; c < m_goalColumn && at < end; ++c ) { at = nextBoundary( at ); }
     const std::size_t goal = m_goalColumn;
-    setPoint( at );
+    setPoint( offsetAtColumn( lineIndex - 1, goal ) );
     m_vertical = true;
     m_goalColumn = goal;
 }
@@ -469,19 +533,13 @@ void EditBuffer::moveUp()
 
 void EditBuffer::moveDown()
 {
-    /* Even when there is no line to go to: any command between two kills
-     * starts a new kill-ring entry, and ends a burst of typing. */
     m_killing = false;
     endBurst();
     setVerticalGoal();
     const std::size_t lineIndex = pointLine();
     if( lineIndex + 1 >= lineCount() ) { return; }
-    const std::size_t from = lineStart( lineIndex + 1 );
-    const std::size_t end = from + line( lineIndex + 1 ).size();
-    std::size_t at = from;
-    for( std::size_t c = 0; c < m_goalColumn && at < end; ++c ) { at = nextBoundary( at ); }
     const std::size_t goal = m_goalColumn;
-    setPoint( at );
+    setPoint( offsetAtColumn( lineIndex + 1, goal ) );
     m_vertical = true;
     m_goalColumn = goal;
 }
@@ -551,7 +609,12 @@ std::string EditBuffer::brokenInvariant() const
         return why.str();
     }
     if( m_point < n && continuation( byteAt( m_point ) ) ) {
-        why << "the point " << m_point << " is inside a character";
+        why << "the point " << m_point << " is inside a codepoint";
+        return why.str();
+    }
+    if( !onBoundary( m_point ) ) {
+        why << "the point " << m_point << " is inside a character (between a "
+            << "base and its marks)";
         return why.str();
     }
     const std::string whole = text();

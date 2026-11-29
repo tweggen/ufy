@@ -474,11 +474,14 @@ void drawTranscript( CellGrid& grid, const Buffer& buffer, const Rect& inner,
     if( focused && !browsing ) {
         Attr cursor;
         cursor.reverse = true;
-        const std::string under = after.empty() ? " " : after.substr( 0, 1 );
+        /* The whole character under the cursor: it was one BYTE, which on
+         * anything outside ASCII drew U+FFFD (found by G3.6's width test). */
+        const std::size_t underEnd = nextCluster( after, 0 );
+        const std::string under = after.empty() ? " " : after.substr( 0, underEnd );
         at += grid.drawText( inner.x + at, promptRow, under, inner.w - at,
                              cursor );
         if( !after.empty() ) {
-            grid.drawText( inner.x + at, promptRow, after.substr( 1 ),
+            grid.drawText( inner.x + at, promptRow, after.substr( underEnd ),
                            inner.w - at, Attr() );
         }
     } else {
@@ -762,9 +765,7 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
         std::string under = " ";
         std::size_t next = column;
         if( column < line.size() ) {
-            next = column + 1;
-            while( next < line.size()
-                   && ( (unsigned char) line[next] & 0xC0 ) == 0x80 ) { ++next; }
+            next = nextCluster( line, column );   /* the whole character, marks and all */
             under = line.substr( column, next - column );
         }
         at += grid.drawText( inner.x + at, y, under, inner.w - at, cursor );

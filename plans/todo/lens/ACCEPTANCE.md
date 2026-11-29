@@ -12,7 +12,7 @@ by gates whose criteria are executable.
 > | **G1** Shell | **CLOSED** 2026-09-07 | tiling, four layouts, degradation, `--script`, commands, help, palette |
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
-> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) one of three parts done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
+> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) two of three parts done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G4, G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E7, E10, E14, E16** are done; **E6,
@@ -274,7 +274,7 @@ Three harnesses, all in the repo's established golden style
 > press F3" could not have worked on any definition, however good the
 > editor. Both items are recorded in `unify/ROADMAP.md`.
 >
-> Open: G3.6 (the editor — part 1 of 3 done, see its note). G3.7: see the note below. G3.8: done, see the
+> Open: G3.6 (the editor — parts 1 and 2 of 3 done, see their notes). G3.7: see the note below. G3.8: done, see the
 > note after G3.7's.
 >
 > **2026-11-28 — G3.7: bounds agreed, gate deferred.** The maintainer
@@ -386,11 +386,53 @@ Three harnesses, all in the repo's established golden style
 > and yanks become moves): unchecked, kill-append-and-yank doubles the
 > text per cycle and the first version of the test exhausted memory.
 >
-> Open in G3.6: part 2, the width corpus (grapheme clusters -- today a
-> combining mark is its own step, and nothing measures display width),
-> and part 3, completion. UI.md 3.1's other v1 items -- selection,
-> auto-indent, bracket matching, highlighting, OSC 52 -- are not gate
-> criteria and are not started.
+> Open in G3.6: part 3, completion. UI.md 3.1's other v1 items --
+> selection, auto-indent, bracket matching, highlighting, OSC 52 -- are
+> not gate criteria and are not started.
+>
+> **2026-11-29 — G3.6 part 2 of 3: the width corpus.** `lens-width`, over
+> thirteen clause heads chosen for what breaks columns: CJK ideographs,
+> Hangul syllables and Hangul spelled in jamo, fullwidth and halfwidth
+> forms, hiragana, an accent precomposed and the same accent combining,
+> two marks on one base, a Thai vowel sign, an emoji with a skin tone.
+> Unify's names are ASCII (`[$a-zA-Z_][a-zA-Z_0-9]*`), so the corpus puts
+> them where programs do, in string arguments, plus a comment. Every width
+> and character count was worked out by hand, not read back from the code.
+> Checked: each line's measured width; each line drawn, ending in that
+> column with its marks kept (and `toText`, which goldens hold, keeping
+> them); the Solutions table, whose next column starts in the same place
+> on every row AND whose strings each take exactly their true width (a
+> table measuring and drawing by the same wrong rule agrees with itself,
+> so agreement alone proves nothing); the Source panel, where the cursor
+> steps a whole character, its block holds base and marks, and it sits in
+> the column the grid drew; Up/Down keeping the screen column across a
+> wide line; and the prompt.
+>
+> What changed: `lens/src/model/unicode.hpp` -- one module for the screen
+> and the editor -- with a clustering rule (a base and what extends it:
+> combining marks, variation selectors, skin tones, Hangul medial and
+> final jamo, zero-width joiners) and wider tables; a `Cell` holds its
+> cluster's marks, and the terminal writes them out (they were dropped);
+> `EditBuffer`, the transcript prompt, the palette and the catalogue
+> filter step by cluster; Up/Down keep a display column. Found on the
+> way: the prompt's cursor block was one BYTE of the input, so on any
+> non-ASCII character it drew U+FFFD; fixed, with a case.
+>
+> The property test now inserts lone accents, jamo and skin tones too,
+> and its naive model walks clusters itself (sharing only the table). One
+> boundary case it could not reach by chance is a named case: joining a
+> line onto a lone accent at the start of the next. Sixteen mutations --
+> tables, drawing, views, editor -- each caught; a seventeenth survived
+> because the code it removed could never decide anything, and the code
+> went instead.
+>
+> Not done, and not claimed: Unicode's full cluster rule (UAX #29) --
+> lens does not join across a ZWJ (an emoji family draws as its members)
+> or pair regional indicators (a flag draws as two letters), because both
+> let one inserted character move a boundary elsewhere in the line;
+> East Asian Ambiguous characters are narrow; and a terminal that draws
+> an emoji at a width other than Unicode's will still disagree with lens,
+> which no grid-side code can fix.
 >
 > One mechanism came with it that later panels will reuse. A session
 > event can now ask for something: `Model::takeRequests()` holds what
