@@ -12,12 +12,12 @@ by gates whose criteria are executable.
 > | **G1** Shell | **CLOSED** 2026-09-07 | tiling, four layouts, degradation, `--script`, commands, help, palette |
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
-> | **G3** Browser | **PARTIAL** | G3.1–G3.5, G3.8 and H done; G3.6 (the editor) two of three parts done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
+> | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G4, G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E7, E10, E14, E16** are done; **E6,
 > E9, E11, E12, E13, E15** are not. `ctest` is 31/31 on `build/unify` and
-> 74/74 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 77/77 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -274,8 +274,8 @@ Three harnesses, all in the repo's established golden style
 > press F3" could not have worked on any definition, however good the
 > editor. Both items are recorded in `unify/ROADMAP.md`.
 >
-> Open: G3.6 (the editor — parts 1 and 2 of 3 done, see their notes). G3.7: see the note below. G3.8: done, see the
-> note after G3.7's.
+> Open: G3.7, see the note below. G3.6 (the editor) and G3.8: done, see
+> their notes after G3.7's.
 >
 > **2026-11-28 — G3.7: bounds agreed, gate deferred.** The maintainer
 > chose B1–B3 (in the table) and, in the same breath, chose not to make
@@ -434,6 +434,50 @@ Three harnesses, all in the repo's established golden style
 > an emoji at a width other than Unicode's will still disagree with lens,
 > which no grid-side code can fix.
 >
+> **2026-11-29 — G3.6 part 3 of 3: completion. G3.6 done.** Tab in the
+> Source editor completes the name before the cursor. A plain name
+> completes from the catalogue's predicates and the builtins `describe()`
+> reports, each name once and shown with every arity (`colour/1
+> colour/2`); synthesized helpers are left out, by their Origin, not their
+> `__` prefix. A `$name` completes from the variables of the clause the
+> cursor is in, after it as well as before, since a clause is a Unify
+> variable's whole scope. One candidate is inserted; several extend to
+> the prefix they share and are listed on the message line, as many as
+> fit and "(+N more)". A completion is one undo step of its own
+> (`EditBuffer::insertStep`, which yank now uses too), so C-z takes back
+> what Tab added and not the typing before it. Inside a string or a
+> comment, in the middle of a name, or after a number, nothing is
+> completed and the message line says why.
+>
+> `lens/src/model/completion.hpp` is pure, text and point in and
+> candidates out, and reads a clause's extent as the parser does: a `;`
+> or a closing `}` with no parenthesis or brace open, strings, escapes
+> and both comment forms skipped. A stray closer in half-typed text does
+> not unbalance what follows it.
+>
+> **Tab, decided by the maintainer 2026-11-29**: UI.md gave Tab both to
+> focus cycling (section 2) and to completion (section 3.1). Tab completes
+> in the Source editor and moves to the next tile everywhere else,
+> including on the policy selector; `C-x o` (Emacs's other-window) moves
+> to the next tile from anywhere, and S-Tab still moves back, so Source
+> never holds the keyboard.
+>
+> Checked by `lens-completion`, 17 cases: the scanner over strings,
+> escapes, comments, clause ends, nested braces, a map in a head and
+> stray closers; Tab in a model with a catalogue and capabilities; and
+> one case in `lens-session` against the real engine, completing the
+> builtin `startswith` (in no module, so only `describe()` names it), a
+> variable and a user predicate, then F3. Forty mutations, all caught.
+> One survived at first, the message line's width, because no case sat
+> on the boundary. A case now does, a column either side. Four checks
+> that a token's middle was the point never decided anything, since the
+> byte before such a point is never a name character, so they went. So
+> did the bracket depth: a `;` inside brackets but outside parentheses is
+> not Unify.
+>
+> UI.md 3.1's other v1 items (selection, auto-indent, bracket matching,
+> highlighting, OSC 52) are not gate criteria and are not started.
+>
 > One mechanism came with it that later panels will reuse. A session
 > event can now ask for something: `Model::takeRequests()` holds what
 > `foldSession` decided, and every loop that folds events issues it. That
@@ -446,7 +490,7 @@ Three harnesses, all in the repo's established golden style
 | G3.3 **[done]** | Editing and `F3` redefines it under `ReplacePredicates`: the catalogue count updates, the old clauses are gone, other predicates are untouched, and the transcript reports `name/arity replaced (n clauses)`. *(2026-11-28: against the real engine. Deleting `colour( green );` from colour/1's definition and pressing F3 leaves colour/1 with one clause in the catalogue AND in the engine's answers, warm/1 untouched, and the transcript line `-- colour/1 replaced (1 clause)`. The count needed a new field on `Defined`, `replacedClauses`, parallel to `replaced`; SESSION-API.md is amended. An edit that does not parse changes nothing: the clauses the parser had already appended are taken back, the old definition stands, the edit stays in the panel, and the status line says so. That case first passed vacuously. The core sent `WorldChanged` only for a clean define, so lens's catalogue never refreshed and kept showing the old count whatever the engine held. The test now asks the engine, and the core announces every change of generation. Seven mutations, each caught.)* |
 | G3.4 **[done]** | `WorldChanged` refreshes the catalogue with no panel polling (asserted by request-count on the session). *(2026-11-28: one listing per `WorldChanged`. Changes that arrive while a listing is in flight coalesce into exactly one more. A hundred keystrokes with no change ask for none, in the model test and against the real engine. The first listing is asked for when a session's capabilities arrive, so a model with no engine asks nothing.)* |
 | G3.5 **[done]** | Filter-as-you-type over a catalogue of 5,000 keys stays within the frame budget. *(2026-11-28: the budget is 50 ms, the interactive loop's poll interval, measured as the WORST keystroke of fold plus a full render. The first implementation took 51 ms and failed: it re-sorted every key on each of the several calls a keystroke makes. Sorting once per listing brought it to 20 ms. Asserted only in optimised builds; an unoptimised or sanitizer build skips the timing check and says so, since it would measure the build. A filter searches the stubs too, because it is how you find a builtin.)* |
-| G3.6 | **Editor.** A property test applying 10,000 random edit operations (insert, delete, kill, yank, undo, redo) never corrupts the buffer and always round-trips to the same text under full undo. A width corpus of CJK and combining-mark clause heads renders with correct column alignment. Completion offers catalogue predicates, builtins and in-scope variables. |
+| G3.6 **[done]** | **Editor.** A property test applying 10,000 random edit operations (insert, delete, kill, yank, undo, redo) never corrupts the buffer and always round-trips to the same text under full undo. A width corpus of CJK and combining-mark clause heads renders with correct column alignment. Completion offers catalogue predicates, builtins and in-scope variables. *(2026-11-29: `lens-editor` (three seeds of 10,000 operations against a naive model), `lens-width` (thirteen hand-measured corpus lines, drawn, in Solutions and under the Source cursor) and `lens-completion` plus one `lens-session` case against the real engine; see the three G3.6 notes.)* |
 | G3.7 | **Growth under redefinition.** Redefining one predicate under `ReplacePredicates` 1,000 and 10,000 times keeps, against the same world before the first edit: **(B1)** a query on an *unrelated* predicate within 1.5× its starting time; **(B2)** a query on the *redefined* predicate within 2× its starting time; **(B3)** resident memory within the starting figure plus what an undo history of 100 redefinitions may hold (1 KB a clause) plus 1 MB of slack — memory follows the undo depth, not the number of edits. Measured through `Session` only, by `unify-growth-bench` (`unify/test/session/growth-bench.cpp`), so the bounds describe behaviour, not mechanism, and hold for whatever core sits behind the boundary. *(Bounds agreed 2026-11-28; gate **deferred**, see the note below. The bench reports and does not fail the build; `--enforce` makes it fail, for the day the gate is meant to pass.)* |
 | G3.8 | **World undo.** `Ctrl-z` after a `ReplacePredicates` redefinition restores the previous clauses in their original trial order; an entry spanning a query side effect is marked non-undoable rather than silently half-applied. *(Passed 2026-11-28 — `lens-session-test`, nine G3.8 cases against the real engine; how "spanning" is read is in the dated note above.)* |
 | **H** **[done]** | Help topics for the browser and for the three overwrite policies exist and are reachable by `F1` from the source panel with the policy selector focused. *(2026-11-28: topics `catalogue`, `source` and `overwrite-policies`. The selector is a line of its own under the Source panel's header, reached with Up from the first line. Left and Right change the policy, and F1 there opens the policies page; F1 in the text opens `source`. Fail is explained as refused until engine item E12, which is what the core does.)* |

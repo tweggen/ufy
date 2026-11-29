@@ -57,7 +57,7 @@ public:
             UT_FAIL( "layout '" << layout << "' has no transcript" );
         }
         while ( m_model.focusedBuffer() != transcript ) {
-            press( "Tab" );
+            press( "C-x o" );
         }
     }
 
@@ -146,7 +146,7 @@ public:
 
     SessionBridge& bridge() { return m_bridge; }
 
-    /** Tab until a `kind` panel has focus. */
+    /** C-x o until a `kind` panel has focus (Tab completes in Source). */
     void focus( PanelKind kind )
     {
         for ( int i = 0; i < 24; ++i ) {
@@ -154,7 +154,7 @@ public:
             if ( focused && focused->kind == kind ) {
                 return;
             }
-            press( "Tab" );
+            press( "C-x o" );
         }
         UT_FAIL( "could not focus the panel" );
     }
@@ -973,6 +973,44 @@ int main()
             UT_CHECK_MSG( mentions( rows[0], "green" ) && mentions( rows[1], "red" ),
                           "trial order: " << rows[0] << " | " << rows[1] );
         }
+    } );
+
+    registry.add( "G3.6 Tab completes an engine builtin, a variable and a "
+                  "catalogue predicate, and F3 takes the result", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "colour_of( red, \"rose\" );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        rig.press( "C-End" );
+        rig.press( "Enter" );
+
+        /* startswith/2 is in no module: only the engine's builtins say so. */
+        rig.type( "colour( $hue ) { colour_of( $hue, $name ); starts" );
+        rig.press( "Tab" );
+        rig.type( "( $na" );
+        rig.press( "Tab" );
+        rig.type( ", \"r\" ); }" );
+        const SourceDefinition& d = rig.model().sourceDefinition();
+        UT_CHECK_EQ( d.editor.line( 1 ),
+                     std::string( "colour( $hue ) { colour_of( $hue, $name ); "
+                                  "startswith( $name, \"r\" ); }" ) );
+
+        /* `col` is colour and colour_of: Tab goes as far as they agree. */
+        rig.press( "C-End" );
+        rig.press( "Enter" );
+        rig.type( "col" );
+        rig.press( "Tab" );
+        UT_CHECK_EQ( d.editor.line( 2 ), std::string( "colour" ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "colour/1" )
+                          && mentions( rig.model().message(), "colour_of/2" ),
+                      "message: " << rig.model().message() );
+        rig.press( "C-z" );
+        rig.press( "C-z" );
+        rig.press( "Backspace" );
+
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
     } );
 
     return registry.run( "lens session: the transcript and results against a "

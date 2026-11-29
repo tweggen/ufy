@@ -102,6 +102,8 @@ non-overlapping, resizable, and always covering the tile area exactly.
   because they are the ones with muscle memory behind them; fully
   rebindable).
 - `Ctrl-x 0` close, `Ctrl-x 1` maximise, `Tab` / `Shift-Tab` cycle focus.
+  In the Source editor `Tab` completes instead (§3.1), so `Ctrl-x o` also
+  moves to the next tile, from anywhere.
 - `Ctrl-x b` switches which *buffer* a tile shows. Buffers and tiles are
   decoupled exactly as in Emacs: any panel can be shown in any tile, and
   the same buffer can be open in two tiles.
@@ -188,7 +190,8 @@ it is scoped explicitly rather than assumed.
   for CJK and combining marks, because a wide character in a clause head
   otherwise misaligns every column in every panel — and every golden.
 - **Completion** (`Tab`): predicate names from the catalogue, builtins from
-  `describe()`, and variables in scope in the buffer.
+  `describe()`, and variables in scope in the buffer. `Tab` keeps cycling focus
+  everywhere but the editor; `Ctrl-x o` and `Shift-Tab` leave it.
 
 **Explicitly not v1**: multiple cursors, rectangular selection, macros,
 regex search-and-replace across the world, LSP-anything, and any attempt to

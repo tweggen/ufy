@@ -1,0 +1,448 @@
+/**
+ * @file completion-test.cpp
+ *
+ * Gate G3.6, part 3: completion offers catalogue predicates, builtins and
+ * in-scope variables.
+ *
+ * Two halves. completeAt() on its own, over the cases that decide what a
+ * name and a scope ARE -- a clause's end, a string, a comment -- since
+ * those are where completion offers the wrong thing. Then Tab in the Source
+ * panel, which is what a user presses: what it inserts, what it says, that
+ * it is one undo step, and that it moves focus everywhere else.
+ * `lens-session` repeats the builtin case against the real engine, whose
+ * describe() is the source the criterion names.
+ */
+
+#include "../../unify/test/session/test-harness.hpp"
+
+#include "../src/app/layouts.hpp"
+#include "../src/model/completion.hpp"
+#include "../src/model/model.hpp"
+
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace unify_test;
+using namespace lens;
+
+us::PredicateKey key( const char* name, std::uint32_t arity )
+{
+    us::PredicateKey k;
+    k.name = name;
+    k.arity = arity;
+    return k;
+}
+
+const std::vector<us::PredicateKey> kPredicates = {
+    key( "colour", 1 ), key( "count", 3 ), key( "colour", 2 ),
+    key( "print", 1 ), key( "colour", 1 ),   // a repeat, as two sources give
+};
+
+/** Complete at the `|` in `marked`, which is taken out first. */
+Completion at( const std::string& marked )
+{
+    const std::size_t bar = marked.find( '|' );
+    UT_CHECK_MSG( bar != std::string::npos, "the test's text has no |" );
+    std::string text = marked;
+    text.erase( bar, 1 );
+    return completeAt( text, bar, kPredicates );
+}
+
+std::vector<std::string> varsAt( const std::string& marked )
+{
+    const std::size_t bar = marked.find( '|' );
+    std::string text = marked;
+    text.erase( bar, 1 );
+    return variablesInScope( text, bar );
+}
+
+std::string join( const std::vector<std::string>& v )
+{
+    std::string out;
+    for ( std::size_t i = 0; i < v.size(); ++i ) { out += ( i ? " " : "" ) + v[i]; }
+    return out;
+}
+
+// -- the Source panel --------------------------------------------------------
+
+Model makeModel()
+{
+    Model model;
+    model.setGeometry( 120, 40 );
+    registerShellCommands( model );
+    model.keymap() = defaultKeymap();
+    applyStockLayout( model, "browse" );
+    model.rebuildHelp();
+    return model;
+}
+
+void press( Model& model, const char* keys )
+{
+    KeySeq seq;
+    if ( !parseKeySeq( keys, seq ) ) {
+        UT_FAIL( "bad key sequence in the test: " << keys );
+    }
+    for ( const Key& k : seq ) {
+        Event event;
+        event.kind = Event::Kind::Key;
+        event.key = k;
+        ( void ) fold( model, event );
+    }
+}
+
+void typeText( Model& model, const std::string& text )
+{
+    for ( char c : text ) {
+        Event event;
+        event.kind = Event::Kind::Key;
+        event.key = Key::character( (char32_t) (unsigned char) c );
+        ( void ) fold( model, event );
+    }
+}
+
+PanelKind focusedKind( const Model& model )
+{
+    const Buffer* b = model.focusedBuffer();
+    UT_CHECK( b != nullptr );
+    return b ? b->kind : PanelKind::Transcript;
+}
+
+void focus( Model& model, PanelKind kind )
+{
+    for ( int i = 0; i < 16; ++i ) {
+        if ( focusedKind( model ) == kind ) { return; }
+        press( model, "C-x o" );
+    }
+    UT_FAIL( "the layout has no such panel" );
+}
+
+us::CatalogueEntry entry( const char* name, std::uint32_t arity,
+                          us::Origin::Kind kind )
+{
+    us::CatalogueEntry e;
+    e.key = key( name, arity );
+    e.origin.kind = kind;
+    e.clauseCount = 1;
+    return e;
+}
+
+/**
+ * A model with a world -- colour/1, colour/2, count/3 from a module, one
+ * synthesized helper, and `print/1` that only describe() mentions -- and a
+ * definition in the Source panel, focused, with the point at the end.
+ */
+Model editing( const std::string& text,
+               const std::vector<us::CatalogueEntry>& more = {},
+               int width = 120 )
+{
+    Model model = makeModel();
+    model.setGeometry( width, 40 );
+
+    us::Capabilities caps;               // no coreName: no listing is asked for
+    caps.builtins.push_back( key( "print", 1 ) );
+    model.setCapabilities( caps );
+
+    us::Listing listing;
+    listing.entries = {
+        entry( "colour", 1, us::Origin::Kind::Module ),
+        entry( "colour", 2, us::Origin::Kind::Module ),
+        entry( "count", 3, us::Origin::Kind::Module ),
+        entry( "__fe__1", 2, us::Origin::Kind::Synthesized ),
+    };
+    listing.entries.insert( listing.entries.end(), more.begin(), more.end() );
+    us::Event event;
+    event.body = listing;
+    model.foldSession( event );
+
+    SourceDefinition& d = model.sourceDefinition();
+    d.set = true;
+    d.key = key( "p", 1 );
+    d.editor.setText( text );
+    d.baseline = text;
+    model.setSourceShows( Model::SourceShows::Definition );
+    focus( model, PanelKind::Source );
+    press( model, "C-End" );
+    return model;
+}
+
+std::string sourceText( const Model& model )
+{
+    return model.sourceDefinition().editor.text();
+}
+
+} // namespace
+
+int main()
+{
+    Registry registry;
+
+    // -- what a name is ---------------------------------------------------------
+
+    registry.add( "G3.6 a name completes from the predicates, each name once", []() {
+        const Completion c = at( "p( $x ) { col|" );
+        UT_CHECK( c.kind == Completion::Kind::Predicate );
+        UT_CHECK_EQ( c.prefix, std::string( "col" ) );
+        UT_CHECK_EQ( c.begin, std::size_t( 10 ) );
+        UT_CHECK_EQ( join( c.candidates ), std::string( "colour" ) );
+        UT_CHECK_EQ( c.common, std::string( "colour" ) );
+        /* Shown with every arity: colour/1 and colour/2 are two predicates. */
+        UT_CHECK_EQ( join( c.shown ), std::string( "colour/1 colour/2" ) );
+    } );
+
+    registry.add( "G3.6 several candidates share the longest common prefix", []() {
+        const Completion c = at( "c|" );
+        UT_CHECK_EQ( join( c.candidates ), std::string( "colour count" ) );
+        UT_CHECK_EQ( c.common, std::string( "co" ) );
+        UT_CHECK_EQ( join( c.shown ), std::string( "colour/1 colour/2 count/3" ) );
+
+        const Completion none = at( "zz|" );
+        UT_CHECK( none.kind == Completion::Kind::Predicate );
+        UT_CHECK( none.candidates.empty() );
+        UT_CHECK_EQ( none.common, std::string( "zz" ) );
+    } );
+
+    registry.add( "G3.6 only a name is completed: not a number, not mid-word, "
+                  "not nothing", []() {
+        UT_CHECK( at( "p( |" ).kind == Completion::Kind::Nothing );
+        UT_CHECK( at( "|" ).kind == Completion::Kind::Nothing );
+        UT_CHECK( at( "p( 12|" ).kind == Completion::Kind::Nothing );
+        UT_CHECK( at( "p( co|l" ).kind == Completion::Kind::Nothing );
+        UT_CHECK( !at( "p( co|l" ).why.empty() );
+        /* A digit inside a name is a name; `_` may start one. */
+        UT_CHECK( at( "p( c0|" ).kind == Completion::Kind::Predicate );
+        UT_CHECK_EQ( at( "p( _c|" ).prefix, std::string( "_c" ) );
+        /* At the end of the text and before punctuation alike. */
+        UT_CHECK_EQ( at( "p( co| )" ).common, std::string( "co" ) );
+    } );
+
+    // -- strings and comments -------------------------------------------------------
+
+    registry.add( "G3.6 nothing is completed inside a string or a comment", []() {
+        const char* const inside[] = {
+            "p( \"co|",                // an unterminated string
+            "p( \"x\" ) { q( \"co|\" ); }",
+            "p( \"say \\\"co|",        // an escaped quote does not end it
+            "// co|",
+            "p; // co|\nq;",
+            "/* co|",
+            "/* a\n co| */",
+        };
+        for ( const char* m : inside ) {
+            const Completion c = at( m );
+            UT_CHECK_MSG( c.kind == Completion::Kind::Nothing && !c.why.empty(),
+                          "completed inside: " << m );
+        }
+        const char* const outside[] = {
+            "p( \"x\", co|",           // after a closed string
+            "p( \"\\\\\", co|",        // a string ending in an escaped backslash
+            "// x\nco|",               // a line comment ends with its line
+            "/* x */ co|",
+            "p( \"/*\" ) { co|",       // a comment opener inside a string
+        };
+        for ( const char* m : outside ) {
+            UT_CHECK_MSG( at( m ).kind == Completion::Kind::Predicate,
+                          "did not complete: " << m );
+        }
+    } );
+
+    // -- variables in scope ---------------------------------------------------------
+
+    registry.add( "G3.6 a $name completes from the variables of its clause", []() {
+        const Completion c = at( "p( $xs, $y ) { q( $xs ); $x|" );
+        UT_CHECK( c.kind == Completion::Kind::Variable );
+        UT_CHECK_EQ( c.prefix, std::string( "$x" ) );
+        UT_CHECK_EQ( join( c.candidates ), std::string( "$xs" ) );
+        UT_CHECK_EQ( join( c.shown ), std::string( "$xs" ) );
+        /* `$` alone offers them all. */
+        UT_CHECK_EQ( join( at( "p( $xs, $y ) { q( $|" ).candidates ),
+                     std::string( "$xs $y" ) );
+    } );
+
+    registry.add( "G3.6 a clause's variables are its own: `;` and `}` end one", []() {
+        UT_CHECK_EQ( join( varsAt( "p( $apple );\nq( $ant ) { r( $a|" ) ),
+                     std::string( "$ant" ) );
+        UT_CHECK_EQ( join( varsAt( "p( $one ) { q( $one ); }\nr( $two ) { s( $|" ) ),
+                     std::string( "$two" ) );
+        /* Right after a clause's `;` is the next clause. */
+        UT_CHECK_EQ( join( varsAt( "p( $a );| q( $b );" ) ), std::string( "$b" ) );
+        /* After the point, up to the clause's end, is in scope too. */
+        UT_CHECK_EQ( join( varsAt( "p( $x ) { q( $| ); r( $later ); }\ns( $next );" ) ),
+                     std::string( "$later $x" ) );
+        /* A `;` inside the body separates goals; it ends no clause. */
+        UT_CHECK_EQ( join( varsAt( "p( $x ) { q( $x ); r( $| ); }" ) ),
+                     std::string( "$x" ) );
+        /* Nor do braces nested in a body, or a map's braces in a head. */
+        UT_CHECK_EQ( join( varsAt( "p( $x ) { if( $x ) { q( $y ); } r( $| ); }" ) ),
+                     std::string( "$x $y" ) );
+        UT_CHECK_EQ( join( varsAt( "p( { k: $m } ) { q( $| ); }" ) ),
+                     std::string( "$m" ) );
+        /* Text half typed: a stray closer unbalances nothing after it. */
+        UT_CHECK_EQ( join( varsAt( "p ) ( $a );\nq( $b ) { $|" ) ), std::string( "$b" ) );
+        UT_CHECK_EQ( join( varsAt( "} p( $a );\nq( $b ) { $|" ) ), std::string( "$b" ) );
+        /* A `query { }` block is a scope of its own. */
+        UT_CHECK_EQ( join( varsAt( "query { p( $q ); }\nr( $r ) { $|" ) ),
+                     std::string( "$r" ) );
+    } );
+
+    registry.add( "G3.6 a $name in a string or a comment is not a variable, "
+                  "and their ; and } end nothing", []() {
+        UT_CHECK_EQ( join( varsAt( "p( \"$fake\", $real ) { // $note\n /* $old */ q( $| ); }" ) ),
+                     std::string( "$real" ) );
+        UT_CHECK_EQ( join( varsAt( "p( $x ) { q( \"; } ;\" ); // ; }\n /* } */ r( $| ); }" ) ),
+                     std::string( "$x" ) );
+    } );
+
+    registry.add( "G3.6 the name being typed is not offered back, but its other "
+                  "occurrences are", []() {
+        UT_CHECK( varsAt( "p( $abc|" ).empty() );
+        UT_CHECK_EQ( join( varsAt( "p( $abc ) { q( $abc| ); }" ) ),
+                     std::string( "$abc" ) );
+        /* `$` alone is a name the parser accepts; nothing to offer, though. */
+        UT_CHECK_EQ( join( varsAt( "p( $, $a ) { q( $ ); $|" ) ), std::string( "$a" ) );
+        /* Each name once, however often it appears. */
+        UT_CHECK_EQ( join( varsAt( "p( $b, $a, $b ) { q( $a, $b ); $|" ) ),
+                     std::string( "$a $b" ) );
+    } );
+
+    // -- Tab in the Source panel -------------------------------------------------------
+
+    registry.add( "G3.6 Tab in Source completes a catalogue predicate", []() {
+        Model model = editing( "p( $x ) { col" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p( $x ) { colour" ) );
+        UT_CHECK( model.sourceDefinition().dirty );
+        UT_CHECK( focusedKind( model ) == PanelKind::Source );
+        /* The arities are what tell the user which colour this is. */
+        UT_CHECK_MSG( model.message().find( "colour/1" ) != std::string::npos
+                          && model.message().find( "colour/2" ) != std::string::npos,
+                      "message: " << model.message() );
+    } );
+
+    registry.add( "G3.6 Tab in Source completes a builtin that describe() names", []() {
+        Model model = editing( "p( $x ) { pr" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p( $x ) { print" ) );
+    } );
+
+    registry.add( "G3.6 Tab in Source completes a variable in scope", []() {
+        Model model = editing( "p( $total ) { q( $other );\n  r( $t" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ),
+                     std::string( "p( $total ) { q( $other );\n  r( $total" ) );
+    } );
+
+    registry.add( "G3.6 with several candidates Tab extends to what they share "
+                  "and lists them", []() {
+        Model model = editing( "p { c" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { co" ) );
+        UT_CHECK_MSG( model.message().find( "colour/1" ) != std::string::npos
+                          && model.message().find( "count/3" ) != std::string::npos,
+                      "message: " << model.message() );
+        /* Again: nothing more is shared, so nothing changes but the list. */
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { co" ) );
+        UT_CHECK( model.message().find( "count/3" ) != std::string::npos );
+    } );
+
+    registry.add( "G3.6 more candidates than the line holds: as many as fit, "
+                  "and how many more", []() {
+        static const char* const names[] = {
+            "shade_aa", "shade_ab", "shade_ac", "shade_ad", "shade_ae", "shade_af",
+            "shade_ag", "shade_ah", "shade_ai", "shade_aj", "shade_ak", "shade_al",
+        };
+        std::vector<us::CatalogueEntry> shades;
+        for ( const char* n : names ) {
+            shades.push_back( entry( n, 1, us::Origin::Kind::Module ) );
+        }
+        Model model = editing( "p { sh", shades, 60 );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { shade_a" ) );
+        const std::string& m = model.message();
+        UT_CHECK_MSG( m.size() <= 58, "longer than the line: " << m );
+        UT_CHECK_MSG( m.find( "shade_aa/1" ) == 0, "message: " << m );
+        /* 10 columns each, two between, and "  (+N more)": four fit. */
+        UT_CHECK_MSG( m.find( "shade_ad/1  (+8 more)" ) != std::string::npos,
+                      "message: " << m );
+
+        /* The message line is the width less a column each side, and all
+         * twelve take 142 columns: at 144 they fit, at 143 the last does not. */
+        Model narrow = editing( "p { sh", shades, 143 );
+        press( narrow, "Tab" );
+        UT_CHECK_MSG( narrow.message().find( "shade_ak/1  (+1 more)" ) != std::string::npos,
+                      "message: " << narrow.message() );
+        Model wide = editing( "p { sh", shades, 144 );
+        press( wide, "Tab" );
+        UT_CHECK_MSG( wide.message().find( "more" ) == std::string::npos
+                          && wide.message().find( "shade_al/1" ) != std::string::npos,
+                      "message: " << wide.message() );
+    } );
+
+    registry.add( "G3.6 Tab offers no synthesized helper and says when nothing "
+                  "matches", []() {
+        Model model = editing( "p { __f" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { __f" ) );
+        UT_CHECK_MSG( model.message().find( "__f" ) != std::string::npos,
+                      "message: " << model.message() );
+        UT_CHECK( !model.sourceDefinition().dirty );
+    } );
+
+    registry.add( "G3.6 Tab inside a string changes nothing and says why", []() {
+        Model model = editing( "p( \"col" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p( \"col" ) );
+        UT_CHECK( focusedKind( model ) == PanelKind::Source );
+        UT_CHECK_MSG( model.message().find( "string" ) != std::string::npos,
+                      "message: " << model.message() );
+    } );
+
+    registry.add( "G3.6 a completion is one undo step of its own", []() {
+        Model model = editing( "p { " );
+        typeText( model, "col" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { colour" ) );
+        press( model, "C-z" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { col" ) );
+        press( model, "C-z" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { " ) );
+        press( model, "M-z M-z" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { colour" ) );
+        /* Typing after it starts a burst of its own, too. */
+        typeText( model, "(" );
+        press( model, "C-z" );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { colour" ) );
+    } );
+
+    registry.add( "G3.6 Tab moves focus everywhere but the Source editor, and "
+                  "C-x o from anywhere", []() {
+        Model model = editing( "p { col" );
+        press( model, "C-x o" );
+        UT_CHECK( focusedKind( model ) != PanelKind::Source );
+        /* Tab is focus-next outside Source: round the layout, back to it. */
+        bool reached = false;
+        for ( int i = 0; i < 16 && !reached; ++i ) {
+            press( model, "Tab" );
+            reached = focusedKind( model ) == PanelKind::Source;
+        }
+        UT_CHECK( reached );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { col" ) );
+
+        /* On the policy selector Tab is not editing, so it moves focus. */
+        press( model, "C-Home Up" );
+        UT_CHECK( model.sourceDefinition().selectorFocused );
+        press( model, "Tab" );
+        UT_CHECK( focusedKind( model ) != PanelKind::Source );
+        UT_CHECK_EQ( sourceText( model ), std::string( "p { col" ) );
+
+        /* And S-Tab leaves the editor, the way back out without C-x o. */
+        Model other = editing( "p { col" );
+        press( other, "S-Tab" );
+        UT_CHECK( focusedKind( other ) != PanelKind::Source );
+    } );
+
+    return registry.run( "lens completion: predicates, builtins, variables (G3.6)" ) == 0
+               ? 0 : 1;
+}

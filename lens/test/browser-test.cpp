@@ -82,7 +82,7 @@ void focusPanel( Model& model, PanelKind kind )
         if ( focused && focused->kind == kind ) {
             return;
         }
-        typeKeys( model, "Tab" );
+        typeKeys( model, "C-x o" );
     }
     UT_FAIL( "could not focus the panel" );
 }

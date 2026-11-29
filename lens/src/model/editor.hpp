@@ -70,6 +70,12 @@ public:
     /** C-y: insert the newest kill. */
     bool yank();
 
+    /**
+     * Insert as an undo step of its own, whatever came before -- what a
+     * completion is: C-z takes back what Tab added, not the typing too.
+     */
+    void insertStep( const std::string& text );
+
     // -- movement -------------------------------------------------------------
 
     void setPoint( std::size_t offset );      //!< clamped, snapped back to a boundary

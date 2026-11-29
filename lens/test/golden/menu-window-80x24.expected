@@ -4,7 +4,7 @@
 │the catalogue fills ││awaiting source (│ Split side by side   C-x 3 │         │
 │                    ││                 │ Close tile           C-x 0 │         │
 │                    ││                 │ Maximise tile        C-x 1 │         │
-│                    ││                 │ Next tile              Tab │         │
+│                    ││                 │ Next tile            C-x o │         │
 │                    ││                 │ Previous tile        S-Tab │         │
 │                    ││                 │ Solutions                  │         │
 │                    ││                 │ Inspector                  │         │

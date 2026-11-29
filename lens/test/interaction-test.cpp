@@ -211,7 +211,7 @@ void populateResults( Driver& driver, std::uint64_t n )
 void focusTitled( Driver& driver, const std::string& title )
 {
     for ( int i = 0; i < 24 && driver.last().focusedPanel != title; ++i ) {
-        pressOrFail( driver, "Tab" );
+        pressOrFail( driver, "C-x o" );
     }
     UT_CHECK_EQ( driver.last().focusedPanel, title );
 }
@@ -405,7 +405,7 @@ int main()
             "Down", "Up", "Enter", "Backspace", "Tab", "S-Tab",
             "F1", "F10", "M-x", "Esc", "C-x 2", "C-x 3", "C-x 0",
             "Left", "Right", "Home", "End", "M-f", "M-n", "M-h",
-            "PageUp", "PageDown", "F5", "C-c", "F3", "Delete", "C-z"
+            "PageUp", "PageDown", "F5", "C-c", "F3", "Delete", "C-z", "C-x o"
         };
         const std::size_t keyCount = sizeof( keys ) / sizeof( keys[0] );
 
@@ -445,7 +445,7 @@ int main()
     registry.add( "a random walk never loses focus or the transcript", []() {
         const char* keys[] = {
             "Tab", "S-Tab", "C-x 2", "C-x 3", "C-x 0", "C-x 1",
-            "F1", "F10", "Esc", "Down", "Up", "Enter"
+            "F1", "F10", "Esc", "Down", "Up", "Enter", "C-x o"
         };
         const std::size_t keyCount = sizeof( keys ) / sizeof( keys[0] );
 
