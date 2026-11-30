@@ -479,8 +479,40 @@ struct Goal
 
 
 class Engine;
+class Job;
 class World;
 typedef boost::shared_ptr<World> WorldPtr;
+
+
+/**
+ * Engine item E13, lens gate G4: how an image replay steers a parse.
+ *
+ * Installed on the World being replayed into (World::setReplayHooks())
+ * for exactly as long as the replay runs, on the thread that parses. While
+ * it is installed a parse launches no query -- a query in replayed text is
+ * an event whose effects the image already holds -- and reads no file.
+ */
+class ReplayHooks {
+public:
+    virtual ~ReplayHooks() {}
+
+    /**
+     * A clause is about to be appended, the replay's own included. Where a
+     * change the image anchors at this point of a text gets applied.
+     * Called before the clause-db lock is taken, so it may append.
+     */
+    virtual void beforeAppend() = 0;
+
+    /**
+     * An `import` of `resolvedPath` (its spelling, resolved against the
+     * importing text's origin) met in replayed text: read it from the
+     * image. Returns the parse errors it had, or -1 if the image holds no
+     * such module, which is reported as a file that cannot be opened.
+     */
+    virtual int replayImport(
+        const std::string& resolvedPath,
+        boost::function<void (boost::shared_ptr<Job>)> onFinished ) = 0;
+};
 
 
 /** 
@@ -2375,9 +2407,9 @@ public:
                             size_t beforeIndex );
 
     /**
-     * Tombstone every live, non-builtin clause at or after `fromIndex` --
-     * the clauses a define appended -- at one generation, and return how
-     * many. How ReplacePredicates takes back a replacement that did not
+     * Tombstone every live, non-builtin, non-asserted clause at or after
+     * `fromIndex` -- the clauses a define appended, its imports' included --
+     * at one generation, and return how many. How ReplacePredicates takes back a replacement that did not
      * parse; same locking and logical-update-view guarantees as
      * retirePredicate().
      */
@@ -2428,6 +2460,63 @@ public:
      */
     void changeLogAppend( const Clause* pClause, ClauseOrigin& io_origin );
     void changeLogRetract( const Clause* pClause );
+
+    /**
+     * The innermost text open in the log, and how many clauses it has
+     * appended so far; 0 and 0 when none is. Where a replay is.
+     */
+    void changeLogPosition( uint32_t& out_entry, uint32_t& out_clauses );
+
+    /**
+     * `retract`: tombstone one clause at a new generation, and keep the
+     * catalogue and the log in step, in one critical section. Returns
+     * false, changing nothing, if the clause was already retired. The one
+     * way a single clause is retracted -- by a query's `retract`, and by a
+     * replay of one.
+     */
+    bool retractClause( Clause* pClause );
+
+    /**
+     * ReplacePredicates, after its text has been parsed: retire, below
+     * `boundary`, every clause of each predicate a clause appended at or
+     * after `boundary` defines, and say which predicates had clauses to
+     * retire. Builtin, synthesized and asserted clauses define nothing:
+     * an assert a query made while the text was being parsed is not part
+     * of the text, and counting it would make what the text replaced
+     * depend on when the worker ran. One critical section.
+     */
+    void replacePredicatesSince( size_t boundary,
+                                 std::set<std::pair<std::string, int> >& out_replaced );
+
+    // -- engine item E13: the import once-registry, and replay -----------
+    //
+    // The registry belongs to the world, not to the RuntimeContext: a world
+    // replaced by `load` takes what it imported with it. Parse-thread only,
+    // like processImport(), so unlocked.
+
+    /** Mark `key` imported; false if it already was. */
+    bool claimImport( const std::string& key );
+
+    /**
+     * Another way an import can name an imported file, without the disk: an
+     * image's `origin` and `alias` strings for the module it read as `key`.
+     * A file loaded from an image need not exist where it was loaded, so a
+     * later `import` cannot canonicalise its way to it; it matches these.
+     * Only a key already claimed is noted, so a spelling found here always
+     * names a file this world has read.
+     */
+    void noteImportSpelling( const std::string& spelling, const std::string& key );
+    bool importKeyForSpelling( const std::string& spelling, std::string& out_key ) const;
+
+    /** Every key noted by noteImportSpelling(), each once. */
+    std::vector<std::string> spelledImportKeys() const;
+
+    /**
+     * While an image is replayed into this world: called by every append
+     * before it takes the lock, and by every `import`. NULL otherwise.
+     */
+    void setReplayHooks( ReplayHooks* pHooks ) { m_pReplayHooks = pHooks; }
+    ReplayHooks* replayHooks() const { return m_pReplayHooks; }
 
     /**
      * Snapshot the catalogue -- engine items E2 and E14.
@@ -2574,6 +2663,12 @@ private:
     /// Lens gate G4: see beginText()/snapshotChangeLog(). Guarded by
     /// clauseDbMutex(), like everything else every mutation touches.
     ChangeLog m_changeLog;
+
+    /// Engine item E13: see claimImport(). Parse thread only.
+    std::set<std::string> m_importedFiles;
+    std::map<std::string, std::string> m_importSpellings;   //!< spelling -> key
+
+    ReplayHooks* m_pReplayHooks;
 
     size_t retirePredicateLocked( const std::string& strName, int nArity,
                                   size_t beforeIndex );
@@ -3064,6 +3159,15 @@ public:
      */
     int resetWorld();
 
+    /**
+     * Make `spWorld` (initialised) the world parses go into, and return
+     * the one it replaces. resetWorld() is this with a fresh World; `load`
+     * replays an image into a World installed this way, and installs the
+     * old one again if the replay fails, so a failed load changes nothing.
+     * Same threading as resetWorld().
+     */
+    WorldPtr installWorld( const WorldPtr& spWorld );
+
     int parseExecuteSegment(
         std::string::const_iterator itLine, 
         std::string::const_iterator itLineEnd,
@@ -3129,19 +3233,8 @@ private:
 
     vault::unify::ExecutionState* m_esRoot;
 
-    /**
-     * ROADMAP Phase 2 ("File imports / include"): once-semantics registry
-     * ("like #pragma once") -- canonicalized (boost::filesystem::canonical())
-     * absolute-path keys of every file successfully imported so far via THIS
-     * RuntimeContext, so a diamond/cycle of imports naturally terminates (a
-     * file already in this set is skipped silently, see processImport()).
-     * The main program itself is deliberately NOT added here: re-importing
-     * it is merely redundant (its clauses/queries would simply run again),
-     * not unsafe, and unify-run.cpp already passes the main program's
-     * content directly to parseExecuteSegment(), never through
-     * processImport().
-     */
-    std::set<std::string> m_importedFiles;
+    // The import once-registry (ROADMAP Phase 2, "like #pragma once") is
+    // the World's since engine item E13: see World::claimImport().
 };
 
 

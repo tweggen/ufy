@@ -161,6 +161,12 @@ void ClauseStore::clear()
 int ExecutionState::appendClause( WorldPtr spWorld, Clause* clause,
                                   const ClauseOrigin& origin )
 {
+    // Engine item E13: a replay applies what the image anchors at this
+    // point of a text first -- before the lock, since that may append.
+    if( ReplayHooks* pHooks = spWorld->replayHooks() ) {
+        pHooks->beforeAppend();
+    }
+
     Guard g( spWorld->clauseDbMutex() );
     // ROADMAP Phase 2 (runtime assert/retract, SPEC.md -- "logical update
     // view"): stamp the clause with the generation this append itself

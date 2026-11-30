@@ -187,6 +187,9 @@ public:
     void noteImportAlias( const std::string& canonicalKey,
                           const std::string& resolvedPath );
 
+    /** The innermost open TEXT and its clause count; 0, 0 if none is open. */
+    void position( uint32_t& out_entry, uint32_t& out_clauses ) const;
+
     const std::vector<ChangeEntry>& entries() const { return m_entries; }
 
 private:

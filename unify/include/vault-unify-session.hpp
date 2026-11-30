@@ -541,6 +541,24 @@ struct Saved {
     std::uint64_t bytes = 0;
 };
 
+/**
+ * A `load` finished: the world is the image's now, the previous one gone.
+ * Followed by WorldChanged. When the image has a startup goal it has been
+ * started, as `startup`, exactly as if typed at the prompt: its solutions,
+ * output and status arrive as that query's, and a goal that fails says so
+ * there -- the load has happened either way (G4.10).
+ */
+struct Loaded {
+    RequestId     req = kNoRequest;
+    std::string   path;
+    Gen           generation = 0;   //!< the loaded world's, which starts afresh
+    std::uint32_t modules = 0;      //!< `@module` blocks read
+    std::uint32_t changes = 0;      //!< `@change` entries applied
+    std::uint32_t errors = 0;       //!< parse errors its texts had, again
+    std::string   startupGoal;      //!< empty for none
+    QueryId       startup = kNoQuery;
+};
+
 /** One signal every view can invalidate on, instead of each panel polling. */
 struct WorldChanged {
     Gen           generation = 0;
@@ -563,7 +581,8 @@ using EventBody = std::variant<
     Output,
     Diagnostic,
     WorldChanged,
-    Saved >;
+    Saved,
+    Loaded >;
 
 struct Event {
     EventHeader header;
@@ -589,7 +608,7 @@ public:
 // ---------------------------------------------------------------------------
 
 /**
- * Fifteen requests, thirteen events, one value model.
+ * Fifteen requests, fourteen events, one value model.
  *
  * Every method except describe() returns immediately with an id; the answer
  * arrives on the event stream. Deliberately so even for LocalSession, which
@@ -686,6 +705,14 @@ public:
     // Moving images between machines is scp's job.
 
     virtual RequestId save  ( std::string path, SaveOptions options ) = 0;
+
+    /**
+     * Replace the world with the image at `path` (IMAGE-FORMAT.md): Loaded,
+     * or Failed with the world as it was. A synchronisation point: it waits
+     * for every query already running to finish -- their effects would
+     * otherwise land in a world nobody can see -- and requests made after
+     * it wait for it. Events keep flowing meanwhile.
+     */
     virtual RequestId load  ( std::string path ) = 0;
     virtual RequestId insert( std::string path, OverwritePolicy policy ) = 0;
 

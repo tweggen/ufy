@@ -242,6 +242,7 @@ void World::init()
 World::World()
         : m_rootState( NULL, this )
         , m_mutationGeneration( 0 )
+        , m_pReplayHooks( NULL )
 {
 }
 
@@ -445,8 +446,12 @@ size_t World::retireAppendedSince( size_t fromIndex )
     std::vector<Clause*> lsVictims;
     for( size_t i = fromIndex; i < pRoot->m_clauseStore.size(); ++i ) {
         Clause* pClause = pRoot->m_clauseStore.at( i );
+        // An assert a query made meanwhile is not the define's to take
+        // back: it would be taken back or not depending on whether the
+        // worker ran before this, which no replay could say.
         if( !pClause || pClause->isRetired()
-            || pClause->getOrigin().kind == ClauseOrigin::BUILTIN ) {
+            || pClause->getOrigin().kind == ClauseOrigin::BUILTIN
+            || pClause->getOrigin().kind == ClauseOrigin::ASSERTED ) {
             continue;
         }
         lsVictims.push_back( pClause );
@@ -532,6 +537,94 @@ void World::changeLogRetract( const Clause* pClause )
     const ClauseOrigin& origin = pClause->getOrigin();
     m_changeLog.noteRetract( pClause, origin.changeEntry, origin.changeOrdinal,
                              currentGeneration() );
+}
+
+
+void World::changeLogPosition( uint32_t& out_entry, uint32_t& out_clauses )
+{
+    Guard g( clauseDbMutex() );
+    m_changeLog.position( out_entry, out_clauses );
+}
+
+
+bool World::retractClause( Clause* pClause )
+{
+    Guard g( clauseDbMutex() );
+    if( pClause->isRetired() ) {
+        return false;
+    }
+    pClause->retire( bumpGeneration() );
+    // Engine item E2: the catalogue in step with the tombstone, inside the
+    // same critical section, so no reader sees a count that disagrees with
+    // the clause list. Lens gate G4: and the change log, the same way.
+    catalogueRetire( pClause );
+    changeLogRetract( pClause );
+    return true;
+}
+
+
+void World::replacePredicatesSince( size_t boundary,
+                                    std::set<std::pair<std::string, int> >& out_replaced )
+{
+    Guard g( clauseDbMutex() );
+
+    std::set<std::pair<std::string, int> > defined;
+    ExecutionState* pRoot = getRootState();
+    for( size_t i = boundary; i < pRoot->m_clauseStore.size(); ++i ) {
+        const Clause* pClause = pRoot->m_clauseStore.at( i );
+        if( !pClause || !pClause->leftHandTerm() ) {
+            continue;
+        }
+        const ClauseOrigin::Kind kind = pClause->getOrigin().kind;
+        if( kind == ClauseOrigin::BUILTIN || kind == ClauseOrigin::SYNTHESIZED
+            || kind == ClauseOrigin::ASSERTED ) {
+            continue;
+        }
+        defined.insert( std::make_pair( pClause->leftHandTerm()->getName().value(),
+                                        pClause->leftHandTerm()->getArity() ) );
+    }
+    for( std::set<std::pair<std::string, int> >::const_iterator it = defined.begin();
+         it != defined.end(); ++it ) {
+        if( retirePredicateLocked( it->first, it->second, boundary ) > 0 ) {
+            out_replaced.insert( *it );
+        }
+    }
+}
+
+
+bool World::claimImport( const std::string& key )
+{
+    return m_importedFiles.insert( key ).second;
+}
+
+
+void World::noteImportSpelling( const std::string& spelling, const std::string& key )
+{
+    m_importSpellings.insert( std::make_pair( spelling, key ) );
+}
+
+
+bool World::importKeyForSpelling( const std::string& spelling,
+                                  std::string& out_key ) const
+{
+    std::map<std::string, std::string>::const_iterator it
+        = m_importSpellings.find( spelling );
+    if( it == m_importSpellings.end() ) {
+        return false;
+    }
+    out_key = it->second;
+    return true;
+}
+
+
+std::vector<std::string> World::spelledImportKeys() const
+{
+    std::set<std::string> keys;
+    for( std::map<std::string, std::string>::const_iterator it = m_importSpellings.begin();
+         it != m_importSpellings.end(); ++it ) {
+        keys.insert( it->second );
+    }
+    return std::vector<std::string>( keys.begin(), keys.end() );
 }
 
 

@@ -171,3 +171,26 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-world-reset COMMAND unify-engine-world-reset)
 set_tests_properties(unify-engine-world-reset PROPERTIES TIMEOUT 300)
+
+# Lens gate G4, step 4 -- `load`: an image read whole or refused, replayed
+# into a fresh World on the same engine, imports read from the image and
+# never from the disk (engine item E13).
+add_executable(unify-engine-image-load
+    "${CMAKE_CURRENT_SOURCE_DIR}/image-load-test.cpp"
+)
+set_target_properties(unify-engine-image-load PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-image-load PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-image-load PRIVATE vault-unify-core)
+# G4.1 and G4.12 load the showcase program's image.
+target_compile_definitions(unify-engine-image-load PRIVATE
+    UNIFY_MEDIAPLAYER="${CMAKE_CURRENT_SOURCE_DIR}/../../mediaplayer.ufy")
+if(NOT MSVC)
+    target_compile_options(unify-engine-image-load PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-image-load COMMAND unify-engine-image-load)
+set_tests_properties(unify-engine-image-load PROPERTIES TIMEOUT 300)

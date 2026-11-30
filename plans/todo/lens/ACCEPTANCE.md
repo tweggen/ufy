@@ -13,12 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **PARTIAL** | E6 and the change log with `save` done; G4.15 discharged; `load`, `insert`, lens's side, journal and compaction to come |
+> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9 and `load` (E13) done; G4.1–G4.5, G4.9, G4.11 and G4.15 discharged; `insert`, lens's side, journal and compaction to come |
 > | **G6–G9** | not started | |
 >
-> Engine items **E1, E2, E3, E4, E5, E6, E7, E10, E14, E16** are done;
-> **E11, E12, E13, E15** are not (E9 done 2026-11-29). `ctest` is 34/34 on `build/unify` and
-> 80/80 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E13, E14, E16** are
+> done; **E11, E12, E15** are not. `ctest` is 35/35 on `build/unify` and
+> 81/81 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -536,20 +536,63 @@ Three harnesses, all in the repo's established golden style
 > a read-only query set asked of both worlds. IMAGE-FORMAT.md §10 item 1
 > has the detail.
 
+> **2026-11-30 — G4 step 4 of 7: `load` (engine item E13).** The maintainer
+> agreed both open points: G4.1 is read as a golden query set asked of both
+> worlds, and `load` waits for a running query, as a synchronisation point.
+> `LocalSession::load` reads the image whole (`readImage()`), refusing
+> anything that is not exactly the format before it touches the world. It
+> then replays it into a fresh World (`replayImage()`) and answers `Loaded`,
+> or answers `Failed` with the old world put back. `unify-engine-image-load`
+> has 20 cases, all through real sessions except where noted:
+>
+> - each round trip saves from one session and loads into another, then
+>   compares the catalogue, every predicate's source, and the answers in
+>   order;
+> - the strongest: a loaded world saves to the image it was loaded from,
+>   except for generations and the clock;
+> - the 200-run parser/worker race: the loaded world tries every clause
+>   in the live order;
+> - a change made at the point of an import, driven by hand at the World,
+>   both ways round;
+> - G4.1 on `mediaplayer.ufy` itself: the load prints nothing, and four
+>   read-only queries answer byte for byte as in the original world;
+> - 41 malformed images, each refused with its reason;
+> - 15 images that cannot be replayed, each leaving the world as it was.
+>   A load that fails puts the same World object back.
+>
+> Building the loader changed the writer in four places (IMAGE-FORMAT.md,
+> 2026-11-30 note). Each was a world an image could not replay faithfully.
+> Every guard was mutated, 83 mutations in all, and each was caught. Two
+> survived the first run, and each showed a missing case. The second of
+> those cases found a bug. After a load, an import spelled differently
+> from the image's spelling of the same file was meant to be recognised
+> by canonicalising both. That failed when the image's spelling, such as
+> `sub/../deep.ufy`, passes through a directory that no longer exists. It
+> now uses `weakly_canonical`. The list is in the PR. Five pieces of code were removed before the run, because no test
+> could reach them.
+>
+> **Discharged: G4.1, G4.2, G4.3, G4.4, G4.5, G4.9 and G4.11.** G4.10 is
+> in place at the boundary but stays open. The startup goal runs as a
+> query, its output arrives as that query's, and a startup goal that fails
+> leaves the load standing; what remains is lens showing it in the
+> transcript, which is step 6. G4.12's engine half is now `load` itself:
+> 100 loads in one session, the same thread count, the heap flat. Its
+> confirmation dialog is lens's, also step 6.
+
 | # | Criterion |
 | --- | --- |
-| G4.1 | Round trip: `mediaplayer.ufy` → save → load in a fresh session → golden query output byte-identical to the original run. |
-| G4.2 | Asserted runtime facts survive save/load (catalogue and answers identical). |
-| G4.3 | A program using `for`/`foreach`/`if` round-trips, and its `@module` block contains the original text, not `__fe__` clauses. |
-| G4.4 | **Edit-then-save composes.** Redefine a predicate in place (G3.3), save, load: the loaded world matches the live one including trial order. *This is the case the first draft of the format could not answer, and it is the reason `@changes` exists.* |
-| G4.5 | **Retraction survives.** Retract a module-defined fact, save, load: it stays gone. |
+| G4.1 **[done]** | Round trip: `mediaplayer.ufy` → save → load in a fresh session → golden query output byte-identical to the original run. *(2026-11-30: read as a golden query set, as agreed; `unify-engine-image-load`, see the G4 step 4 note.)* |
+| G4.2 **[done]** | Asserted runtime facts survive save/load (catalogue and answers identical). *(2026-11-30: `unify-engine-image-load`.)* |
+| G4.3 **[done]** | A program using `for`/`foreach`/`if` round-trips, and its `@module` block contains the original text, not `__fe__` clauses. *(2026-11-30: `unify-engine-image-load`; the module's embedded query did not run again.)* |
+| G4.4 **[done]** | **Edit-then-save composes.** Redefine a predicate in place (G3.3), save, load: the loaded world matches the live one including trial order. *This is the case the first draft of the format could not answer, and it is the reason `@changes` exists.* *(2026-11-30: `unify-engine-image-load`, including a replacement that failed to parse.)* |
+| G4.5 **[done]** | **Retraction survives.** Retract a module-defined fact, save, load: it stays gone. *(2026-11-30: `unify-engine-image-load`, a module fact, a define's and an assert's.)* |
 | G4.6 | `ReplacePredicates` insert replaces exactly the keys the incoming text defines and nothing else. |
 | G4.7 | An insert whose text fails to parse leaves the world bit-identical — nothing retracted, nothing added, diagnostics reported. Requires engine item E12 (staged parse); the gate does not pass on a best-effort approximation. |
 | G4.8 | An insert containing a top-level `query { … }` block is **rejected** with a diagnostic and nothing applied — the un-rollback-able case ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §5.1). |
-| G4.9 | Imports inside module text are not re-followed on load, and a post-load `import` of a module already in the image does not duplicate it — on a machine where the original imported files do **not** exist (engine item E13). |
-| G4.10 | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. |
-| G4.11 | `#!ufy-image 2` is refused with a clear message and no partial read. |
-| G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* |
+| G4.9 **[done]** | Imports inside module text are not re-followed on load, and a post-load `import` of a module already in the image does not duplicate it — on a machine where the original imported files do **not** exist (engine item E13). *(2026-11-30: `unify-engine-image-load`, with the files deleted, and by a spelling the image never saw once the file is back.)* |
+| G4.10 | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. *(2026-11-30: in place at the boundary, `unify-engine-image-load`; open until lens shows it, step 6.)* |
+| G4.11 **[done]** | `#!ufy-image 2` is refused with a clear message and no partial read. *(2026-11-30: `unify-engine-image-load`.)* |
+| G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* *(2026-11-30: it is `load` now: 100 loads of `mediaplayer.ufy`'s image in one session, `unify-engine-image-load`. Open for the confirmation, step 6.)* |
 | G4.13 | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. |
 | G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
 | G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |

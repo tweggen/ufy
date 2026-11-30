@@ -641,8 +641,10 @@ int main()
                                              vault::unify::ChangeEntry::APPEND );
         parse( "f( a );\n" );
         assertFact( "b" );
-        // An import that appended nothing: what happens inside it happened
-        // where it was imported -- in m, after clause 1.
+        // An import that appended nothing is a module all the same: it made
+        // the file imported. What happens inside it is anchored in it, and
+        // b, which happened in m at the point the import was then read,
+        // says it came before it.
         const uint32_t empty = world->beginText( true, "e.ufy", text( "// nothing\n" ),
                                                  vault::unify::ChangeEntry::APPEND );
         assertFact( "d" );
@@ -661,8 +663,9 @@ int main()
         assertFact( "e" );
 
         // A replacement that failed to parse, having appended nothing, while
-        // a query asserted: kept, because taking the replacement back took
-        // that assert back too.
+        // a query asserted: left out, because it changed nothing -- the
+        // assert is not the replacement's to take back -- and the assert
+        // stands alone.
         const uint32_t r = world->beginText( false, "<t>", text( "g( oops\n" ),
                                              vault::unify::ChangeEntry::REPLACE_PREDICATES );
         assertFact( "x" );
@@ -672,21 +675,22 @@ int main()
         UT_CHECK_MSG( render( image, why ), why );
         UT_CHECK_EQ( withoutGenerations( modulesOf( image ) + changesOf( image ) ),
             "@module 1 origin \"m.ufy\" line 1 " + bytesLines( mText, 2 )
-                + " digest " + digestOf( mText ) + "\n" + mText + "@end-module\n"
-            "@module 2 origin \"n.ufy\" line 1 " + bytesLines( nText, 1 )
+                + " digest " + digestOf( mText ) + " imports 2\n" + mText + "@end-module\n"
+            "@module 2 origin \"e.ufy\" line 1 " + bytesLines( "// nothing\n", 1 )
+                + " digest " + digestOf( "// nothing\n" ) + " imported-by module 1\n"
+                "// nothing\n@end-module\n"
+            "@module 3 origin \"n.ufy\" line 1 " + bytesLines( nText, 1 )
                 + " digest " + digestOf( nText ) + "\n" + nText + "@end-module\n"
             "@changes\n"
-            "@change 1 assert keys f/1 during module 1 after 1\nf( b );\n@end-change\n"
-            "@change 2 assert keys f/1 during module 1 after 1\nf( d );\n@end-change\n"
+            "@change 1 assert keys f/1 during module 1 after 1 before module 2\n"
+                "f( b );\n@end-change\n"
+            "@change 2 assert keys f/1 during module 2 after 0\nf( d );\n@end-change\n"
             "@change 3 retract keys f/1 from module 1 clause 1 during module 1 after 1\n"
                 "f( a );\n@end-change\n"
             "@change 4 undefine keys f/1 during module 1 after 2\n@end-change\n"
             "@change 5 assert keys f/1\nf( e );\n@end-change\n"
-            "@change 6 define origin \"<t>\" kind transcript policy replace-predicates line 1 "
-                + bytesLines( "g( oops\n", 1 ) + " errors 1\ng( oops\n@end-change\n"
-            "@change 7 assert keys f/1 during change 6 after 0\nf( x );\n@end-change\n"
+            "@change 6 assert keys f/1\nf( x );\n@end-change\n"
             "@end-changes\n" );
-        UT_CHECK_MSG( image.find( "e.ufy" ) == std::string::npos, image );
 
         // A text still open is a parse in progress, and is not an image.
         const uint32_t open = world->beginText( true, "o.ufy", text( "o( 1 );\n" ),

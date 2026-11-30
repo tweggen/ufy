@@ -46,6 +46,37 @@ particular previous definitions" means precisely.
 >   them made, so a partial log does not load to a smaller world but to a
 >   wrong one. `SaveOptions` now carries only the startup goal.
 
+> **Revision note (2026-11-30, with `load`).** A loader exists now
+> (`readImage()` and `replayImage()`, `unify/src/vault-unify-image.hpp`), and
+> building it changed the writer in four places. Each was a case the image
+> could not replay faithfully:
+>
+> - **Every imported text is a module, even one that appended nothing.**
+>   Leaving an empty import out made the replayed `import` fail to find it.
+>   After the load, an `import` of it read the file again, and ran any
+>   queries in it.
+> - **`before module N`.** When a change and an import happen at the same
+>   point of a text, the clause counts cannot say which came first, and it
+>   matters if the imported file defines what the change asserts. Such a
+>   change now names the first import that followed it at that point.
+> - **A query's assert is not the define's.** `ReplacePredicates` used to
+>   count an assert that landed while its text was parsed among the
+>   predicates the text defined, and a failed replacement took such an
+>   assert back with its own clauses. Whether either happened depended on
+>   when the worker ran, so no image could replay it. Both now ignore
+>   asserted clauses (`World::replacePredicatesSince()`,
+>   `World::retireAppendedSince()`). A failed replacement that appended
+>   nothing therefore changed nothing, and is left out like any other
+>   empty text.
+> - **A retracted clause's text is printed canonically** when a line of it
+>   begins with `@`, because that text is not framed and could read as the
+>   terminator.
+>
+> The test that holds all of this together is a round trip:
+> `unify-engine-image-load` saves a world, loads it into another session,
+> and saves that. The two images are the same, except for generations and
+> the clock.
+
 ---
 
 ## 1. The three verbs
@@ -183,7 +214,9 @@ volume( hall, 7 );
   applies changes in order. A change marked `during X after K` is applied
   at the moment text X has appended its K-th clause instead; K counts the
   clauses its desugaring made too, since a replay makes those again in the
-  same order.
+  same order. `before module N` adds that it happened before X's import
+  of module N, which X reached at the same point. A change without it
+  happened after every import X reached at that point.
   - `define` is a text applied under its `policy`, `append` or
     `replace-predicates`, from a prompt (`kind transcript`) or a module
     file (`kind module`). A file loaded after the world was first changed
@@ -209,11 +242,31 @@ session `ModuleId`s.
 
 **Left out, because a replay gives the same world without it:**
 - a text that appended nothing and imported nothing, such as a line that
-  was only a comment or only a query. Its query's effects are still logged;
+  was only a comment or only a query, unless an `import` read it. Its
+  query's effects are still logged;
 - a retirement a text's own policy made;
 - the builtins;
 - the clauses a typed query's own desugaring makes, which serve only that
   query.
+
+**Read, by `readImage()`, all of it before anything is done with it.**
+A version other than 1 is refused on line 1. So is anything else that is
+not exactly this format: a digest that does not match, a text that runs
+past the end, a terminator that is not where `bytes` says, numbering that
+is not dense, and a reference to a module or change that does not exist or
+is of the wrong kind. Each refusal says where. `@meta` keys a reader does
+not know are skipped, because `@meta` is for readers.
+
+**Replayed, by `replayImage()`, into a fresh World.** The old world is put
+back if the replay fails. A replay runs no query. A query in replayed text
+is still built, because building it makes the clauses its desugaring needs,
+and the image counts those. Where the replay differs from what the image
+recorded but can go on, the load stands and warns: a text with a different
+number of parse errors, an undefine of nothing, or a module imported by a
+different text. Where it cannot go on, the load fails and says why: a
+change anchored past the end of its text, a retract of a clause the
+replay did not make, or an assert that does not hold one fact of its
+keys.
 
 **Refused, with the reason, rather than written approximately:**
 - a fact E6 cannot print;
@@ -230,6 +283,10 @@ same operation ([SESSION-API.md](SESSION-API.md) §2.1).
 | `Append` | Add clauses; existing ones remain; clause order is definition order. | `assertz`; today's `unify-run` |
 | `ReplacePredicates` | For every `(name, arity)` **defined in the incoming text**, retract all existing clauses of that key first, then add. Keys not mentioned are untouched. | `reconsult` |
 | `ReplaceModule` | Retract everything previously loaded under the same origin, then add. | Filing in a new change-set version |
+
+*(2026-11-30: a clause a query asserted while the incoming text was being
+parsed is not one the text defined, and a failed replacement does not take
+it back. See the revision note of this date.)*
 
 `ReplacePredicates` is the default for `insert` and for redefining from the
 source panel: it is what "overwriting particular previous definitions"
@@ -298,6 +355,22 @@ The mechanism is not free, and the first draft glossed it:
   against that seeded set — otherwise it would silently duplicate a module
   already present. Also E13.
 
+*(2026-11-30: done, as engine item E13. While an image is replayed, the
+World being replayed into carries `ReplayHooks`. An `import` asks the
+replay for the module whose `origin` or `alias` is the import's resolved
+spelling, the same string the save recorded, so no path is canonicalised
+and no file is touched. The once-registry is the World's now, so the
+loaded world has its imports in it, keyed by the module's origin, with
+every recorded spelling noted against it. After the load, an `import`
+whose spelling the image recorded is answered without the disk. One with
+another spelling is canonicalised as before. The image's spellings are
+canonicalised too, weakly, now that the load is done, because a
+directory a spelling passed through need not exist any more. So
+`dir/x/../lib.ufy` is still found to be the same file. Pinned by `unify-engine-image-load`, on a
+machine where the imported files have been deleted, and with a file
+created after the save where a failed import pointed, which the load must
+not read.)*
+
 Mutually dependent modules are fine: clause resolution is late-bound, so
 module order within an image never matters for correctness, only for trial
 order — which the log preserves.
@@ -326,6 +399,14 @@ reset finishes on the old world and keeps it alive until it does. What
 `load` must still decide is whether to wait for such a query or refuse
 while one runs, since its effects land in a world nobody can see. That is
 step 4's call.)*
+
+*(2026-11-30: the maintainer's call: `load` waits, as a synchronisation
+point. `LocalSession` holds every later request behind a barrier job,
+which the engine reaches only once every job queued before it has
+finished. The load then runs first. Events keep flowing meanwhile, so the
+running query's output still arrives, and arrives before `Loaded`. The
+replay goes into a World installed with `RuntimeContext::installWorld()`.
+If it fails, the old World is installed again, the very same object.)*
 
 ## 8. Journal and crash recovery
 
@@ -365,7 +446,8 @@ the format as much as §4 does:
    would answer differently, because they change playback state. The
    proposal is that the "golden query set" be read-only queries asked of
    both worlds: every predicate's solutions, in order. That is what G4.14
-   already says.)*
+   already says.)* *(2026-11-30: agreed by the maintainer, and that is how
+   it is tested.)*
 2. **Runtime state survives.** Assert three facts, save, load: identical
    catalogue and identical answers.
 3. **Desugaring survives.** A program using `for`/`foreach`/`if`

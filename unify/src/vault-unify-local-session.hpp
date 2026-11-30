@@ -171,6 +171,12 @@ private:
     void doInspect( RequestId req, QueryId qid, std::uint64_t index,
                     ValuePath path, ValueBudget budget );
     void doSave( RequestId req, std::string path, SaveOptions options );
+    void beginLoad( RequestId req, std::string path );
+    void doLoad( RequestId req, std::string path );
+
+    /** Queue a job that finishes once every job queued before it has. */
+    void submitBarrier(
+        const boost::function<void (boost::shared_ptr<vault::unify::Job>)>& onFinished );
 
     /** Emit up to `n` buffered solutions plus the resulting status. */
     void pump( QueryId qid, std::uint32_t n );
@@ -257,6 +263,12 @@ private:
      * return or it hands the caller back control while still writing to it.
      */
     bool          m_delivering;
+
+    /**
+     * A `load` is waiting for the engine to finish what it was given
+     * before it: no request runs until it has (see beginLoad()).
+     */
+    bool          m_holding;
 };
 
 } // namespace session

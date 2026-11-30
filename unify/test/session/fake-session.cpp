@@ -934,12 +934,21 @@ us::RequestId FakeSession::load( std::string path )
     } else {
         m_catalogue.clear();
         ++m_generation;
+        us::Loaded loaded;
+        loaded.req = req;
+        loaded.path = path;
+        loaded.generation = m_generation;
+        a.body = loaded;
+        enqueue( std::move( a ) );
+
+        Action changed;
+        changed.streamKey = requestStream( req );
         us::WorldChanged wc;
         wc.generation = m_generation;
-        a.body = wc;
+        changed.body = wc;
+        a = std::move( changed );
     }
     enqueue( std::move( a ) );
-    ( void ) path;
     return req;
 }
 

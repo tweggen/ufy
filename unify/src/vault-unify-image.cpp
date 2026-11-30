@@ -210,8 +210,10 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
     /*
      * A text that appended nothing and imported nothing changed nothing --
      * a line that was only a query, or only a comment -- and is left out.
-     * Imports come after the text that read them, so one pass from the end
-     * settles it.
+     * An imported text is kept whatever it held: it made the file imported,
+     * and a load that left it out would read the file again at the next
+     * `import`, or fail to find it at the one replayed. Imports come after
+     * the text that read them, so one pass from the end settles it.
      */
     std::vector<bool> keep( n + 1, true );
     {
@@ -225,11 +227,7 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
                 why = "a text is still being parsed";
                 return false;
             }
-            /* A replacement that failed to parse took back everything
-             * appended since it began, a concurrent assert included, so it
-             * changed the world even when it appended nothing itself. */
-            if( e.clauses > 0
-                || ( e.errors > 0 && e.policy == ChangeEntry::REPLACE_PREDICATES ) ) {
+            if( e.clauses > 0 || e.duringEntry ) {
                 nonEmpty[id] = true;
             }
             keep[id] = nonEmpty[id];
@@ -293,6 +291,34 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
         }
     }
 
+    /*
+     * Where a change and an import happened at the same point of a text --
+     * the same clause count -- the clauses say nothing of which came
+     * first, and it matters when the file defines what the change asserts.
+     * So such a change names the first import after it there: `before
+     * module N`. One pass from the end, keeping the latest import seen at
+     * each point.
+     */
+    std::vector<uint32_t> beforeModule( n + 1, 0 );
+    {
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> nextImport;
+        for( size_t id = n; id >= 1; --id ) {
+            if( role[id] == DROPPED || !during[id] ) {
+                continue;
+            }
+            const std::pair<uint32_t, uint32_t> at( during[id], after[id] );
+            if( log[id - 1].kind == ChangeEntry::TEXT ) {
+                nextImport[ at ] = number[id];
+            } else {
+                std::map<std::pair<uint32_t, uint32_t>, uint32_t>::const_iterator it
+                    = nextImport.find( at );
+                if( it != nextImport.end() ) {
+                    beforeModule[id] = it->second;
+                }
+            }
+        }
+    }
+
     // `module 3` or `change 7`: how an entry is named from elsewhere.
     struct Ref {
         static std::string of( Role r, uint32_t num ) {
@@ -324,6 +350,9 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
         if( during[id] && e.kind != ChangeEntry::TEXT ) {
             anchor = " during " + Ref::of( role[ during[id] ], number[ during[id] ] )
                    + " after " + std::to_string( after[id] );
+            if( beforeModule[id] ) {
+                anchor += " before module " + std::to_string( beforeModule[id] );
+            }
         }
 
         if( e.kind == ChangeEntry::TEXT ) {
@@ -401,9 +430,13 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
             }
             dst += head + " retract keys " + keyOf( e.pClause )
                  + " from " + from + anchor + "\n";
+            /* Only for a reader, and unframed: a line of it that began
+             * with `@` -- inside a block comment, a string -- could read
+             * as the terminator, so such a source is printed instead. A
+             * clause's own first line never begins with one. */
             const std::string& source = e.pClause->getOrigin().sourceText;
             std::string fact, whyNot;
-            if( !source.empty() ) {
+            if( !source.empty() && source.find( "\n@" ) == std::string::npos ) {
                 appendBody( dst, source );
             } else if( printGroundFact( e.pClause->leftHandTerm(), fact, whyNot ) ) {
                 dst += fact + "\n";
