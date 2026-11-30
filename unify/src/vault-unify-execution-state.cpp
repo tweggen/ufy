@@ -161,6 +161,17 @@ void ClauseStore::clear()
 int ExecutionState::appendClause( WorldPtr spWorld, Clause* clause,
                                   const ClauseOrigin& origin )
 {
+    // Engine item E12: a staged parse on this thread records the clause,
+    // to be appended at its commit or dropped, and touches nothing.
+    if( Staging* pStaging = spWorld->staging() ) {
+        Staging::Event e;
+        e.kind = Staging::Event::CLAUSE;
+        e.pClause = clause;
+        e.origin = origin;
+        pStaging->events.push_back( e );
+        return 0;
+    }
+
     // Engine item E13: a replay applies what the image anchors at this
     // point of a text first -- before the lock, since that may append.
     if( ReplayHooks* pHooks = spWorld->replayHooks() ) {
@@ -176,7 +187,16 @@ int ExecutionState::appendClause( WorldPtr spWorld, Clause* clause,
     // World::clauseDbMutex()'s comment for why this lock is now load
     // -bearing (assert() makes the worker thread a clause-list writer too,
     // alongside the parser thread).
-    clause->setAppendGeneration( spWorld->bumpGeneration() );
+    return appendClauseLocked( spWorld.get(), clause, origin, spWorld->bumpGeneration() );
+}
+
+
+int ExecutionState::appendClauseLocked( World* pWorld, Clause* clause,
+                                        const ClauseOrigin& origin,
+                                        uint64_t generation )
+{
+    World* const spWorld = pWorld;
+    clause->setAppendGeneration( generation );
 
     // Engine item E1 (clause provenance). Stamped here, under the same lock
     // and before the push_back that makes the clause visible, for the same

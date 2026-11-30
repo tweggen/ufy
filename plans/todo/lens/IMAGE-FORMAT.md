@@ -326,13 +326,28 @@ route debug-info registration through the staging target. The splice
 itself is easy (append-only list, tombstone retract) — the staged parse is
 the 80%.
 
+*(2026-11-30: done, as `Staging`, and the 80% turned out small. The parse
+target needed no parameter. The World's writing methods — the append, the
+debug-info map, the once-registry, the change log — each record into a
+staging begun on the calling thread, and change nothing otherwise. The
+commit is the part that mattered. It appends every staged clause and makes
+every retirement a replacement makes at ONE generation, under the
+clause-db lock, and publishes that generation last. So a query sees the
+old definition or the new one, never both and never neither, and the E3
+window is closed for `insert`. A failed insert's debug records go to the
+lists `~World()` frees; nothing a reader sees changes. Pinned by
+`unify-engine-insert`.)*
+
 **Embedded queries cannot be staged at all.** A `query { … }` in inserted
 text may `assert`/`retract` against the live world; there is no rollback
 for that and there will not be one. Defined behaviour: `insert` **rejects**
 text containing a top-level `query` block, with a diagnostic saying so, and
 directs the user to `define` (transcript semantics) if they meant to run
 it. Silently executing half a file's side effects and then failing to
-install its clauses would be the worst available outcome.
+install its clauses would be the worst available outcome. *(2026-11-30: as
+built, a query anywhere in the inserted file or in a file it imports is
+refused. The Diagnostic names the query's file and line and quotes its
+source line, and nothing is inserted.)*
 
 ## 6. Imports are not re-followed — and that costs a parser mode
 

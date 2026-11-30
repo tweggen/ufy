@@ -516,6 +516,73 @@ public:
 };
 
 
+/**
+ * Engine item E12 -- a staged parse (plans/todo/lens/IMAGE-FORMAT.md
+ * section 5.1, gate G4.7).
+ *
+ * The parser appends as it parses, and that is fine for a define, but an
+ * `insert` must be all or nothing: a text with an error must leave the
+ * world exactly as it was. So, while a Staging is begun on a World
+ * (World::beginStaging()), everything a parse on THAT thread would do to
+ * the world is recorded here instead -- each clause, desugared ones
+ * included; each text opened and closed, imports nested; an import's
+ * claim on the once-registry, and its aliases; the debug info terms get
+ * -- and nothing in the world a reader can see changes (the files'
+ * FileDebugInfos are the world's to own either way). Another thread, a
+ * query asserting on the worker, is not staged. The staging thread runs no query either:
+ * a query it meets is counted in `queries` and never started, because
+ * what a query does cannot be taken back (section 5.1).
+ *
+ * World::commitStaging() then applies it all at ONE generation, published
+ * last, under the clause-db lock: a query sees the whole insert, or none
+ * of it, and a replacement's retirements with it. World::discardStaging()
+ * drops it.
+ */
+class Staging {
+public:
+    struct Event {
+        enum Kind { OPEN, CLAUSE, CLOSE, ALIAS };
+        Event() : kind( CLAUSE ), moduleText( true ), policy( ChangeEntry::APPEND )
+                , pClause( NULL ), errors( 0 ) {}
+        Kind kind;
+        // OPEN
+        bool        moduleText;
+        std::string uri;
+        boost::shared_ptr<const std::string> text;
+        ChangeEntry::Policy policy;
+        std::string key;          //!< OPEN: an import's canonical key; ALIAS: the key
+        // CLAUSE
+        Clause*      pClause;
+        ClauseOrigin origin;
+        // CLOSE
+        uint32_t    errors;
+        // ALIAS
+        std::string path;
+    };
+
+    /** A query the staged text holds, which was not run. */
+    struct Query {
+        std::string file;
+        int         line;
+    };
+
+    /** Committed or discarded by its owner, always: it frees nothing itself. */
+    explicit Staging( World* pWorld ) : m_pWorld( pWorld ) {}
+
+    World* world() const { return m_pWorld; }
+
+    std::vector<Event> events;
+    std::vector<Query> queries;
+    std::set<std::string> claims;
+    std::map<const AbstractTerm*, TermDebugInfo*> debugInfos;
+
+private:
+    Staging( const Staging& );
+    Staging& operator = ( const Staging& );
+    World* m_pWorld;
+};
+
+
 /** 
  * An execution state contains all information about a current unification
  * process. ExecutionStates form a tree.
@@ -817,6 +884,15 @@ public:
      *     E1 did exactly this and the engine test caught both.
      */
     int appendClause( WorldPtr spWorld, Clause*, const ClauseOrigin& origin );
+
+    /**
+     * appendClause()'s body, for a caller that already holds the clause-db
+     * lock and has the generation to stamp: engine item E12's commit, which
+     * appends a whole staged text at one generation. Neither stages nor
+     * asks replay hooks.
+     */
+    int appendClauseLocked( World* pWorld, Clause*, const ClauseOrigin& origin,
+                            uint64_t generation );
 
     /**
      * Collect (without deleting) every term reachable from every clause in
@@ -2364,9 +2440,7 @@ public:
      * the FileDebugInfo, but even were that not so, a caller-side delete
      * would race/duplicate this sweep).
      */
-    void adoptFileDebugInfo( FileDebugInfo* pFileDebugInfo ) {
-        m_lsOwnedFileDebugInfos.push_back( pFileDebugInfo );
-    }
+    void adoptFileDebugInfo( FileDebugInfo* pFileDebugInfo );
 
     /**
      * Record a clause in the definition catalogue -- engine item E2.
@@ -2518,6 +2592,39 @@ public:
      */
     void setReplayHooks( ReplayHooks* pHooks ) { m_pReplayHooks = pHooks; }
     ReplayHooks* replayHooks() const { return m_pReplayHooks; }
+
+    // -- engine item E12: staged parse and commit (see Staging) ----------
+
+    /**
+     * Stage what this thread's parses do to this world in `staging`, until
+     * endStaging(). One staging per thread at a time.
+     */
+    void beginStaging( Staging& staging );
+    void endStaging();
+
+    /** The staging this thread has begun on this world, or NULL. */
+    Staging* staging() const;
+
+    /**
+     * Apply a staging, ended, at one generation: its texts to the change
+     * log, its clauses to the store, its claims to the once-registry, its
+     * debug info to the world. Under `replace`, every older clause of each
+     * predicate its clauses define is retired at the same generation, and
+     * `out_replaced` says which had any. Under `failIfDefined`, nothing is
+     * applied if any of them already has clauses: false, with
+     * `out_conflicts` naming them. Leaves the staging empty when it
+     * applies it.
+     */
+    bool commitStaging( Staging& staging, bool replace, bool failIfDefined,
+                        std::set<std::pair<std::string, int> >& out_replaced,
+                        std::set<std::pair<std::string, int> >& out_conflicts );
+
+    /**
+     * Drop a staging: its clauses and their terms are freed; its debug info
+     * is handed to this world's ownership lists, which ~World() frees --
+     * nothing a reader of the world can see changes. Leaves it empty.
+     */
+    void discardStaging( Staging& staging );
 
     /**
      * Snapshot the catalogue -- engine items E2 and E14.
@@ -2671,8 +2778,9 @@ private:
 
     ReplayHooks* m_pReplayHooks;
 
+    /** `generation` 0: bump one for the retirement; otherwise use it. */
     size_t retirePredicateLocked( const std::string& strName, int nArity,
-                                  size_t beforeIndex );
+                                  size_t beforeIndex, uint64_t generation = 0 );
 
     /**
      * Engine item E14: guards m_mapDebugInfos and

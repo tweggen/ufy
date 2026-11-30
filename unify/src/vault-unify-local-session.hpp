@@ -42,6 +42,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -171,7 +172,18 @@ private:
     void doInspect( RequestId req, QueryId qid, std::uint64_t index,
                     ValuePath path, ValueBudget budget );
     void doSave( RequestId req, std::string path, SaveOptions options );
+    void doInsert( RequestId req, std::string path, OverwritePolicy policy );
     void beginLoad( RequestId req, std::string path );
+
+    /**
+     * Defined for a text applied to the world, from the catalogue before and
+     * after it, then WorldChanged if the generation moved.
+     */
+    void reportDefinition( RequestId req, ModuleId module,
+                           const std::vector<vault::unify::CatalogueEntry>& before,
+                           const std::set<std::pair<std::string, int> >& replacedKeys,
+                           std::uint32_t errorCount, std::uint32_t queriesRun,
+                           std::uint64_t generationBefore );
     void doLoad( RequestId req, std::string path );
 
     /** Queue a job that finishes once every job queued before it has. */

@@ -243,6 +243,14 @@ to finish, since their effects would land in a world nobody can see, and
 requests made after it wait for it. Events keep flowing meanwhile. A load
 that fails answers `Failed`, and the world is the one it was.
 
+`insert` (2026-11-30) answers like `define`: `Defined`, with
+`added`/`replaced`, then `WorldChanged`. It is all or nothing, on engine
+item E12. A file that does not parse, holds a query, or under `Fail`
+defines a predicate that exists inserts nothing at all. A `Diagnostic`
+says why; the parse errors come from the parser, and the refusals are the
+insert's own. `Defined.errorCount` counts them all, and `Defined` adds
+nothing. `Failed` is kept for a file that cannot be opened.
+
 `Saved` is the thirteenth (2026-11-29): a `save` that
 succeeded has to say so, and `Defined` (which the first fake answered
 with) is a claim about the program, not about a file. `SaveOptions` carries
