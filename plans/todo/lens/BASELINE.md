@@ -113,6 +113,9 @@ Two things worth carrying forward rather than rediscovering:
 `~RuntimeContext`'s deliberately leaked `Engine` is still reachable at
 exit. A continuing zero here is **not** evidence that E9 (world reset)
 landed correctly. Gate E9's leak claim on a loop of `load`s and RSS.
+*(2026-11-29: E9 is gated on a loop of 100 resets, counting threads in
+`/proc/self/task` and the heap in use with `mallinfo2()`, which is finer
+than RSS. See `unify-engine-world-reset`.)*
 
 **The TSan number is the one that moved most, and it was pre-existing.**
 The 164 reports were measured at `39023de` in a throwaway worktree, before

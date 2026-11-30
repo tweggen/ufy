@@ -3043,6 +3043,27 @@ public:
 
     int setupDone();
 
+    /**
+     * Engine item E9 -- world reset (plans/todo/lens/IMAGE-FORMAT.md section
+     * 7). Replace the World with a fresh, initialised one on the SAME Engine
+     * and worker thread, which is what `load` needs: a new RuntimeContext
+     * would give a fresh World too, and leak an Engine and its thread each
+     * time (there is no Engine shutdown, ROADMAP 5.1).
+     *
+     * Nothing waits. A job queued or running against the old World holds
+     * its own WorldPtr, so it finishes there, and the old World is destroyed
+     * when the last of them lets go -- what it does in the meantime is not
+     * seen by the new one. Everything the old World owned goes with it,
+     * including every FileDebugInfo a caller adopted into it: a caller that
+     * kept one to parse with must make and adopt a new one. The import
+     * once-registry belongs to the world and starts empty again.
+     *
+     * Call it on the thread that parses. getWorld() is safe from any thread
+     * across a reset (the pointer is read and written atomically); the
+     * World it returns is the old one or the new one, never neither.
+     */
+    int resetWorld();
+
     int parseExecuteSegment(
         std::string::const_iterator itLine, 
         std::string::const_iterator itLineEnd,
@@ -3061,7 +3082,7 @@ public:
         ClauseOrigin::Kind kind = ClauseOrigin::MODULE );
 
     Engine* getEngine() const { return m_pEngine; }
-    WorldPtr getWorld() const { return m_spWorld; }
+    WorldPtr getWorld() const { return boost::atomic_load( &m_spWorld ); }
 
     /**
      * How many top-level `query { ... }` blocks parseExecuteSegment() has

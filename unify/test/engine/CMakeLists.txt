@@ -152,3 +152,22 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-image-save COMMAND unify-engine-image-save)
 set_tests_properties(unify-engine-image-save PROPERTIES TIMEOUT 300)
+
+# Engine item E9 -- world reset: a fresh World on the same Engine and worker
+# thread, so `load` does not leak a thread per load (lens gate G4.12).
+add_executable(unify-engine-world-reset
+    "${CMAKE_CURRENT_SOURCE_DIR}/world-reset-test.cpp"
+)
+set_target_properties(unify-engine-world-reset PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-world-reset PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-world-reset PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-world-reset PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-world-reset COMMAND unify-engine-world-reset)
+set_tests_properties(unify-engine-world-reset PROPERTIES TIMEOUT 300)

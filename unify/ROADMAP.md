@@ -531,15 +531,28 @@ not be filed under Phase 4 tooling.
       boundary: `Defined::queriesRun`, from
       `RuntimeContext::queriesLaunched()`, and `define` honouring a
       module origin's file and line.)*
-- [ ] **E9, E11, E12, E13, E15** — not started. (E6 is above.) (E7 is above,
+- [x] **E9 — World reset.** *(2026-11-29.)* `RuntimeContext::resetWorld()`
+      installs a fresh, initialised World on the SAME Engine and worker
+      thread, and empties the import once-registry, which is the world's.
+      It needed no Engine shutdown after all, which this entry used to say
+      it did. The Engine holds no World of its own, and every job holds a
+      WorldPtr to the world it was started on. So a query queued or running
+      across a reset finishes there, keeps that world alive until it does,
+      and the old world is destroyed when the last job lets go.
+      `getWorld()` reads the pointer atomically, so another thread may call
+      it across a reset. Tested by `unify-engine-world-reset`. Over 100
+      resets it keeps the same Engine and the same thread count, every old
+      World is destroyed, and the heap in use grows by less than 64 KB
+      between cycles 10 and 100. Measured over 1,000 cycles, the heap
+      moves by 2.7 KB between cycles 200 and 1,000, which is allocator
+      noise. ROADMAP 5.1, an actual Engine shutdown, is still open, and
+      `~RuntimeContext` still leaks its Engine, once per context.
+- [ ] **E11, E12, E13, E15** — not started. (E6 and E9 are above.) (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through
       E7's grounded clones (lens G5.2 runs on it); whether anything is
-      left of E15 is a decision still to take. E9 (world
-      reset) and E12 (staged parse and commit) are the two the lens plan
-      calls out as larger than they look; `RuntimeContext` binds one Engine
-      and World for life and `~RuntimeContext` deliberately leaks the
-      Engine, so `load` needs a real shutdown path first.
+      left of E15 is a decision still to take. E12 (staged parse and
+      commit) is the one the lens plan calls out as larger than it looks.
       *(2026-11-28, found by lens G3.7's bench: a query run and released
       through `LocalSession` leaves about 0.3–0.5 KB resident that is never
       given back, with no definition changed. Not the session's query map
