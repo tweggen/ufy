@@ -366,7 +366,9 @@ whose spelling the image recorded is answered without the disk. One with
 another spelling is canonicalised as before. The image's spellings are
 canonicalised too, weakly, now that the load is done, because a
 directory a spelling passed through need not exist any more. So
-`dir/x/../lib.ufy` is still found to be the same file. Pinned by `unify-engine-image-load`, on a
+`dir/x/../lib.ufy` is still found to be the same file. Spellings are compared in their generic form,
+with `/` between names, because on Windows a joined path mixes both
+separators. Pinned by `unify-engine-image-load`, on a
 machine where the imported files have been deleted, and with a file
 created after the save where a failed import pointed, which the load must
 not read.)*

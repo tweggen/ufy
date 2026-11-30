@@ -433,6 +433,11 @@ int RuntimeContext::processImport(
 
     // Engine item E13. A replay reads the image, never the disk: the files
     // an image was saved from need not exist where it is loaded.
+    //
+    // A spelling is compared in its generic form, `/` between names: on
+    // Windows a joined path mixes both separators, and which one a save
+    // wrote must not decide whether a load finds the file.
+    const std::string strSpelling = resolvedPath.generic_string();
     if( ReplayHooks* pHooks = getWorld()->replayHooks() ) {
         const int errors = pHooks->replayImport( resolvedPath.string(), onFinished );
         if( errors < 0 ) {
@@ -445,7 +450,7 @@ int RuntimeContext::processImport(
     // A file a loaded image holds was imported, whether or not it exists
     // here: a spelling the image recorded for it answers without the disk.
     std::string strSpelledKey;
-    if( getWorld()->importKeyForSpelling( resolvedPath.string(), strSpelledKey ) ) {
+    if( getWorld()->importKeyForSpelling( strSpelling, strSpelledKey ) ) {
         getWorld()->noteImportAlias( strSpelledKey, resolvedPath.string() );
         return 0;
     }

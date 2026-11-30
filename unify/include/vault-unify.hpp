@@ -505,8 +505,9 @@ public:
 
     /**
      * An `import` of `resolvedPath` (its spelling, resolved against the
-     * importing text's origin) met in replayed text: read it from the
-     * image. Returns the parse errors it had, or -1 if the image holds no
+     * importing text's origin, as the platform spells it) met in replayed
+     * text: read it from the image, comparing spellings in their generic
+     * form. Returns the parse errors it had, or -1 if the image holds no
      * such module, which is reported as a file that cannot be opened.
      */
     virtual int replayImport(

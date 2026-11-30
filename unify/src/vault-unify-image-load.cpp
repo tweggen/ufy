@@ -13,6 +13,8 @@
 #include "vault-unify-clause-standard.hpp"
 #include "vault-unify-debug.hpp"
 
+#include <boost/filesystem/path.hpp>
+
 #include <cstdlib>
 #include <map>
 #include <set>
@@ -628,6 +630,12 @@ std::string keyOf( const std::string& name, int arity )
 
 void noJob( boost::shared_ptr<Job> ) {}
 
+/** How an import's spelling is compared: see RuntimeContext::processImport(). */
+std::string spellingOf( const std::string& path )
+{
+    return boost::filesystem::path( path ).generic_string();
+}
+
 class Replayer : public ReplayHooks {
 public:
     Replayer( RuntimeContext& rt, const Image& image, ReplayReport& report )
@@ -890,7 +898,8 @@ int Replayer::replayImport( const std::string& resolvedPath,
     if( failed() ) {
         return 0;
     }
-    std::map<std::string, uint32_t>::const_iterator it = m_spellings.find( resolvedPath );
+    std::map<std::string, uint32_t>::const_iterator it
+        = m_spellings.find( spellingOf( resolvedPath ) );
     if( it == m_spellings.end() ) {
         return -1;
     }
@@ -903,9 +912,9 @@ int Replayer::replayImport( const std::string& resolvedPath,
         world()->noteImportAlias( key, resolvedPath );
         return 0;
     }
-    world()->noteImportSpelling( text.origin, key );
+    world()->noteImportSpelling( spellingOf( text.origin ), key );
     for( size_t a = 0; a < text.aliases.size(); ++a ) {
-        world()->noteImportSpelling( text.aliases[a], key );
+        world()->noteImportSpelling( spellingOf( text.aliases[a] ), key );
     }
 
     uint32_t entry = 0, clauses = 0;
@@ -930,8 +939,10 @@ bool Replayer::run( std::string& why )
         if( m.importedBy.kind == ImageRef::NONE ) {
             continue;
         }
-        std::vector<std::string> spellings( 1, m.origin );
-        spellings.insert( spellings.end(), m.aliases.begin(), m.aliases.end() );
+        std::vector<std::string> spellings( 1, spellingOf( m.origin ) );
+        for( size_t a = 0; a < m.aliases.size(); ++a ) {
+            spellings.push_back( spellingOf( m.aliases[a] ) );
+        }
         for( size_t s = 0; s < spellings.size(); ++s ) {
             std::map<std::string, uint32_t>::const_iterator it = m_spellings.find( spellings[s] );
             if( it != m_spellings.end() && it->second != i + 1 ) {
