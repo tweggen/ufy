@@ -115,7 +115,9 @@ exit. A continuing zero here is **not** evidence that E9 (world reset)
 landed correctly. Gate E9's leak claim on a loop of `load`s and RSS.
 *(2026-11-29: E9 is gated on a loop of 100 resets, counting threads in
 `/proc/self/task` and the heap in use with `mallinfo2()`, which is finer
-than RSS. See `unify-engine-world-reset`.)*
+than RSS. See `unify-engine-world-reset`.)* *(2026-11-30: and now on 100
+`load`s of `mediaplayer.ufy`'s image through one LocalSession, the same
+way; `unify-engine-image-load`.)*
 
 **The TSan number is the one that moved most, and it was pre-existing.**
 The 164 reports were measured at `39023de` in a throwaway worktree, before

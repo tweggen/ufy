@@ -1392,16 +1392,12 @@ int SolveJob::performSlice()
                             // the other of the two call sites that mutate
                             // the shared generation counter/clause
                             // liveness state.
-                            Guard g( m_spWorld->clauseDbMutex() );
-                            pCand->retire( m_spWorld->bumpGeneration() );
-                            // Engine item E2: keep the catalogue in step
-                            // with the tombstone, inside the same critical
-                            // section, so no reader can observe a clause
-                            // count that disagrees with the clause list.
-                            m_spWorld->catalogueRetire( pCand );
-                            // Lens gate G4: and the change log, the same way.
-                            m_spWorld->changeLogRetract( pCand );
-                            foundMatch = true;
+                            // World::retractClause() does it under the
+                            // lock, catalogue and change log included. It
+                            // refuses a clause the session thread retired
+                            // since the check above (an undefine, a
+                            // replacement), and the scan goes on.
+                            foundMatch = m_spWorld->retractClause( pCand );
                         } else if( UnifyError==trialResult ) {
                             // Defensive: no plain ConsTerm/VarTerm/MapTerm/
                             // ArrayTerm unification actually returns this

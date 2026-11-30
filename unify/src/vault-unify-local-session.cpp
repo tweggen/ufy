@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <ctime>
+#include <fstream>
 #include <set>
+#include <sstream>
 
 namespace vault {
 namespace unify {
@@ -154,6 +156,7 @@ LocalSession::LocalSession()
     , m_pendingJobs( 0 )
     , m_busy( false )
     , m_delivering( false )
+    , m_holding( false )
 {
 }
 
@@ -221,7 +224,10 @@ void LocalSession::sessionLoop()
 
         {
             Guard g( m_mutex );
-            while( !m_stopping && m_requests.empty() && m_events.empty() ) {
+            // While a load waits for the engine (m_holding), requests wait
+            // too; events do not.
+            while( !m_stopping && ( m_requests.empty() || m_holding )
+                   && m_events.empty() ) {
                 m_cond.wait( g );
             }
             if( m_stopping ) {
@@ -342,23 +348,13 @@ void LocalSession::waitUntilQuiet()
             boost::condition_variable waitCond;
             bool barrierDone = false;
 
-            vault::unify::SolveJob* pBarrier = new vault::unify::SolveJob();
-            pBarrier->setWorld( m_rt.getWorld() );
-            {
-                vault::unify::Goal* pBarrierGoal = new vault::unify::Goal();
-                pBarrier->setGoal( pBarrierGoal );
-                pBarrier->adoptGoal( pBarrierGoal );
-            }
-            pBarrier->onFinished(
+            submitBarrier(
                 [&waitMutex, &waitCond, &barrierDone](
                         boost::shared_ptr<vault::unify::Job> ) {
                     vault::unify::Guard g( waitMutex );
                     barrierDone = true;
                     waitCond.notify_one();
                 } );
-            pBarrier->startJob( m_rt.getEngine() );
-            m_rt.getEngine()->addJob(
-                boost::shared_ptr<vault::unify::Job>( pBarrier ) );
 
             vault::unify::Guard g( waitMutex );
             while( !barrierDone ) {
@@ -379,6 +375,24 @@ void LocalSession::waitUntilQuiet()
             }
         }
     }
+}
+
+
+void LocalSession::submitBarrier(
+        const boost::function<void (boost::shared_ptr<vault::unify::Job>)>& onFinished )
+{
+    // A job with an empty goal: it does nothing, and the single FIFO
+    // worker reaches it only once every job queued before it has finished.
+    vault::unify::SolveJob* pBarrier = new vault::unify::SolveJob();
+    pBarrier->setWorld( m_rt.getWorld() );
+    {
+        vault::unify::Goal* pBarrierGoal = new vault::unify::Goal();
+        pBarrier->setGoal( pBarrierGoal );
+        pBarrier->adoptGoal( pBarrierGoal );
+    }
+    pBarrier->onFinished( onFinished );
+    pBarrier->startJob( m_rt.getEngine() );
+    m_rt.getEngine()->addJob( boost::shared_ptr<vault::unify::Job>( pBarrier ) );
 }
 
 
@@ -825,31 +839,10 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
 
     std::set<std::pair<std::string, int> > replacedKeys;
     if( replacing ) {
-        vault::unify::World* pWorld = m_rt.getWorld().get();
         if( 0 != errorCount ) {
-            pWorld->retireAppendedSince( boundary );
+            m_rt.getWorld()->retireAppendedSince( boundary );
         } else {
-            std::set<std::pair<std::string, int> > definedKeys;
-            vault::unify::ExecutionState* pRoot = pWorld->getRootState();
-            const size_t end = pWorld->clauseStoreSize();
-            for( size_t i = boundary; i < end; ++i ) {
-                const vault::unify::Clause* pClause = pRoot->m_clauseStore.at( i );
-                if( !pClause || !pClause->leftHandTerm() ) { continue; }
-                const vault::unify::ClauseOrigin::Kind k = pClause->getOrigin().kind;
-                if( k == vault::unify::ClauseOrigin::BUILTIN
-                    || k == vault::unify::ClauseOrigin::SYNTHESIZED ) {
-                    continue;
-                }
-                definedKeys.insert( std::make_pair(
-                    pClause->leftHandTerm()->getName().value(),
-                    pClause->leftHandTerm()->getArity() ) );
-            }
-            for( std::set<std::pair<std::string, int> >::const_iterator it
-                     = definedKeys.begin(); it != definedKeys.end(); ++it ) {
-                if( pWorld->retirePredicate( it->first, it->second, boundary ) > 0 ) {
-                    replacedKeys.insert( *it );
-                }
-            }
+            m_rt.getWorld()->replacePredicatesSince( boundary, replacedKeys );
         }
     }
 
@@ -1545,7 +1538,7 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
 }
 
 
-RequestId LocalSession::load( std::string )
+RequestId LocalSession::load( std::string path )
 {
     RequestId req;
     {
@@ -1553,8 +1546,120 @@ RequestId LocalSession::load( std::string )
         req = m_nextRequest++;
     }
     emit( Started{ req } );
-    emit( Failed{ req, "load needs engine item E9 (world reset)", false } );
+    post( [this, req, path]() { beginLoad( req, path ); } );
     return req;
+}
+
+
+void LocalSession::beginLoad( RequestId req, std::string path )
+{
+    /*
+     * A synchronisation point. A query already queued or running finishes
+     * first: on the old world it would change a world nobody can see any
+     * more. So requests are held -- the session thread goes on delivering
+     * events, the running query's output among them -- behind a barrier
+     * job, which the engine reaches only once every job before it has
+     * finished, and which puts the load itself at the head of the queue.
+     */
+    {
+        Guard g( m_mutex );
+        m_holding = true;
+    }
+    submitBarrier( [this, req, path]( boost::shared_ptr<vault::unify::Job> ) {
+        Guard g( m_mutex );
+        m_holding = false;
+        m_requests.push_front( [this, req, path]() { doLoad( req, path ); } );
+        m_cond.notify_all();
+    } );
+}
+
+
+void LocalSession::doLoad( RequestId req, std::string path )
+{
+    std::string bytes;
+    {
+        std::ifstream in( path.c_str(), std::ios::binary );
+        if( !in ) {
+            emit( Failed{ req, "cannot load " + path + ": it cannot be opened", false } );
+            return;
+        }
+        std::ostringstream buf;
+        buf << in.rdbuf();
+        bytes = buf.str();
+    }
+
+    // All of it read before anything is touched: an image this core cannot
+    // read, a later version first of all, changes nothing (G4.11).
+    std::string why;
+    vault::unify::Image image;
+    if( !vault::unify::readImage( bytes, image, why ) ) {
+        emit( Failed{ req, "cannot load " + path + ": " + why, false } );
+        return;
+    }
+
+    {
+        Guard g( m_mutex );
+        m_currentRequest = req;
+    }
+    vault::unify::ReplayReport report;
+    const bool replayed = vault::unify::replayImage( m_rt, image, report, why );
+    {
+        Guard g( m_mutex );
+        m_currentRequest = kNoRequest;
+    }
+    if( !replayed ) {
+        emit( Failed{ req, "cannot load " + path + ": " + why, false } );
+        return;
+    }
+
+    // What this session parsed with belonged to the old world, and went
+    // with it.
+    m_pDefineFileDebugInfo = new vault::unify::FileDebugInfo( kSessionFileUri );
+    m_rt.getWorld()->adoptFileDebugInfo( m_pDefineFileDebugInfo );
+    m_moduleFileInfos.clear();
+
+    for( size_t i = 0; i < report.warnings.size(); ++i ) {
+        Diagnostic d;
+        d.req = req;
+        d.sev = Severity::Warning;
+        d.file = path;
+        d.message = report.warnings[i];
+        emit( d );
+    }
+
+    Loaded loaded;
+    loaded.req = req;
+    loaded.path = path;
+    loaded.generation = m_rt.getWorld()->currentGeneration();
+    loaded.modules = report.modules;
+    loaded.changes = report.changes;
+    loaded.errors = report.errors;
+    loaded.startupGoal = image.meta.startupGoal;
+    if( !loaded.startupGoal.empty() ) {
+        // As if typed at the prompt, with the demand lens gives a typed
+        // query; the front end asks for more as it would there.
+        Guard g( m_mutex );
+        loaded.startup = m_nextQuery++;
+        QueryState state;
+        state.goalText = loaded.startupGoal;
+        state.options.initialDemand = 20;
+        m_queries[ loaded.startup ] = state;
+    }
+    emit( loaded );
+
+    std::vector<vault::unify::CatalogueEntry> after;
+    m_rt.getWorld()->copyCatalogue( after );
+    WorldChanged changed;
+    changed.generation = m_rt.getWorld()->currentGeneration();
+    changed.predicateCount = (std::uint32_t) after.size();
+    for( size_t i = 0; i < after.size(); ++i ) {
+        changed.clauseCount += after[i].clauseCount;
+    }
+    emit( changed );
+
+    if( kNoQuery != loaded.startup ) {
+        doSolve( loaded.startup );
+    }
 }
 
 

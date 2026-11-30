@@ -325,12 +325,21 @@ int RuntimeContext::parseExecuteSegment(
                     origin.uriFile = pFileDebugInfo->getFileUri();
                 }
                 origin.line = (uint64_t) lastStartLine;
+                // A fact parsed to be asserted -- an image's assert, replayed
+                // -- has no source, exactly like one a query asserted.
+                const bool sourced = ( kind != ClauseOrigin::ASSERTED );
+                if( !sourced ) {
+                    origin.uriFile.clear();
+                    origin.line = 0;
+                }
                 // Engine item E5: one phrase_parse call parses exactly one
                 // event, so [itPosLineOld, itPosLine) is this clause's own
                 // text -- whatever the skipper consumed in front of it
                 // included, which is how a comment above a clause stays
                 // with it. Blank space at either end is not the user's.
-                origin.sourceText = trimmedSourceText( strEventText );
+                if( sourced ) {
+                    origin.sourceText = trimmedSourceText( strEventText );
+                }
                 m_esRoot->appendClause( m_spWorld, pClause, origin );
                 VAULT_UNIFY_DI( ALWAYS, "line %d: Added clause '%s'.\n", 
                     lastStartLine,
@@ -358,13 +367,23 @@ int RuntimeContext::parseExecuteSegment(
                 // ownership).
                 jobSolve->adoptGoal( pGoal );
                 jobSolve->onFinished( onFinished );
-                VAULT_UNIFY_DI( ALWAYS, "line %d: Adding goal '%s'.\n",
-                    lastStartLine,
-                    pGoal->toString().c_str() );
-                jobSolve->startJob( m_pEngine );
-                ++m_nQueriesLaunched;
-                m_pEngine->addJob( boost::shared_ptr<vault::unify::Job>( jobSolve ) );
-                clauseContext.reset();
+                if( getWorld()->replayHooks() ) {
+                    // Engine item E13: a replay runs no query. What this
+                    // one did is in the image already; built all the same,
+                    // because building its goal made the clauses its
+                    // desugaring needs, and those are this text's clauses
+                    // the image counts. Never started, it is just freed.
+                    boost::shared_ptr<vault::unify::Job> spUnrun( jobSolve );
+                    clauseContext.reset();
+                } else {
+                    VAULT_UNIFY_DI( ALWAYS, "line %d: Adding goal '%s'.\n",
+                        lastStartLine,
+                        pGoal->toString().c_str() );
+                    jobSolve->startJob( m_pEngine );
+                    ++m_nQueriesLaunched;
+                    m_pEngine->addJob( boost::shared_ptr<vault::unify::Job>( jobSolve ) );
+                    clauseContext.reset();
+                }
             }
         } else {
             ++errorCount;
@@ -412,6 +431,30 @@ int RuntimeContext::processImport(
     }
     bfs::path resolvedPath = baseDir.empty() ? bfs::path( strRawPath ) : baseDir / strRawPath;
 
+    // Engine item E13. A replay reads the image, never the disk: the files
+    // an image was saved from need not exist where it is loaded.
+    //
+    // A spelling is compared in its generic form, `/` between names: on
+    // Windows a joined path mixes both separators, and which one a save
+    // wrote must not decide whether a load finds the file.
+    const std::string strSpelling = resolvedPath.generic_string();
+    if( ReplayHooks* pHooks = getWorld()->replayHooks() ) {
+        const int errors = pHooks->replayImport( resolvedPath.string(), onFinished );
+        if( errors < 0 ) {
+            reportImportError( m_pEngine, pCurrentFileDebugInfo, line, strRawPath );
+            return 1;
+        }
+        return errors;
+    }
+
+    // A file a loaded image holds was imported, whether or not it exists
+    // here: a spelling the image recorded for it answers without the disk.
+    std::string strSpelledKey;
+    if( getWorld()->importKeyForSpelling( strSpelling, strSpelledKey ) ) {
+        getWorld()->noteImportAlias( strSpelledKey, resolvedPath.string() );
+        return 0;
+    }
+
     // canonical() both resolves the file (proving it exists and is
     // readable-as-a-path) and gives us an absolute, symlink-free key for the
     // once-semantics set below; a nonexistent/inaccessible target reports
@@ -431,7 +474,22 @@ int RuntimeContext::processImport(
     // canonical path already in the set on the recursive visit and simply
     // does not recurse again.
     std::string strCanonicalKey = canonicalPath.string();
-    if( !m_importedFiles.insert( strCanonicalKey ).second ) {
+
+    // And one spelled differently, where the file does exist: the image's
+    // own spellings, canonicalised now -- after the load, so the load
+    // itself still read nothing. Weakly: a directory a spelling passed
+    // through (`sub/../lib.ufy`) need not exist any more.
+    const std::vector<std::string> lsSpelled = getWorld()->spelledImportKeys();
+    for( size_t i = 0; i < lsSpelled.size(); ++i ) {
+        boost::system::error_code ecSpelled;
+        const bfs::path spelledPath = bfs::weakly_canonical( lsSpelled[i], ecSpelled );
+        if( !ecSpelled && spelledPath == canonicalPath ) {
+            strCanonicalKey = lsSpelled[i];
+            break;
+        }
+    }
+
+    if( !getWorld()->claimImport( strCanonicalKey ) ) {
         // Lens gate G4: a loader that cannot canonicalise -- an image's
         // files need not exist where it is loaded -- has to know that this
         // spelling meant the file already read.
@@ -511,10 +569,17 @@ int RuntimeContext::resetWorld()
     // thread never sees a World without its builtins.
     vault::unify::WorldPtr spWorld( new vault::unify::World() );
     spWorld->init();
-    boost::atomic_store( &m_spWorld, spWorld );
-    m_esRoot = m_spWorld->getRootState();
-    m_importedFiles.clear();
+    installWorld( spWorld );
     return 0;
+}
+
+
+WorldPtr RuntimeContext::installWorld( const WorldPtr& spWorld )
+{
+    WorldPtr spOld = getWorld();
+    boost::atomic_store( &m_spWorld, spWorld );
+    m_esRoot = spWorld->getRootState();
+    return spOld;
 }
 
 

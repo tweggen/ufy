@@ -107,6 +107,17 @@ void ChangeLog::noteUndefine( const std::string& name, int arity,
 }
 
 
+void ChangeLog::position( uint32_t& out_entry, uint32_t& out_clauses ) const
+{
+    out_entry = 0;
+    out_clauses = 0;
+    if( !m_open.empty() ) {
+        out_entry = m_open.back();
+        out_clauses = m_entries[ out_entry - 1 ].clauses;
+    }
+}
+
+
 void ChangeLog::noteImportAlias( const std::string& canonicalKey,
                                  const std::string& resolvedPath )
 {

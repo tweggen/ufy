@@ -478,8 +478,8 @@ not be filed under Phase 4 tooling.
       temporary and a rename. `LocalSession::save` answers `Saved`. Tested
       by `unify-engine-image-save`: exact image text through a real
       LocalSession, the anchoring driven by hand at the World, and a
-      200-run property against the real parser/worker race. Not yet
-      `load`, which is E9 and E13.
+      200-run property against the real parser/worker race. `load` came
+      with E9 and E13, below.
 - [x] **E6 — Canonical printing of ground terms.** *(2026-11-29.)*
       `printGroundTerm()` / `printGroundFact()`
       (`src/vault-unify-term-print.hpp`): text the parser reads back to a
@@ -547,7 +547,35 @@ not be filed under Phase 4 tooling.
       moves by 2.7 KB between cycles 200 and 1,000, which is allocator
       noise. ROADMAP 5.1, an actual Engine shutdown, is still open, and
       `~RuntimeContext` still leaks its Engine, once per context.
-- [ ] **E11, E12, E13, E15** — not started. (E6 and E9 are above.) (E7 is above,
+- [x] **E13 — Image replay, imports from the image.** *(2026-11-30.)*
+      `readImage()` reads a `#!ufy-image 1` whole or refuses it, saying
+      where. A version 2 is refused on line 1. `replayImage()`
+      (`src/vault-unify-image.hpp`) builds a fresh World from it and
+      installs it with `RuntimeContext::installWorld()`, or installs the
+      old one again if the replay fails. While it replays, the World
+      carries `ReplayHooks`:
+      - every append asks them first, which is where a change the image
+        anchors at that point of a text is applied;
+      - every `import` asks them for the image's module of that spelling,
+        so no path is canonicalised and no file is read;
+      - a query in replayed text is built, for the clauses its desugaring
+        makes, and never started.
+
+      The import once-registry moved from the RuntimeContext to the World.
+      After a load it holds the image's files, with every spelling the
+      image recorded, so an `import` of one is answered without the disk;
+      an import with another spelling canonicalises the image's spellings
+      too, once the load is done. `World::retractClause()` is now the one
+      way a single clause is retracted, by a query or by a replay.
+      `ReplacePredicates` and its take-back ignore asserted clauses, which
+      made their outcome depend on when the worker ran
+      (IMAGE-FORMAT.md, 2026-11-30 note). `LocalSession::load` answers
+      `Loaded` and runs the startup goal; it waits for running queries,
+      holding later requests behind a barrier job. Tested by
+      `unify-engine-image-load`, which includes
+      `save(load(save(w))) == save(w)` and a 200-run property over the
+      parser/worker race; every guard was mutated.
+- [ ] **E11, E12, E15** — not started. (E6, E9 and E13 are above.) (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through
       E7's grounded clones (lens G5.2 runs on it); whether anything is

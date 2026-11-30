@@ -227,9 +227,23 @@ struct WorldChanged { Gen generation; uint32_t clauseCount, predicateCount; };
 // image (2026-11-29, lens G4)
 struct Saved      { RequestId req; std::string path; Gen generation;
                     uint32_t modules, changes; uint64_t bytes; };
+struct Loaded     { RequestId req; std::string path; Gen generation;
+                    uint32_t modules, changes, errors;
+                    std::string startupGoal; QueryId startup; };
 ```
 
-Thirteen kinds. `Saved` is the thirteenth (2026-11-29): a `save` that
+Fourteen kinds. `Loaded` is the fourteenth (2026-11-30). A `load` that
+succeeded replaced the world, and is followed by `WorldChanged`. Its
+startup goal, if the image has one, has been started as an ordinary query,
+`startup`, as if typed at the prompt. Its output and status arrive as
+that query's, so a goal that fails says so there and the load stands
+(G4.10). `errors` counts the parse errors the image's texts had again. A
+load is a synchronisation point. It waits for every query already running
+to finish, since their effects would land in a world nobody can see, and
+requests made after it wait for it. Events keep flowing meanwhile. A load
+that fails answers `Failed`, and the world is the one it was.
+
+`Saved` is the thirteenth (2026-11-29): a `save` that
 succeeded has to say so, and `Defined` (which the first fake answered
 with) is a claim about the program, not about a file. `SaveOptions` carries
 only `startupGoal`: an image is a replay of the change log, so it cannot

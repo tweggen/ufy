@@ -43,7 +43,9 @@
  * in the order it happened. A loader parses the modules not imported by
  * anything, in order, reading an imported one where its `import` is; then
  * applies the changes in order; and applies a change that says `during X
- * after K` at the moment text X has appended its K-th clause instead.
+ * after K` at the moment text X has appended its K-th clause instead --
+ * before X's import of module N there, if it also says `before module N`.
+ * readImage() and replayImage(), below, are that loader.
  *
  * A block's text is framed by `bytes`, not by its terminator: Unify source
  * can hold `@end-module` at the start of a line inside a string literal.
@@ -112,6 +114,96 @@ bool writeFileReplacing( const std::string& path, const std::string& content,
 
 /** Lower-case hex SHA-256 of `bytes` (FIPS 180-4). */
 std::string sha256Hex( const std::string& bytes );
+
+
+// ---------------------------------------------------------------------------
+// Reading and loading an image (vault-unify-image-load.cpp)
+// ---------------------------------------------------------------------------
+
+/** `module 3`, `change 7`, or nothing. */
+struct ImageRef {
+    enum Kind { NONE, MODULE, CHANGE };
+    ImageRef() : kind( NONE ), number( 0 ) {}
+    ImageRef( Kind k, uint32_t n ) : kind( k ), number( n ) {}
+    bool operator == ( const ImageRef& o ) const { return kind == o.kind && number == o.number; }
+    bool operator != ( const ImageRef& o ) const { return !( *this == o ); }
+    Kind     kind;
+    uint32_t number;
+};
+
+/** A `@module` block, or the text of a `define` change. */
+struct ImageText {
+    ImageText() : moduleText( true ), policy( ChangeEntry::APPEND ), line( 1 ), errors( 0 ) {}
+    std::string         origin;
+    bool                moduleText;
+    ChangeEntry::Policy policy;
+    uint32_t            line;       //!< where `body` starts
+    std::string         body;       //!< the bytes the block holds
+    uint32_t            errors;     //!< as recorded; a replay compares
+    ImageRef            importedBy; //!< modules only
+    std::vector<std::string> aliases;
+
+    /** The text exactly as it was parsed: `line - 1` newlines, then body. */
+    std::string text() const { return std::string( line - 1, '\n' ) + body; }
+};
+
+struct ImageChange {
+    enum Kind { DEFINE, ASSERT, RETRACT, UNDEFINE };
+    ImageChange() : kind( DEFINE ), generation( 0 ), arity( 0 ), fromClause( 0 )
+                  , after( 0 ), beforeModule( 0 ) {}
+    Kind        kind;
+    uint64_t    generation;
+    ImageText   define;        //!< DEFINE
+    std::string name;          //!< `keys`: ASSERT, RETRACT, UNDEFINE
+    int         arity;
+    std::string fact;          //!< ASSERT: the fact, as one statement
+    ImageRef    from;          //!< RETRACT: the text or assert that made it
+    uint32_t    fromClause;    //!< RETRACT from a text: which of its clauses
+    ImageRef    during;        //!< the anchor, or NONE
+    uint32_t    after;
+    uint32_t    beforeModule;  //!< 0, or the import this came before
+};
+
+struct Image {
+    Image() : generation( 0 ) {}
+    ImageMeta                meta;
+    uint64_t                 generation;
+    std::vector<ImageText>   modules;   //!< module N is modules[N - 1]
+    std::vector<ImageChange> changes;   //!< change N is changes[N - 1]
+};
+
+/**
+ * Read an image's text, all of it, before anything is done with it.
+ * Returns false, with `out_why` saying where and what, for anything that
+ * is not exactly the format IMAGE-FORMAT.md section 4 describes -- an
+ * unknown version first of all, which is refused on its first line -- so
+ * a load either has the whole image or changes nothing.
+ */
+bool readImage( const std::string& bytes, Image& out_image, std::string& out_why );
+
+struct ReplayReport {
+    ReplayReport() : modules( 0 ), changes( 0 ), errors( 0 ) {}
+    uint32_t modules;
+    uint32_t changes;
+    uint32_t errors;   //!< parse errors the replayed texts had
+    /** Where the replay differed from what the image recorded, but loaded. */
+    std::vector<std::string> warnings;
+};
+
+/**
+ * Replace `rt`'s world with the one `image` describes: a fresh World,
+ * the modules parsed into it and the changes applied in order, each
+ * anchored change at its point of its text. No query runs and no file is
+ * read; the image's files become the world's imports (engine item E13).
+ * Installed before the replay, so parse diagnostics name the new world.
+ *
+ * On failure the previous world is installed again, unchanged, and
+ * `out_why` says what in the image could not be replayed. Call on the
+ * thread that parses, with no job running on the current world that the
+ * caller still cares about.
+ */
+bool replayImage( RuntimeContext& rt, const Image& image,
+                  ReplayReport& out_report, std::string& out_why );
 
 } // namespace unify
 } // namespace vault
