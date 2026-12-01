@@ -240,6 +240,19 @@ loads, and `n`, Esc or `C-g` declines. Inside the dialog, `C-g` declines
 rather than aborting a query behind it. Every other key falls through, so
 `F1` opens the `load` topic beside the dialog and `C-x o` leaves it open.)*
 
+*(2026-12-01, G4.13: the same tile asks about a journal. `unify-lens
+IMAGE` loads IMAGE at start. First, though, it looks for the journal a
+session that ended without saving left beside it, or for
+`world.ufyjournal` when no image is named. If it finds one, the dialog
+says where, when it was written, and what it holds. `y` recovers it: the
+world that session left, unsaved, with F2 offering IMAGE. `n`, Esc or
+`C-g` sets it aside as `.declined`, and the start goes on. Nothing is
+deleted, because a slip of the finger must not cost the session the
+journal exists to keep. `M-x image.recover` asks again, and when the
+world holds unsaved changes the dialog lists them, as a load's does. The
+Image panel has a `journal` row. `--no-journal` keeps no journal, and
+none is kept under `--script`.)*
+
 ## 5. Online help — present from the first gate
 
 Help is built in from the start, not documented later. It is gated at **G1**

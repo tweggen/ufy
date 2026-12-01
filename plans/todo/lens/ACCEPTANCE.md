@@ -13,12 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13), `insert` (E12) and lens's side done; G4.1–G4.12, G4.15 and H discharged; journal and compaction to come |
+> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side and the journal done; G4.1–G4.13, G4.15 and H discharged; compaction (G4.14) to come |
 > | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
-> are done; **E11, E15** are not. `ctest` is 36/36 on `build/unify` and
-> 85/85 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> are done; **E11, E15** are not. `ctest` is 37/37 on `build/unify` and
+> 86/86 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -659,6 +659,57 @@ Three harnesses, all in the repo's established golden style
 > panel and in the menu, and `F3` stays Redefine.
 >
 > **Discharged: G4.10, G4.12 and H.**
+>
+> **2026-12-01 — G4 step 7 of 7, first half: the journal (G4.13).** Only
+> the core sees every change, a query's asserts among them, so the core
+> keeps the journal. lens says where, through a new session request
+> (`journal`, SESSION-API.md §4), and what to do about a journal it finds.
+> The journal is the world as an image, without its last line. Each change
+> renders the world again: an addition to what is on disk is appended and
+> flushed, and anything else is written whole by rename. No event reaches
+> the front end before the journal holds the world as of that event, so
+> what a user saw happen is what a crash leaves. While the world is as
+> saved there is no journal file at all.
+>
+> `unify-lens IMAGE` loads IMAGE at start, journaling beside it
+> (`world.ufyjournal` beside `world.ufyimg`); with no IMAGE, the journal is
+> `world.ufyjournal` in the working directory. A journal a session left is
+> offered first, in the confirmation tile:
+>
+> - `y` recovers it, unsaved, without running the startup goal again;
+> - `n`, Esc or `C-g` sets it aside as `.declined`, and nothing is deleted.
+>
+> A save or load that would put the journal where another session left
+> one sets that one aside too. A journal torn in its last write is read up
+> to its last whole block, and the recovery says how much it left out.
+>
+> Tests:
+>
+> - `lens-pty-interaction` runs the real binary: four changes made and
+>   seen on screen, SIGKILL, restart, `y`, and the answers checked. It
+>   then saves with F2 and checks that the journal is gone.
+> - `unify-engine-journal` (14 cases) copies the journal after each of
+>   twelve changes, covering modules, an import, defines, a replacement,
+>   asserts, retracts, an undefine, an insert and a text that did not
+>   parse. It recovers every copy in a fresh session and compares it with
+>   the world at that point: every predicate's source in trial order, and
+>   the answers. The last copy is also compared as the image each world
+>   saves.
+> - `unify-engine-journal` also cuts a journal at every 7th byte of its
+>   last write, and watches the file from the event sink.
+> - `lens-image` has 8 more cases, for the start, recovering, setting
+>   aside and `image.recover`.
+>
+> 55 mutations; 42 were caught at first. Of the 13 survivors:
+>
+> - 10 showed missing checks, and are caught now: a recovered world's own
+>   journal asked about again (which would have deleted it), a module added
+>   before the first change, a load after a long session, a whole image
+>   read as a journal, and lens's start continuing past a failed journal.
+> - 2 found dead code, which is removed.
+> - 1, a guard that saves a re-render, is a pure optimisation.
+>
+> **Discharged: G4.13.**
 
 | # | Criterion |
 | --- | --- |
@@ -674,7 +725,7 @@ Three harnesses, all in the repo's established golden style
 | G4.10 **[done]** | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. *(2026-11-30: in place at the boundary, `unify-engine-image-load`; open until lens shows it, step 6.)* *(2026-12-01: lens shows it, `lens-image`: the goal as an input line, its output and its solutions, and a goal that fails or names no predicate leaves the load standing. See the G4 step 6 note.)* |
 | G4.11 **[done]** | `#!ufy-image 2` is refused with a clear message and no partial read. *(2026-11-30: `unify-engine-image-load`.)* |
 | G4.12 **[done]** | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* *(2026-11-30: it is `load` now: 100 loads of `mediaplayer.ufy`'s image in one session, `unify-engine-image-load`. Open for the confirmation, step 6.)* *(2026-12-01: the confirmation is in, `lens-image`: it names what would be lost, declining by `n`, `Esc` or `C-g` changes nothing, and 100 loads confirmed through lens leave one retained query. See the G4 step 6 note.)* |
-| G4.13 | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. |
+| G4.13 **[done]** | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. *(2026-12-01: `lens-pty-interaction` kills the real binary with SIGKILL and restarts it, and `unify-engine-journal` recovers the journal as it stood after each of twelve kinds of change. See the G4 step 7 note.)* |
 | G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
 | G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |
 | **H** **[done]** | Help pages for save/load/insert and for the startup goal, reachable by `F1` from the image panel; the confirm dialog links to the `load` topic. *(2026-12-01: `lens-image`; every link on those pages resolves.)* |

@@ -440,6 +440,35 @@ gap in it.
 
 `save` compacts the journal into the image and truncates it.
 
+*(2026-12-01: built, as G4 step 7. Three things differ from the sketch
+above, all for the same reason: only the core sees every change. A
+query's assert never crosses the boundary as anything but a generation.
+So the **core** writes the journal, at the front end's request (`journal`,
+SESSION-API.md §4), and lens decides only where and what to do about a
+journal it finds.*
+
+*The journal **is an image**: the world rendered by `renderImage()`,
+without its final `@end-changes`. Each change renders the world again; when
+the new text only adds to the old one, the addition is appended and
+flushed to disk; otherwise the whole is written by rename. A recovery is
+therefore a `load` (`readJournal()` puts the end back), and "the
+recovered world equals the pre-kill world" is the same claim as G4.1's
+round trip. A journal cut short mid-append is read up to the last block
+that ends whole, and the recovery says how many bytes it left out.*
+
+*"Truncates it" became: while the world is as saved there is **no**
+journal file, so finding one always means a session ended without
+saving. After a save or load the journal is the image's,
+`world.ufyjournal` beside `world.ufyimg`, or `world.ufyjournal` in the
+working directory for a world with no image yet. One left by a session
+that ended without saving is offered for recovery when lens starts. If
+declined, it is set aside as `.declined`, never deleted.*
+
+*The cost, stated: rendering the whole world on every change is O(world)
+per change. That is fine at the sizes a REPL session reaches. A world
+with very many asserted facts would want an incremental renderer, and the
+append-only file format already allows one.)*
+
 ## 9. `save` atomicity
 
 `save` snapshots at a single world generation: it takes

@@ -967,6 +967,9 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
     const int valueWidth = std::max( 1, inner.w - 10 );
     if( im.path.empty() ) {
         row( "image", "none yet \xc2\xb7 s saves this world as one", dim );
+    } else if( im.pathNew ) {
+        const std::string verb = "new, to be saved as ";
+        row( "image", verb + elideFront( im.path, valueWidth - displayWidth( verb ) ), dim );
     } else {
         const std::string verb = im.pathLoaded ? "loaded from " : "saved to ";
         row( "image", verb + elideFront( im.path, valueWidth - displayWidth( verb ) ),
@@ -985,16 +988,27 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
         warn.colour = Colour::Warning;
         warn.bold = true;
         std::ostringstream os;
-        os << "unsaved \xc2\xb7 changed since generation " << im.cleanGeneration
-           << ", now " << im.generation;
+        if( im.recovered ) {
+            os << "unsaved \xc2\xb7 recovered from its journal, never saved since";
+        } else {
+            os << "unsaved \xc2\xb7 changed since generation " << im.cleanGeneration
+               << ", now " << im.generation;
+        }
         row( "state", os.str(), warn );
     } else {
-        row( "state", im.path.empty() ? "unchanged since lens started"
+        row( "state", im.path.empty() || im.pathNew ? "unchanged since lens started"
                                       : ( im.pathLoaded ? "unchanged since loaded"
                                                         : "unchanged since saved" ),
              Attr() );
     }
 
+    if( model.capabilities().journal ) {
+        /* G4.13: where a crash would leave this session. */
+        row( "journal", im.journal.empty()
+                            ? std::string( "off \xc2\xb7 a crash loses what is unsaved" )
+                            : elideFront( im.journal, valueWidth ),
+             im.journal.empty() ? dim : Attr() );
+    }
     row( "startup", im.startupGoal.empty() ? std::string( "(none) \xc2\xb7 g sets one" )
                                            : im.startupGoal,
          im.startupGoal.empty() ? dim : Attr() );
@@ -1092,14 +1106,48 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
      * six rows.
      */
     std::vector<std::pair<std::string, Attr>> lines;
-    lines.emplace_back( "Load " + elideFront( model.image().confirmPath,
-                                              std::max( 8, inner.w - 30 ) )
-                        + "? It replaces this world.", bold );
-    lines.emplace_back( "y load it \xc2\xb7 n or Esc keeps this world \xc2\xb7 F1 help", bold );
-    lines.emplace_back( "Lost unless saved first (F2):", Attr() );
-    const std::vector<std::string> losses = model.loadLosses();
-    for( std::size_t i = 0; i < losses.size(); ++i ) {
-        lines.emplace_back( "  - " + losses[i], warn );
+    if( model.confirmKind() == Model::ConfirmKind::Recover ) {
+        /* G4.13: a session ended without saving, and left its journal. */
+        const us::JournalFound& f = model.image().found;
+        lines.emplace_back( "Recover the session that ended without saving?", bold );
+        lines.emplace_back( "y recovers it \xc2\xb7 n sets it aside \xc2\xb7 F1 help", bold );
+        std::ostringstream what;
+        what << elideFront( f.path, std::max( 8, inner.w - 30 ) );
+        if( !f.modified.empty() ) { what << ", written " << f.modified; }
+        lines.emplace_back( what.str(), Attr() );
+        if( f.readable ) {
+            std::ostringstream holds;
+            holds << "  holds " << f.modules << ( f.modules == 1 ? " module, " : " modules, " )
+                  << f.changes << ( f.changes == 1 ? " change" : " changes" );
+            lines.emplace_back( holds.str(), Attr() );
+            if( f.droppedBytes > 0 ) {
+                std::ostringstream cut;
+                cut << "  its last " << f.droppedBytes << " bytes were cut short; "
+                    << "the rest is recovered";
+                lines.emplace_back( cut.str(), warn );
+            }
+        } else {
+            lines.emplace_back( "  it cannot be read: " + f.why, warn );
+        }
+        lines.emplace_back( "n keeps it, as " + elideFront( f.path + ".declined",
+                                                           std::max( 8, inner.w - 12 ) ), dim );
+        if( model.loadWouldLose() ) {
+            lines.emplace_back( "Recovering replaces this world. Lost unless saved first (F2):",
+                                Attr() );
+            for( const std::string& loss : model.loadLosses() ) {
+                lines.emplace_back( "  - " + loss, warn );
+            }
+        }
+    } else {
+        lines.emplace_back( "Load " + elideFront( model.image().confirmPath,
+                                                  std::max( 8, inner.w - 30 ) )
+                            + "? It replaces this world.", bold );
+        lines.emplace_back( "y load it \xc2\xb7 n or Esc keeps this world \xc2\xb7 F1 help", bold );
+        lines.emplace_back( "Lost unless saved first (F2):", Attr() );
+        const std::vector<std::string> losses = model.loadLosses();
+        for( std::size_t i = 0; i < losses.size(); ++i ) {
+            lines.emplace_back( "  - " + losses[i], warn );
+        }
     }
 
     const int rows = inner.h;

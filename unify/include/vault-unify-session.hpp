@@ -297,6 +297,33 @@ struct SaveOptions {
     std::string startupGoal;
 };
 
+/**
+ * What `journal` does when a journal is already at the path it is given,
+ * one this session did not write: a session that ended without saving
+ * (IMAGE-FORMAT.md section 8).
+ */
+enum class FoundJournal {
+    Ask,        //!< touch nothing; answer JournalFound, and keep journaling as before
+    Recover,    //!< replace the world with the one the journal holds
+    SetAside    //!< rename it to `<path>.declined`, replacing an older one, and start afresh
+};
+
+/**
+ * Where the journal of the image at `image` is kept: beside it, as
+ * `world.ufyjournal` for `world.ufyimg` -- the extension replaced when it
+ * is `.ufyimg`, appended otherwise. Front end and core both need the
+ * rule, and must agree on it, so it is here.
+ */
+inline std::string journalPathFor( const std::string& image )
+{
+    static const std::string kImage = ".ufyimg";
+    if( image.size() > kImage.size()
+        && image.compare( image.size() - kImage.size(), kImage.size(), kImage ) == 0 ) {
+        return image.substr( 0, image.size() - kImage.size() ) + ".ufyjournal";
+    }
+    return image + ".ufyjournal";
+}
+
 /** Severity of a Diagnostic. */
 enum class Severity {
     Note,
@@ -353,6 +380,7 @@ struct Capabilities {
     bool realDemand = false;       //!< E11 landed; false => "buffered"
     bool realCancel = false;       //!< E8 landed; false => best-effort
     bool images = false;           //!< save/load/insert usable
+    bool journal = false;          //!< `journal` usable (IMAGE-FORMAT.md 8)
     bool retention = false;        //!< E15 landed; false => inspect fails
 
     std::uint32_t defaultListingPageSize = 200;
@@ -539,6 +567,16 @@ struct Saved {
     std::uint32_t modules = 0;      //!< `@module` blocks written
     std::uint32_t changes = 0;      //!< `@change` entries written
     std::uint64_t bytes = 0;
+
+    /**
+     * The journal kept from now on -- `path`'s, journalPathFor( path ) --
+     * when the session keeps one; empty when it does not. Holding nothing
+     * while the world is as saved, it is not there at all until the world
+     * changes again.
+     */
+    std::string   journal;
+    /** Where a journal this session did not write, found there, was put. */
+    std::string   journalSetAside;
 };
 
 /**
@@ -557,6 +595,51 @@ struct Loaded {
     std::uint32_t errors = 0;       //!< parse errors its texts had, again
     std::string   startupGoal;      //!< empty for none
     QueryId       startup = kNoQuery;
+
+    /**
+     * A journal was recovered (`journal` with FoundJournal::Recover), not an
+     * image loaded: `path` is empty, the world is the one that session left,
+     * unsaved, and the startup goal was not run -- it had run already,
+     * in the session the journal kept.
+     */
+    bool          recovered = false;
+    /**
+     * The end of the journal that had been cut short -- the process killed
+     * while writing -- and was left out; 0 when it was whole.
+     */
+    std::uint64_t droppedBytes = 0;
+
+    /** As Saved's: the journal kept from now on, and one found and set aside. */
+    std::string   journal;
+    std::string   journalSetAside;
+};
+
+/**
+ * The answer to `journal` when the session journals to `path` from now on
+ * (or, for an empty `path`, no longer journals).
+ */
+struct Journaling {
+    RequestId   req = kNoRequest;
+    std::string path;
+    std::string setAside;   //!< where a found journal was put; empty if none
+};
+
+/**
+ * The answer to `journal` with FoundJournal::Ask when a journal this
+ * session did not write is at `path`. Nothing was done: the front end asks
+ * its user, then calls `journal` again with Recover or SetAside.
+ */
+struct JournalFound {
+    RequestId     req = kNoRequest;
+    std::string   path;
+    std::uint64_t bytes = 0;
+    std::string   modified;          //!< UTC, `2026-12-01T10:22:03Z`
+    /** What it holds, when it could be read; `readable` false says why not. */
+    bool          readable = false;
+    std::string   why;
+    std::uint32_t modules = 0;
+    std::uint32_t changes = 0;
+    std::uint64_t droppedBytes = 0;  //!< a cut-short end a recovery would leave out
 };
 
 /** One signal every view can invalidate on, instead of each panel polling. */
@@ -582,7 +665,9 @@ using EventBody = std::variant<
     Diagnostic,
     WorldChanged,
     Saved,
-    Loaded >;
+    Loaded,
+    Journaling,
+    JournalFound >;
 
 struct Event {
     EventHeader header;
@@ -715,6 +800,24 @@ public:
      */
     virtual RequestId load  ( std::string path ) = 0;
     virtual RequestId insert( std::string path, OverwritePolicy policy ) = 0;
+
+    /**
+     * Keep a journal of the world at `path` from now on (IMAGE-FORMAT.md
+     * section 8): the world as an image, written as it changes, so a
+     * session that ends without saving -- killed, or the power gone -- can
+     * be recovered. No event reaches the front end before the journal
+     * holds the world as of that event's generation. While the world is as
+     * it was last saved or loaded there is no journal file at all.
+     *
+     * After a `save` or `load` of P the journal moves to journalPathFor( P );
+     * one found there that this session did not write is set aside, never
+     * overwritten. An empty `path` stops journaling and leaves the file.
+     *
+     * `found` says what to do when a journal is already at `path`. With
+     * Recover this replaces the world, so it is a synchronisation point as
+     * `load` is. Answered by Journaling, JournalFound, Loaded or Failed.
+     */
+    virtual RequestId journal( std::string path, FoundJournal found ) = 0;
 
     // -- debug -------------------------------------------------------------
 

@@ -298,6 +298,10 @@ public:
     {
         return m_inner->insert( std::move( path ), p );
     }
+    us::RequestId journal( std::string path, us::FoundJournal f ) override
+    {
+        return m_inner->journal( std::move( path ), f );
+    }
     us::RequestId debug( us::DebugCommand c ) override
     {
         return m_inner->debug( std::move( c ) );

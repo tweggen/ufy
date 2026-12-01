@@ -46,6 +46,8 @@ struct ImageState {
      */
     std::string path;
     bool        pathLoaded = false;   //!< `path` was loaded rather than saved
+    /** `path` was named at start and is not there yet: neither saved nor loaded. */
+    bool        pathNew = false;
 
     /** Written as the image's `@startup` by the next save. One line. */
     std::string startupGoal;
@@ -78,6 +80,26 @@ struct ImageState {
 
     /** The load the confirmation dialog is asking about; empty when none. */
     std::string confirmPath;
+
+    // -- the journal (IMAGE-FORMAT.md section 8, gate G4.13) --------------
+
+    /** The journal the session keeps; empty when it keeps none. */
+    std::string journal;
+    /** Where lens asks for the journal by default: the start image's, or
+     *  world.ufyjournal. What `image.recover` asks about. */
+    std::string journalHome;
+    /** The world came from a journal and has not been saved since. */
+    bool        recovered = false;
+    /** The journal it came from, for the panel and the dialog. */
+    std::string recoveredFrom;
+    /** The image named on the command line: loaded once the journal is
+     *  settled, and the one a recovered world is saved to by default. */
+    std::string startImage;
+    /** The start image's load, sent: if it fails -- a new file, not there
+     *  yet -- the world is still to be saved there. */
+    std::string startLoading;
+    /** The journal the recovery dialog asks about; `path` empty when none. */
+    us::JournalFound found;
 };
 
 /**

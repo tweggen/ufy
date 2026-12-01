@@ -39,6 +39,7 @@
 #include <boost/thread/mutex.hpp>
 #include <boost/thread/thread.hpp>
 
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <map>
@@ -106,6 +107,7 @@ public:
     virtual RequestId save  ( std::string path, SaveOptions options );
     virtual RequestId load  ( std::string path );
     virtual RequestId insert( std::string path, OverwritePolicy policy );
+    virtual RequestId journal( std::string path, FoundJournal found );
 
     virtual RequestId debug( DebugCommand command );
 
@@ -185,6 +187,49 @@ private:
                            std::uint32_t errorCount, std::uint32_t queriesRun,
                            std::uint64_t generationBefore );
     void doLoad( RequestId req, std::string path );
+
+    // -- the journal (IMAGE-FORMAT.md section 8); session thread only ------
+
+    struct JournalState {
+        std::string path;             //!< "" when not journaling
+        bool        onDisk = false;   //!< the file at `path` is this session's
+        /** The world differs from every image whatever its generation: it was
+         *  recovered from a journal, and has not been saved since. */
+        bool        recovered = false;
+        /** The world as of this generation is in an image, or is the world
+         *  the session started with; past it, there must be a journal. */
+        Gen         cleanGeneration = 0;
+        /** The journal on disk holds the world as of this generation. */
+        Gen         syncedGeneration = 0;
+        /** What was written, so a change can be appended rather than the
+         *  whole rewritten; empty when not known. */
+        std::string written;
+        /** The header `written` was rendered with: kept, so the next render
+         *  starts with the same bytes when only changes were added. */
+        Gen         headerGeneration = 0;
+        std::string created;
+        std::chrono::steady_clock::time_point lastSync;
+        std::string failure;          //!< the last write that failed, said once
+    };
+
+    void doJournal( RequestId req, std::string path, FoundJournal found );
+    void doRecover( RequestId req, std::string path );
+
+    /**
+     * Bring the journal up to date with the world: write it, append to it,
+     * or remove it when the world is as saved. On the session thread.
+     */
+    void syncJournal();
+    /** Before `event` goes to the front end: whether to sync first. */
+    void syncJournalBefore( const Event& event );
+    /**
+     * Journal to `next` from now on. A journal this session did not write,
+     * found there, is renamed aside first; its new name is returned.
+     */
+    std::string claimJournal( const std::string& next );
+
+    JournalState m_journal;
+    std::string  m_startupGoal;   //!< the image's, for the journal's header
 
     /** Queue a job that finishes once every job queued before it has. */
     void submitBarrier(

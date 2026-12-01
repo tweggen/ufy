@@ -451,7 +451,7 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
     if( !modulesText.empty() ) {
         out += "\n" + modulesText;
     }
-    out += "\n@changes\n" + changesText + "@end-changes\n";
+    out += "\n@changes\n" + changesText + kImageEnd;
 
     if( pStats ) {
         pStats->modules = modules;
@@ -502,6 +502,32 @@ bool writeFileReplacing( const std::string& path, const std::string& content,
     if( ec ) {
         why = "cannot replace " + path + ": " + ec.message();
         std::remove( temporary.c_str() );
+        return false;
+    }
+    return true;
+}
+
+
+bool appendFileDurably( const std::string& path, const std::string& content,
+                        std::string& why )
+{
+    why.clear();
+    FILE* f = std::fopen( path.c_str(), "ab" );
+    if( !f ) {
+        why = "cannot open " + path + ": " + std::strerror( errno );
+        return false;
+    }
+    bool ok = std::fwrite( content.data(), 1, content.size(), f ) == content.size();
+    ok = ok && std::fflush( f ) == 0;
+#if defined( _WIN32 )
+    ok = ok && _commit( _fileno( f ) ) == 0;
+#else
+    ok = ok && fsync( fileno( f ) ) == 0;
+#endif
+    const int errWrite = errno;
+    ok = ( std::fclose( f ) == 0 ) && ok;
+    if( !ok ) {
+        why = "cannot write " + path + ": " + std::strerror( errWrite );
         return false;
     }
     return true;

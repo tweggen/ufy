@@ -15,6 +15,7 @@
 
 #include <boost/filesystem/path.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <map>
 #include <set>
@@ -1007,6 +1008,59 @@ bool readImage( const std::string& bytes, Image& out_image, std::string& out_why
 {
     Reader reader( bytes );
     return reader.read( out_image, out_why );
+}
+
+
+const char* const kImageEnd = "@end-changes\n";
+
+
+bool readJournal( const std::string& bytes, Image& out_image,
+                  uint64_t& out_droppedBytes, std::string& out_why )
+{
+    out_droppedBytes = 0;
+    const std::string end( kImageEnd );
+    const bool whole = bytes.size() >= end.size()
+        && bytes.compare( bytes.size() - end.size(), end.size(), end ) == 0;
+    if( readImage( whole ? bytes : bytes + end, out_image, out_why ) ) {
+        return true;
+    }
+
+    /*
+     * Cut short. A session appends whole blocks, so the cut is in the last
+     * append: try the ends of blocks, latest first. A body is framed by its
+     * byte count and may itself hold a line that reads like a block's end,
+     * which is why each candidate is READ rather than trusted -- and why
+     * the attempts are bounded: a journal damaged anywhere but its end is
+     * not something this repairs.
+     */
+    const std::string firstWhy = out_why;
+    static const char* const kEnds[] = { "\n@end-change\n", "\n@changes\n" };
+    std::vector<size_t> cuts;
+    for( const char* marker : kEnds ) {
+        const std::string m( marker );
+        for( size_t at = bytes.find( m ); at != std::string::npos;
+             at = bytes.find( m, at + 1 ) ) {
+            cuts.push_back( at + m.size() );
+        }
+    }
+    std::sort( cuts.begin(), cuts.end() );
+    int attempts = 0;
+    for( size_t i = cuts.size(); i-- > 0 && attempts < 64; ++attempts ) {
+        const size_t cut = cuts[i];
+        if( cut >= bytes.size() ) {
+            continue;
+        }
+        Image image;
+        std::string why;
+        if( readImage( bytes.substr( 0, cut ) + end, image, why ) ) {
+            out_image = image;
+            out_droppedBytes = bytes.size() - cut;
+            out_why.clear();
+            return true;
+        }
+    }
+    out_why = firstWhy;
+    return false;
 }
 
 
