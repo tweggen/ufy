@@ -14,8 +14,9 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2 and G5 are CLOSED. G3 is half done; G4 is under way
-(step 7 of 7 half done: the journal is in, compaction is next; see item 2 below); G6–G9 are untouched.**
+**Gates G0, G1, G2 and G5 are CLOSED. G3 is done but for G3.7; G4's
+criteria are all discharged (step 7 of 7, the journal and compaction, is
+in; see item 2 below); G6–G9 are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -26,12 +27,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 37/37
+ctest --test-dir build/unify --output-on-failure        # 38/38
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 86/86 -- see below
+ctest --test-dir build/lens --output-on-failure         # 87/87 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -102,8 +103,10 @@ Bindings now cross the boundary as trees rather than as strings.
    load over unsaved changes asks first in a tile of its own); journal
    recovery (done, 2026-12-01: the core keeps the world's journal beside
    its image, `unify-lens IMAGE` offers to recover one a session left,
-   and a SIGKILLed lens comes back with the world it showed); then
-   compaction (G4.14).
+   and a SIGKILLed lens comes back with the world it showed); and
+   compaction (done, 2026-12-01, G4.14: `save --compact` folds the change
+   log into the module text, `c` in the Image panel or `M-x
+   image.compact`, and the world loads the same).
 
 Everything else — G6–G9, engine items E11, E15 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
@@ -204,14 +207,14 @@ the last three was added *after* a bug got past the ones before it.
 | --- | --- |
 | `unify-golden-*` (23) | The engine's stdout, byte for byte. **Must stay byte-identical** through everything below. |
 | `unify-session-*` (3) | The boundary: compile isolation, header hygiene, and the contract suite over three subjects. |
-| `unify-engine-*` (11) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
+| `unify-engine-*` (12) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
 | `lens-layout`, `lens-modreg`, `lens-grid`, `lens-shell` (78 cases) | Model tests. Assert on the model, never on pixels. |
 | `lens-screen-*` (28) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
 | `lens-interaction` (10) | What happens *between* frames, including a seeded random walk. Written after a user reported that pressing Up after Down did nothing the first time — a bug no single-frame assertion can see. |
 | `lens-browser` (19) | Gate G3 on the model: the catalogue's grouping by provenance, its stubs and pages, `source` for exactly the selected key, refresh on `WorldChanged` with coalescing and no polling, and the filter's 50 ms frame budget over 5,000 keys (optimised builds only). |
 | `lens-inspect` (17) | Gate G5 on the model: the Solutions table and its one demand, the Inspector's tree, cut marks and `inspect` grafting, Diagnostics to Source, and their help. Hand-built session events, because the interesting truncations are easiest to state as the tree they are. |
 | `lens-session` (16) | A Model and a SessionBridge over a **real** LocalSession, driven the way `--script` drives them and asserted on the model. For claims about the pair that no engine-free test can make: 10,000 solutions, cancel, that every builtin `describe()` reports has a help topic, an 11-deep term opened to the bottom through `inspect`, that the core holds at most one retained query, that each definition refreshes the catalogue while walking it asks for nothing, and edit-and-F3 replacing a definition (or, broken, changing nothing). |
-| `lens-image` (33) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), and every link in the image help pages. |
+| `lens-image` (36) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
 | `lens-pty-interaction` (6) | The real binary on a real pseudo-terminal. The only thing that exercises `src/term/`. Written after two bugs lived there unseen. POSIX only. Two cases drive `unify-run -i` too, for the shared history file; they skip without readline. One SIGKILLs lens mid-session and restarts it, for G4.13. |
 | `lens-history`, `lens-transcript-write` | The shipped binary and a file on disk: a file is not on the screen, so it cannot be a golden screen. |
 | `lens-help-extract` (6 fixtures) | That the build-time help extractor still REFUSES a document it cannot read. The same discipline as `lens-spec-runner`. |

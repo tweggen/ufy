@@ -151,6 +151,21 @@ struct ChangeEntry {
 
 
 /**
+ * A clause as World::snapshotChangeLog() found it: every clause a text or
+ * an assert appended, retired or not, in the order of the clause store --
+ * which is trial order -- and whether it was live at the snapshot's
+ * generation. What `save --compact` folds the log into
+ * (IMAGE-FORMAT.md section 3).
+ */
+struct SnapshotClause {
+    SnapshotClause() : pClause( NULL ), live( false ) {}
+    SnapshotClause( const Clause* p, bool l ) : pClause( p ), live( l ) {}
+    const Clause* pClause;   //!< owned by the World, which never frees one before it goes
+    bool          live;
+};
+
+
+/**
  * The log itself. Every member must be called with World::clauseDbMutex()
  * held; World's own methods are the only callers and take it.
  */

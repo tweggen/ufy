@@ -3220,6 +3220,7 @@ std::vector<CommandRequest> foldImagePanel( Model& model, const Key& key )
     }
     switch( key.ch ) {
     case U's': return runCommand( model, "image.save" );
+    case U'c': return runCommand( model, "image.compact" );
     case U'l': return runCommand( model, "image.load" );
     case U'i': return runCommand( model, "image.insert" );
     case U'g': return runCommand( model, "image.startup" );
@@ -3246,6 +3247,34 @@ std::string offeredImagePath( const Model& model )
 {
     return model.image().path.empty() ? std::string( "world.ufyimg" )
                                       : model.image().path;
+}
+
+
+/**
+ * The save prompt, for image.save and image.compact: the file, offered as
+ * the one this world came from, and a `save` asking to compact or not
+ * (`index` 1 or 0) with the startup goal.
+ */
+void promptSave( Model& m, bool compact )
+{
+    m.openPrompt( compact ? "Save compacted image to: " : "Save image to: ",
+                  offeredImagePath( m ),
+        [compact]( Model& model, const std::string& answer ) {
+            std::vector<CommandRequest> requests;
+            const std::string path = trimmed( answer );
+            if( path.empty() ) {
+                model.setMessage( "no file name given; nothing saved" );
+                return requests;
+            }
+            CommandRequest request;
+            request.kind = "save";
+            request.path = path;
+            request.text = model.image().startupGoal;
+            request.index = compact ? 1 : 0;
+            requests.push_back( request );
+            model.setMessage( ( compact ? "saving compacted " : "saving " ) + path );
+            return requests;
+        } );
 }
 
 } // namespace
@@ -3833,22 +3862,21 @@ void registerShellCommands( Model& model )
                    .helpTopic( "image.save" )
                    .enabledWhen( imagesUsable )
                    .onRun( []( Model& m ) {
-                       m.openPrompt( "Save image to: ", offeredImagePath( m ),
-                           []( Model& model, const std::string& answer ) {
-                               std::vector<CommandRequest> requests;
-                               const std::string path = trimmed( answer );
-                               if( path.empty() ) {
-                                   model.setMessage( "no file name given; nothing saved" );
-                                   return requests;
-                               }
-                               CommandRequest request;
-                               request.kind = "save";
-                               request.path = path;
-                               request.text = model.image().startupGoal;
-                               requests.push_back( request );
-                               model.setMessage( "saving " + path );
-                               return requests;
-                           } );
+                       promptSave( m, false );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.compact", "Save image compacted\xe2\x80\xa6",
+                        "Save the world with its changes folded into the "
+                        "files' text: each file as the world now has it, "
+                        "and no change log. Loads to the same world as a "
+                        "save. Asks for the file name." )
+                   .helpTopic( "image.compact" )
+                   .enabledWhen( []( const Model& m ) {
+                       return m.capabilities().images && m.capabilities().compact;
+                   } )
+                   .onRun( []( Model& m ) {
+                       promptSave( m, true );
                        return std::vector<CommandRequest>();
                    } ) );
 

@@ -11,6 +11,7 @@
 #include <boost/filesystem.hpp>
 
 #include <cerrno>
+#include <map>
 #include <cstdio>
 #include <cstring>
 
@@ -188,15 +189,34 @@ void appendBody( std::string& out, const std::string& body )
     }
 }
 
+/** The magic, the `@meta` lines and the `@startup`. */
+void writeHead( std::string& out, const ImageMeta& meta, uint64_t generation )
+{
+    out += "#!ufy-image 1\n";
+    if( !meta.engine.empty() ) {
+        out += "@meta engine " + quoted( meta.engine ) + "\n";
+    }
+    if( !meta.created.empty() ) {
+        out += "@meta created " + quoted( meta.created ) + "\n";
+    }
+    out += "@meta generation " + std::to_string( generation ) + "\n";
+    if( !meta.startupGoal.empty() ) {
+        out += "@startup " + meta.startupGoal + "\n";
+    }
+}
+
 /** What an entry becomes in the image. */
 enum Role { DROPPED, MODULE_BLOCK, CHANGE };
 
 } // namespace
 
 
-bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
-                  const ImageMeta& meta, std::string& out,
-                  std::string& why, ImageStats* pStats )
+namespace {
+
+/** renderImage(), saying also which module each entry became (0: none). */
+bool renderLog( const std::vector<ChangeEntry>& log, uint64_t generation,
+                const ImageMeta& meta, std::string& out, std::string& why,
+                ImageStats* pStats, std::vector<uint32_t>* pModuleOf )
 {
     out.clear();
     why.clear();
@@ -327,17 +347,7 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
         }
     };
 
-    out += "#!ufy-image 1\n";
-    if( !meta.engine.empty() ) {
-        out += "@meta engine " + quoted( meta.engine ) + "\n";
-    }
-    if( !meta.created.empty() ) {
-        out += "@meta created " + quoted( meta.created ) + "\n";
-    }
-    out += "@meta generation " + std::to_string( generation ) + "\n";
-    if( !meta.startupGoal.empty() ) {
-        out += "@startup " + meta.startupGoal + "\n";
-    }
+    writeHead( out, meta, generation );
 
     std::string modulesText, changesText;
     for( size_t id = 1; id <= n; ++id ) {
@@ -456,6 +466,443 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
     if( pStats ) {
         pStats->modules = modules;
         pStats->changes = changes;
+    }
+    if( pModuleOf ) {
+        pModuleOf->assign( n + 1, 0 );
+        for( size_t id = 1; id <= n; ++id ) {
+            if( role[id] == MODULE_BLOCK ) {
+                ( *pModuleOf )[id] = number[id];
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+
+bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
+                  const ImageMeta& meta, std::string& out,
+                  std::string& why, ImageStats* pStats )
+{
+    return renderLog( log, generation, meta, out, why, pStats, NULL );
+}
+
+
+// ---------------------------------------------------------------------------
+// Compaction -- `save --compact`, gate G4.14
+// ---------------------------------------------------------------------------
+
+namespace {
+
+typedef std::pair<std::string, int> PredKey;
+
+/** A clause a module's text holds: where, and what becomes of it. */
+struct Span {
+    enum Action { KEEP, DELETE, REPLACE };
+    Span() : begin( 0 ), end( 0 ), action( DELETE ) {}
+    PredKey     key;
+    size_t      begin;
+    size_t      end;
+    Action      action;
+    std::string before;        //!< KEEP: written in front of it, ending in a newline
+    std::string after;         //!< KEEP: written after it, starting with one
+    std::string replacement;   //!< REPLACE
+};
+
+/** A predicate as the snapshot has it. */
+struct Predicate {
+    std::vector<const Clause*> live;        //!< in trial order
+    const Clause*              firstInModule;
+    Predicate() : firstInModule( NULL ) {}
+};
+
+/**
+ * What a clause is written as: its own text, or an asserted fact printed.
+ * An asserted clause has its ASSERT entry in the log, which renderLog()
+ * has printed already -- a fact that does not print never gets this far.
+ */
+std::string clauseText( const Clause* pClause )
+{
+    const ClauseOrigin& origin = pClause->getOrigin();
+    if( origin.kind != ClauseOrigin::ASSERTED ) {
+        return origin.sourceText;
+    }
+    std::string fact, whyNot;
+    printGroundFact( pClause->leftHandTerm(), fact, whyNot );
+    return fact;
+}
+
+bool blank( char c )
+{
+    return c == ' ' || c == '\t' || c == '\r';
+}
+
+/** Whether nothing but blank space follows `at` on its line. */
+bool restOfLineBlank( const std::string& text, size_t at )
+{
+    for( ; at < text.size() && text[at] != '\n'; ++at ) {
+        if( !blank( text[at] ) ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Where the code of the clause at [begin, end) starts: past the comments
+ * its text begins with, which the parser gave it because they stood in
+ * front of it (see the runtime context's clauseTextEnd()).
+ */
+size_t codeStart( const std::string& text, size_t begin, size_t end )
+{
+    size_t i = begin;
+    while( i < end ) {
+        if( blank( text[i] ) || text[i] == '\n' ) {
+            ++i;
+        } else if( text.compare( i, 2, "//" ) == 0 ) {
+            while( i < end && text[i] != '\n' ) {
+                ++i;
+            }
+        } else if( text.compare( i, 2, "/*" ) == 0 ) {
+            const size_t close = text.find( "*/", i + 2 );
+            i = close == std::string::npos ? end : close + 2;
+        } else {
+            break;
+        }
+    }
+    return i;
+}
+
+std::string joined( const std::vector<std::string>& texts )
+{
+    std::string out;
+    for( size_t i = 0; i < texts.size(); ++i ) {
+        out += ( i ? "\n" : "" ) + texts[i];
+    }
+    return out;
+}
+
+/**
+ * A module's text with what its spans say done to it. Whatever is not a
+ * clause -- imports, queries, comments between, blank lines -- is kept as
+ * it was. A clause deleted takes its line with it when it had the line to
+ * itself, and otherwise the blank space between it and its neighbour on
+ * the line. It takes the comments in front of it too -- they were about
+ * it -- unless the next clause the text keeps is of the same predicate:
+ * then they introduced the definition, which is still there. Text
+ * written where something else follows on the line ends the line, since
+ * the text may end in a `//` comment.
+ */
+std::string edited( const std::string& text, const std::vector<Span>& spans )
+{
+    std::string out;
+    size_t pos = 0;
+    for( size_t i = 0; i < spans.size(); ++i ) {
+        const Span& s = spans[i];
+        size_t begin = s.begin;
+        if( s.action == Span::DELETE ) {
+            size_t next = i + 1;
+            while( next < spans.size() && spans[next].key == s.key
+                   && spans[next].action == Span::DELETE ) {
+                ++next;
+            }
+            if( next < spans.size() && spans[next].key == s.key ) {
+                begin = codeStart( text, s.begin, s.end );
+            }
+        }
+        out.append( text, pos, begin - pos );
+        pos = s.end;
+        if( s.action == Span::KEEP ) {
+            out += s.before;
+            out.append( text, s.begin, s.end - s.begin );
+            out += s.after;
+            if( !s.after.empty() && !restOfLineBlank( text, s.end ) ) {
+                out += '\n';
+            }
+        } else if( s.action == Span::REPLACE ) {
+            out += s.replacement;
+            if( !restOfLineBlank( text, s.end ) ) {
+                out += '\n';
+            }
+        } else {
+            size_t k = out.size();
+            while( k > 0 && blank( out[k - 1] ) ) {
+                --k;
+            }
+            size_t j = s.end;
+            while( j < text.size() && blank( text[j] ) ) {
+                ++j;
+            }
+            const bool lineStart = k == 0 || out[k - 1] == '\n';
+            const bool lineEnd = j == text.size() || text[j] == '\n';
+            if( lineStart && lineEnd ) {
+                out.resize( k );
+                pos = j < text.size() ? j + 1 : j;
+            } else if( lineStart ) {
+                pos = j;
+            } else {
+                out.resize( k );
+            }
+        }
+    }
+    out.append( text, pos, std::string::npos );
+    return out;
+}
+
+} // namespace
+
+
+bool renderCompactImage( const std::vector<ChangeEntry>& log, uint64_t generation,
+                         const std::vector<SnapshotClause>& clauses,
+                         const ImageMeta& meta, const std::string& sessionOrigin,
+                         std::string& out, std::string& why, ImageStats* pStats )
+{
+    out.clear();
+    why.clear();
+
+    /*
+     * The image as `save` writes it, read back: its modules, numbered as
+     * there, are what compaction edits. Everything renderImage() refuses,
+     * this refuses too.
+     */
+    std::string full;
+    std::vector<uint32_t> moduleOf;
+    if( !renderLog( log, generation, meta, full, why, NULL, &moduleOf ) ) {
+        return false;
+    }
+    Image image;
+    if( !readImage( full, image, why ) ) {
+        return false;
+    }
+    const size_t moduleCount = image.modules.size();
+
+    /*
+     * Every clause, by predicate, in trial order; and each module's own
+     * clauses in the order its text has them, which is the order it
+     * appended them. Builtins and desugarings are not the user's text: a
+     * desugaring is made again from the clause it came from.
+     */
+    std::map<PredKey, Predicate> predicates;
+    std::vector<PredKey> order;   // by first live clause
+    std::vector<std::vector<const Clause*> > ofModule( moduleCount + 1 );
+    for( size_t i = 0; i < clauses.size(); ++i ) {
+        const Clause* pClause = clauses[i].pClause;
+        const ClauseOrigin& origin = pClause->getOrigin();
+        if( origin.isInternal() ) {
+            continue;
+        }
+        const ConsTerm* pHead = pClause->leftHandTerm();
+        const PredKey key( pHead->getName().value(), pHead->getArity() );
+        Predicate& p = predicates[key];
+        const uint32_t m = moduleOf[ origin.changeEntry ];
+        if( m ) {
+            ofModule[m].push_back( pClause );
+            if( !p.firstInModule ) {
+                p.firstInModule = pClause;
+            }
+        }
+        if( clauses[i].live ) {
+            if( p.live.empty() ) {
+                order.push_back( key );
+            }
+            p.live.push_back( pClause );
+        }
+    }
+
+    /* Where each of them is: its text, looked for from where the last one ended. */
+    std::vector<std::vector<Span> > spans( moduleCount + 1 );
+    std::map<const Clause*, std::pair<uint32_t, size_t> > where;
+    for( uint32_t m = 1; m <= moduleCount; ++m ) {
+        const std::string text = image.modules[m - 1].text();
+        size_t cursor = 0;
+        for( size_t i = 0; i < ofModule[m].size(); ++i ) {
+            const std::string& source = ofModule[m][i]->getOrigin().sourceText;
+            const size_t at = text.find( source, cursor );
+            if( at == std::string::npos ) {
+                why = "the text of " + ofModule[m][i]->toString() + " is not where module "
+                    + std::to_string( m ) + ", " + quoted( image.modules[m - 1].origin )
+                    + ", has it";
+                return false;
+            }
+            const ConsTerm* pHead = ofModule[m][i]->leftHandTerm();
+            Span s;
+            s.key = PredKey( pHead->getName().value(), pHead->getArity() );
+            s.begin = at;
+            s.end = at + source.size();
+            where[ ofModule[m][i] ] = std::make_pair( m, spans[m].size() );
+            spans[m].push_back( s );
+            cursor = s.end;
+        }
+    }
+
+    /*
+     * Each predicate the world has, in one place, in trial order. Its home
+     * is the module that wrote its first live clause a module wrote: those
+     * of its clauses stay where they are, and the others are written
+     * between them as trial order has them. Failing that, the place of
+     * the first clause a module ever wrote for it -- a predicate redefined
+     * goes where it was. Failing that, a `define` after the modules, one
+     * for each origin; it replaces the predicates it defines, which no
+     * module has, so a load and a save give this image back. A
+     * clause a module wrote that is not kept is deleted, which is what
+     * becomes of every clause no predicate below claims.
+     */
+    std::vector<std::pair<std::string, bool> > groupOf;
+    std::vector<std::vector<std::string> > groupText;
+    for( size_t k = 0; k < order.size(); ++k ) {
+        const Predicate& p = predicates[ order[k] ];
+        std::vector<std::string> texts( p.live.size() );
+        uint32_t home = 0;
+        for( size_t i = 0; i < p.live.size(); ++i ) {
+            texts[i] = clauseText( p.live[i] );
+            std::map<const Clause*, std::pair<uint32_t, size_t> >::const_iterator w
+                = where.find( p.live[i] );
+            if( !home && w != where.end() ) {
+                home = w->second.first;
+            }
+        }
+
+        if( home ) {
+            Span* pLast = NULL;
+            std::vector<std::string> run;
+            for( size_t i = 0; i < p.live.size(); ++i ) {
+                std::map<const Clause*, std::pair<uint32_t, size_t> >::const_iterator w
+                    = where.find( p.live[i] );
+                if( w == where.end() || w->second.first != home ) {
+                    run.push_back( texts[i] );
+                    continue;
+                }
+                Span& s = spans[home][ w->second.second ];
+                s.action = Span::KEEP;
+                if( !run.empty() ) {
+                    if( pLast ) {
+                        pLast->after += "\n" + joined( run );
+                    } else {
+                        s.before = joined( run ) + "\n";
+                    }
+                    run.clear();
+                }
+                pLast = &s;
+            }
+            if( !run.empty() ) {
+                pLast->after += "\n" + joined( run );
+            }
+        } else if( p.firstInModule ) {
+            const std::pair<uint32_t, size_t> w = where[ p.firstInModule ];
+            Span& s = spans[ w.first ][ w.second ];
+            s.action = Span::REPLACE;
+            s.replacement = joined( texts );
+        } else {
+            const ClauseOrigin& origin = p.live.front()->getOrigin();
+            const ChangeEntry& e = log[ origin.changeEntry - 1 ];
+            const std::pair<std::string, bool> group
+                = e.kind == ChangeEntry::TEXT ? std::make_pair( e.uri, e.moduleText )
+                                              : std::make_pair( sessionOrigin, false );
+            size_t g = 0;
+            while( g < groupOf.size() && groupOf[g] != group ) {
+                ++g;
+            }
+            if( g == groupOf.size() ) {
+                groupOf.push_back( group );
+                groupText.push_back( std::vector<std::string>() );
+            }
+            groupText[g].insert( groupText[g].end(), texts.begin(), texts.end() );
+        }
+    }
+
+    /*
+     * The modules, edited. One the log's folding left with no clause, that
+     * imports nothing and that nothing imports, is left out, as `save`
+     * leaves out a text that appended nothing. A module a `define` had
+     * imported is imported by nothing now: the define is gone, its clauses
+     * gone where their predicates went.
+     */
+    std::vector<bool> importer( moduleCount + 1, false );
+    for( uint32_t m = 1; m <= moduleCount; ++m ) {
+        const ImageRef& by = image.modules[m - 1].importedBy;
+        if( by.kind == ImageRef::MODULE ) {
+            importer[ by.number ] = true;
+        }
+    }
+    std::vector<uint32_t> renumbered( moduleCount + 1, 0 );
+    std::vector<ImageText> modules;
+    for( uint32_t m = 1; m <= moduleCount; ++m ) {
+        ImageText t = image.modules[m - 1];
+        if( t.importedBy.kind == ImageRef::CHANGE ) {
+            t.importedBy = ImageRef();
+        }
+        bool holds = false;
+        for( size_t i = 0; i < spans[m].size(); ++i ) {
+            holds = holds || spans[m][i].action != Span::DELETE;
+        }
+        if( !holds && !importer[m] && t.importedBy.kind == ImageRef::NONE ) {
+            continue;
+        }
+        const std::string text = edited( t.text(), spans[m] );
+        size_t lead = 0;
+        while( lead < text.size() && text[lead] == '\n' ) {
+            ++lead;
+        }
+        t.line = (uint32_t) lead + 1;
+        t.body = text.substr( lead );
+        if( t.importedBy.kind == ImageRef::MODULE ) {
+            t.importedBy.number = renumbered[ t.importedBy.number ];
+        }
+        modules.push_back( t );
+        renumbered[m] = (uint32_t) modules.size();
+    }
+
+    writeHead( out, meta, generation );
+    if( !modules.empty() ) {
+        out += "\n";
+    }
+    for( size_t i = 0; i < modules.size(); ++i ) {
+        const ImageText& t = modules[i];
+        out += "@module " + std::to_string( i + 1 ) + " origin " + quoted( t.origin )
+             + " line " + std::to_string( t.line )
+             + " bytes " + std::to_string( t.body.size() )
+             + " lines " + std::to_string( countLines( t.body ) )
+             + " digest " + quoted( "sha256:" + sha256Hex( t.body ) );
+        if( t.errors ) {
+            out += " errors " + std::to_string( t.errors );
+        }
+        if( t.importedBy.kind == ImageRef::MODULE ) {
+            out += " imported-by module " + std::to_string( t.importedBy.number );
+        }
+        for( size_t a = 0; a < t.aliases.size(); ++a ) {
+            out += " alias " + quoted( t.aliases[a] );
+        }
+        std::string imports;
+        for( size_t j = i + 1; j < modules.size(); ++j ) {
+            if( modules[j].importedBy.kind == ImageRef::MODULE
+                && modules[j].importedBy.number == i + 1 ) {
+                imports += " " + std::to_string( j + 1 );
+            }
+        }
+        if( !imports.empty() ) {
+            out += " imports" + imports;
+        }
+        out += "\n";
+        appendBody( out, t.body );
+        out += "@end-module\n";
+    }
+
+    out += "\n@changes\n";
+    for( size_t g = 0; g < groupOf.size(); ++g ) {
+        const std::string body = joined( groupText[g] ) + "\n";
+        out += "@change " + std::to_string( g + 1 ) + " gen " + std::to_string( generation )
+             + " define origin " + quoted( groupOf[g].first )
+             + " kind " + ( groupOf[g].second ? "module" : "transcript" )
+             + " policy replace-predicates line 1 bytes " + std::to_string( body.size() )
+             + " lines " + std::to_string( countLines( body ) ) + "\n";
+        out += body + "@end-change\n";
+    }
+    out += kImageEnd;
+
+    if( pStats ) {
+        pStats->modules = (uint32_t) modules.size();
+        pStats->changes = (uint32_t) groupOf.size();
     }
     return true;
 }

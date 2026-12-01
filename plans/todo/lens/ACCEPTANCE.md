@@ -13,12 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side and the journal done; G4.1–G4.13, G4.15 and H discharged; compaction (G4.14) to come |
+> | **G4** Image | **DISCHARGED** 2026-12-01 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H discharged |
 > | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
-> are done; **E11, E15** are not. `ctest` is 37/37 on `build/unify` and
-> 86/86 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> are done; **E11, E15** are not. `ctest` is 38/38 on `build/unify` and
+> 87/87 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -711,6 +711,50 @@ Three harnesses, all in the repo's established golden style
 >
 > **Discharged: G4.13.**
 
+> **2026-12-01 — G4 step 7 of 7, second half: compaction (G4.14).**
+> `SaveOptions.compact` asks `save` for the same world with its change log
+> folded into the module text. Each module keeps its comments, imports and
+> layout. It loses the clauses the world no longer has, and gains the ones
+> the log gave its predicates, where trial order puts them. A predicate no
+> module ever defined goes in a `define` after the modules. IMAGE-FORMAT.md
+> has the rules in its revision note of this date. In lens it is `c` in the
+> Image panel, or `M-x image.compact`. F2 never compacts.
+>
+> The gate's golden query set is read as G4.1's was: read-only queries
+> asked of both worlds. Here that is every predicate the world has, with
+> all its arguments open, and its answers in order, which is trial order
+> made visible. On mediaplayer.ufy it is G4.1's own four queries as well.
+> `unify-engine-compact` has 17 cases:
+>
+> - a world changed in every way the log records: plain, compacted and live
+>   answer alike, and the compacted text is pinned exactly;
+> - mediaplayer.ufy, whose own queries change it while it is parsed: no
+>   change log is left, and the compacted file differs from the source only
+>   in the facts those queries changed;
+> - 60 random sessions, each over two module texts and 14 colliding steps;
+>   each compacted image answers like the plain one and the live world,
+>   and is a fixed point of load and save;
+> - an assert made at an `import`, either side of it, driven at the World;
+> - what a deletion takes with it: its line, its separator, its leading
+>   comment (unless the definition goes on), and CRLF line ends.
+>
+> `lens-image` has 3 more cases: the command and its prompt, the panel
+> key, the transcript line, and the command disabled without the
+> capability.
+>
+> 53 mutations; 46 were caught at first. Of the 7 survivors:
+>
+> - 4 showed missing cases, and are caught now: a redefinition with
+>   several old clauses, a module emptied that still imports, a module a
+>   define imported, and a comment whose whole definition went.
+> - 2 found dead code, which is removed: a guard against a clause with no
+>   text, and one against a fact that will not print, which `save`'s own
+>   renderer refuses first.
+> - 1, a check on reading back the renderer's own output, guards a
+>   failure that cannot happen.
+>
+> **Discharged: G4.14. With it, every G4 criterion is.**
+
 | # | Criterion |
 | --- | --- |
 | G4.1 **[done]** | Round trip: `mediaplayer.ufy` → save → load in a fresh session → golden query output byte-identical to the original run. *(2026-11-30: read as a golden query set, as agreed; `unify-engine-image-load`, see the G4 step 4 note.)* |
@@ -726,7 +770,7 @@ Three harnesses, all in the repo's established golden style
 | G4.11 **[done]** | `#!ufy-image 2` is refused with a clear message and no partial read. *(2026-11-30: `unify-engine-image-load`.)* |
 | G4.12 **[done]** | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* *(2026-11-30: it is `load` now: 100 loads of `mediaplayer.ufy`'s image in one session, `unify-engine-image-load`. Open for the confirmation, step 6.)* *(2026-12-01: the confirmation is in, `lens-image`: it names what would be lost, declining by `n`, `Esc` or `C-g` changes nothing, and 100 loads confirmed through lens leave one retained query. See the G4 step 6 note.)* |
 | G4.13 **[done]** | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. *(2026-12-01: `lens-pty-interaction` kills the real binary with SIGKILL and restarts it, and `unify-engine-journal` recovers the journal as it stood after each of twelve kinds of change. See the G4 step 7 note.)* |
-| G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
+| G4.14 **[done]** | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. *(2026-12-01: `unify-engine-compact`, including 60 random sessions and mediaplayer.ufy; see the G4 step 7, second half note.)* |
 | G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |
 | **H** **[done]** | Help pages for save/load/insert and for the startup goal, reachable by `F1` from the image panel; the confirm dialog links to the `load` topic. *(2026-12-01: `lens-image`; every link on those pages resolves.)* |
 

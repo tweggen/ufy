@@ -120,6 +120,9 @@ std::string savedSummary( const us::Saved& saved )
     os << saved.modules << ( saved.modules == 1 ? " module, " : " modules, " )
        << saved.changes << ( saved.changes == 1 ? " change, " : " changes, " )
        << saved.bytes << ( saved.bytes == 1 ? " byte" : " bytes" );
+    if( saved.compacted ) {
+        os << ", compacted";
+    }
     return os.str();
 }
 

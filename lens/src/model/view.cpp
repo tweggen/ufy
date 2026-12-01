@@ -1078,7 +1078,7 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
 
     if( keyRow >= 0 ) {
         grid.drawText( inner.x, keyRow,
-                       "s Save  l Load  i Insert  g Startup goal  "
+                       "s Save  c Compact  l Load  i Insert  g Startup goal  "
                        "\xe2\x97\x82\xe2\x96\xb8 Policy  F1 Help",
                        inner.w, dim );
     }

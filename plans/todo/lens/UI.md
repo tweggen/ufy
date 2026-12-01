@@ -181,6 +181,12 @@ Redefine. One key bound to two commands by focus would make the hint line,
 which is generated from the one keymap, wrong in one of the two places, so
 `F3` stays Redefine. `F2` is Save, as §2 says.)*
 
+*(2026-12-01, G4.14: `c` in the Image panel, and `M-x image.compact`
+from anywhere, save the image compacted: each file as the world now has
+it, and no change log (IMAGE-FORMAT.md §3). It asks for the file name as
+F2 does, offering the same one. The transcript's `-- saved` line ends in
+`compacted`. A save stays a save: F2 never compacts.)*
+
 ### 3.1 The editor — the largest single item in this plan
 
 "Editable" was one word in the first draft and is person-months of work. It

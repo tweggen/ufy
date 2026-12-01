@@ -99,6 +99,27 @@ bool renderImage( const std::vector<ChangeEntry>& log, uint64_t generation,
                   std::string& out_why, ImageStats* out_stats = NULL );
 
 /**
+ * `save --compact` (IMAGE-FORMAT.md section 3, gate G4.14): the image of
+ * the same world with its change log folded into the module text. Each
+ * module keeps its text, its imports and its comments, less the clauses
+ * the world no longer has, and plus the ones the log gave a predicate it
+ * defines, at their place in trial order. A predicate no module defines,
+ * or ever did, goes into a `define` after the modules, one for each origin,
+ * `sessionOrigin` for one that only queries asserted. The log is gone.
+ *
+ * Which clause is where in a module's text is found by its source text
+ * (ClauseOrigin::sourceText), looked for in order. Returns false, with
+ * `out_why` set, when one is not there -- which no session makes, since
+ * the log holds the text the parser was given -- or when renderImage()
+ * would. `clauses` is what World::snapshotChangeLog() gave with `log`.
+ */
+bool renderCompactImage( const std::vector<ChangeEntry>& log, uint64_t generation,
+                         const std::vector<SnapshotClause>& clauses,
+                         const ImageMeta& meta, const std::string& sessionOrigin,
+                         std::string& out_text, std::string& out_why,
+                         ImageStats* out_stats = NULL );
+
+/**
  * Put `content` at `path` by writing `<path>.saving`, flushing it to disk,
  * and renaming it over `path` -- so `path` holds the old file or the new
  * one, never part of either (IMAGE-FORMAT.md section 9, gate G4.15).

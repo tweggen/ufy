@@ -295,6 +295,18 @@ struct SaveOptions {
      * as the image's `@startup`. Empty for none. One line.
      */
     std::string startupGoal;
+
+    /**
+     * `save --compact` (IMAGE-FORMAT.md section 3, gate G4.14): fold the
+     * change log into the module text, so the image says what the world
+     * is rather than how it got there. Modules keep their text less the
+     * clauses the world no longer has, plus the ones it gained, each where
+     * trial order puts it; what no module ever defined goes in a `define`
+     * after them. The world loads the same either way. When it cannot be
+     * done nothing is written and Failed says why; a save without it can
+     * still be made.
+     */
+    bool compact = false;
 };
 
 /**
@@ -381,6 +393,7 @@ struct Capabilities {
     bool realCancel = false;       //!< E8 landed; false => best-effort
     bool images = false;           //!< save/load/insert usable
     bool journal = false;          //!< `journal` usable (IMAGE-FORMAT.md 8)
+    bool compact = false;          //!< SaveOptions::compact honoured (G4.14)
     bool retention = false;        //!< E15 landed; false => inspect fails
 
     std::uint32_t defaultListingPageSize = 200;
@@ -577,6 +590,9 @@ struct Saved {
     std::string   journal;
     /** Where a journal this session did not write, found there, was put. */
     std::string   journalSetAside;
+
+    /** The image is compacted: SaveOptions::compact asked, and it was. */
+    bool          compacted = false;
 };
 
 /**

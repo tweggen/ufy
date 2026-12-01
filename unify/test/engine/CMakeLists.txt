@@ -232,3 +232,24 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-journal COMMAND unify-engine-journal)
 set_tests_properties(unify-engine-journal PROPERTIES TIMEOUT 300)
+
+# Lens gate G4, step 7 -- compaction (G4.14): `save --compact` folds the
+# change log into the module text, and the world loads the same.
+add_executable(unify-engine-compact
+    "${CMAKE_CURRENT_SOURCE_DIR}/compact-test.cpp"
+)
+set_target_properties(unify-engine-compact PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-compact PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-compact PRIVATE vault-unify-core)
+target_compile_definitions(unify-engine-compact PRIVATE
+    UNIFY_MEDIAPLAYER="${CMAKE_CURRENT_SOURCE_DIR}/../../mediaplayer.ufy")
+if(NOT MSVC)
+    target_compile_options(unify-engine-compact PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-compact COMMAND unify-engine-compact)
+set_tests_properties(unify-engine-compact PROPERTIES TIMEOUT 300)
