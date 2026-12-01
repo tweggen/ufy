@@ -181,6 +181,31 @@ struct Image {
  */
 bool readImage( const std::string& bytes, Image& out_image, std::string& out_why );
 
+/**
+ * The end of every image renderImage() writes. A journal is an image
+ * without it (IMAGE-FORMAT.md section 8): what is appended goes before it,
+ * so it is never written, and readJournal() puts it back.
+ */
+extern const char* const kImageEnd;
+
+/**
+ * Read a journal: an image without its last line, as a session writes it
+ * while the world changes. The process that wrote it may have been killed
+ * in the middle of an append, so when the whole of it does not read, the
+ * longest prefix that ends at a block's end and does read is taken, and
+ * `out_droppedBytes` says how much was left out. Returns false, with
+ * `out_why` saying why the whole would not read, when no such prefix does.
+ */
+bool readJournal( const std::string& bytes, Image& out_image,
+                  uint64_t& out_droppedBytes, std::string& out_why );
+
+/**
+ * Append `content` to `path` and flush it to disk before returning, so a
+ * write that returned is a write a power cut does not take back.
+ */
+bool appendFileDurably( const std::string& path, const std::string& content,
+                        std::string& out_why );
+
 struct ReplayReport {
     ReplayReport() : modules( 0 ), changes( 0 ), errors( 0 ) {}
     uint32_t modules;

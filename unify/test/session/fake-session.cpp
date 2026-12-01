@@ -972,6 +972,20 @@ us::RequestId FakeSession::insert( std::string path, us::OverwritePolicy )
     return req;
 }
 
+/* No journal: `describe()` says so, and the request is refused, never ignored. */
+us::RequestId FakeSession::journal( std::string path, us::FoundJournal )
+{
+    std::lock_guard<std::mutex> guard( m_mutex );
+    const us::RequestId req = nextRequest();
+    emitStarted( req );
+    Action a;
+    a.streamKey = requestStream( req );
+    a.body = us::Failed{ req, "no journal in this core", false };
+    enqueue( std::move( a ) );
+    ( void ) path;
+    return req;
+}
+
 // ---------------------------------------------------------------------------
 // Session: debug
 // ---------------------------------------------------------------------------

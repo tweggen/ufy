@@ -221,6 +221,16 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         return;
     }
 
+    if( request.kind == "journal" ) {
+        /* G4.13: index says what to do with a journal found there. */
+        us::FoundJournal found = us::FoundJournal::Ask;
+        if( request.index == 1 ) { found = us::FoundJournal::Recover; }
+        if( request.index == 2 ) { found = us::FoundJournal::SetAside; }
+        model.noteImageRequest( m_session->journal( request.path, found ),
+                                request.kind, request.path );
+        return;
+    }
+
     if( request.kind == "release" ) {
         /* The query the panels stopped showing when a load's startup goal
          * took its place -- as `solve` releases the one it replaces. */

@@ -149,6 +149,14 @@ std::vector<std::string> answers( Rig& rig, const std::string& goal )
 
 const Buffer* focused( Rig& rig ) { return rig.model().focusedBuffer(); }
 
+std::string readText( const std::string& path )
+{
+    std::ifstream in( path.c_str(), std::ios::binary );
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return buf.str();
+}
+
 /** A model with no engine behind it, for events built by hand. */
 Model engineless()
 {
@@ -195,7 +203,7 @@ int main()
         }
         const std::vector<std::string> expected = {
             "view.image", "image.save", "image.load", "image.insert",
-            "image.startup", "image.policy" };
+            "image.startup", "image.policy", "image.recover" };
         UT_CHECK_MSG( ids == expected, "the Image menu holds " << ids.size() << " items" );
 
         KeySeq f2;
@@ -863,6 +871,267 @@ int main()
                       screen );
     } );
 
+    // -- the journal: G4.13 ---------------------------------------------------
+
+    registry.add( "G4.13 lens starts by journaling beside the image it was given, then loads it", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        const std::string journal = scratch.path( "w.ufyjournal" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+        }
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+            rig.issue( r );
+        }
+        /* The load waited for the journal's answer, and came from it. */
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( rig.model().image().journal, journal );
+        UT_CHECK_MSG( hasLine( rig, "-- loaded " + image ), rig.dump() );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK( !fs::exists( journal ) );
+        rig.submit( "colour( green );" );
+        UT_CHECK( fs::exists( journal ) );
+
+        command( rig, "view.image" );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "journal" ) && mentions( screen, "w.ufyjournal" ), screen );
+
+        /* Saved, the world has no journal: there is nothing to recover. */
+        save( rig, image );
+        UT_CHECK( !fs::exists( journal ) );
+    } );
+
+    registry.add( "G4.13 a journal a session left is asked about; y recovers that world", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        const std::string journal = scratch.path( "w.ufyjournal" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            setStartup( rig, "colour( $c )" );
+            save( rig, image );
+        }
+        {
+            /* A session that ends without saving: no save, and gone. */
+            Rig rig;
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            rig.submit( "colour( green );" );
+            rig.submit( "assert( colour( blue ) )" );
+        }
+        UT_CHECK( fs::exists( journal ) );
+
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+            rig.issue( r );
+        }
+        UT_CHECK( rig.model().confirmActive() );
+        UT_CHECK( rig.model().confirmKind() == Model::ConfirmKind::Recover );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 0 ) );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "Recover the session that ended without saving?" )
+                          && mentions( screen, "holds 0 modules, 3 changes" ),
+                      screen );
+        UT_CHECK_EQ( rig.model().contextualTopicId(), std::string( "image.journal" ) );
+
+        rig.press( "y" );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK_MSG( hasLine( rig, "-- recovered " + journal ), rig.dump() );
+        /* The startup goal ran in that session; it does not run again. */
+        UT_CHECK_EQ( lines( rig, TranscriptEntry::Kind::Input ).size(), std::size_t( 0 ) );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 0 ) );
+        UT_CHECK( answers( rig, "colour( $c )" )
+                  == ( std::vector<std::string>{ "$c = red", "$c = green", "$c = blue" } ) );
+
+        const ImageState& im = rig.model().image();
+        UT_CHECK( im.recovered && hasUnsavedChanges( im ) );
+        UT_CHECK_EQ( im.path, image );
+        UT_CHECK_EQ( im.startupGoal, std::string( "colour( $c )" ) );
+        const std::vector<std::string> losses = rig.model().loadLosses();
+        UT_CHECK_MSG( !losses.empty()
+                          && losses[0] == "the session recovered from " + journal
+                                              + ", never saved since",
+                      ( losses.empty() ? std::string() : losses[0] ) );
+
+        /* F2 offers the image; saving it there ends the journal. */
+        rig.press( "F2" );
+        UT_CHECK_EQ( focused( rig )->palette.input, image );
+        rig.press( "Enter" );
+        UT_CHECK( !im.recovered && !hasUnsavedChanges( im ) );
+        UT_CHECK( !fs::exists( journal ) );
+        UT_CHECK_MSG( mentions( readText( image ), "@startup colour( $c )" ), readText( image ) );
+    } );
+
+    registry.add( "G4.13 a recovered world is not replaced by the image afterwards", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+        }
+        {
+            Rig rig;
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            rig.submit( "colour( green );" );
+        }
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+            rig.issue( r );
+        }
+        rig.press( "y" );
+        command( rig, "image.recover" );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 0 ) );
+        UT_CHECK( answers( rig, "colour( $c )" )
+                  == ( std::vector<std::string>{ "$c = red", "$c = green" } ) );
+    } );
+
+    registry.add( "G4.13 a start image that is not there yet is the one F2 offers", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "new.ufyimg" );
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+            rig.issue( r );
+        }
+        UT_CHECK_MSG( hasLine( rig, "F2 saves this world there" ), rig.dump() );
+        UT_CHECK( rig.model().image().pathNew );
+        UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+        rig.press( "F2" );
+        UT_CHECK_EQ( focused( rig )->palette.input, image );
+        rig.press( "Esc" );
+        command( rig, "view.image" );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "new, to be saved as" )
+                          && mentions( screen, "unchanged since lens started" ), screen );
+    } );
+
+    registry.add( "G4.13 n, Esc or C-g sets the journal aside, and the image loads", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        const std::string journal = scratch.path( "w.ufyjournal" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+        }
+        for( const char* decline : { "n", "Esc", "C-g" } ) {
+            {
+                Rig rig;
+                for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                    rig.issue( r );
+                }
+                rig.submit( "colour( green );" );
+            }
+            const std::string left = readText( journal );
+            UT_CHECK( !left.empty() );
+
+            Rig rig;
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            UT_CHECK( rig.model().confirmActive() );
+            rig.press( decline );
+            UT_CHECK_MSG( !rig.model().confirmActive(), decline );
+            UT_CHECK_EQ( readText( journal + ".declined" ), left );
+            UT_CHECK_MSG( hasLine( rig, "set aside as " + journal + ".declined" ), rig.dump() );
+            UT_CHECK_MSG( hasLine( rig, "-- loaded " + image ), rig.dump() );
+            UT_CHECK( answers( rig, "colour( $c )" ) == std::vector<std::string>{ "$c = red" } );
+            UT_CHECK( !rig.model().image().recovered );
+            UT_CHECK_EQ( rig.model().image().journal, journal );
+        }
+    } );
+
+    registry.add( "G4.13 M-x image.recover asks again, naming what recovering would lose", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        const std::string journal = scratch.path( "w.ufyjournal" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            rig.submit( "colour( green );" );
+        }
+        const std::string left = readText( journal );
+
+        /* Started without the journal, and changed since. */
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( image, false ) ) {
+            rig.issue( r );
+        }
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK( rig.model().image().journal.empty() );
+        rig.submit( "shape( round );" );
+        command( rig, "image.recover" );
+        UT_CHECK( rig.model().confirmActive() );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "Recovering replaces this world" )
+                          && mentions( screen, "1 definition, insert or undefine" ),
+                      screen );
+        rig.press( "F1" );
+        UT_CHECK_EQ( focused( rig )->help.topicId, std::string( "image.journal" ) );
+        rig.focus( PanelKind::Confirm );
+        rig.press( "y" );
+        UT_CHECK( answers( rig, "colour( $c )" )
+                  == ( std::vector<std::string>{ "$c = red", "$c = green" } ) );
+        UT_CHECK( answers( rig, "shape( $s )" ).empty() );
+        UT_CHECK_EQ( rig.model().image().journal, journal );
+        UT_CHECK_EQ( readText( journal ), left );
+    } );
+
+    registry.add( "G4.13 the start goes on when the journal cannot be kept", []() {
+        Model model = engineless();
+        us::Capabilities caps;
+        caps.images = true;
+        caps.journal = true;
+        model.setCapabilities( caps );
+        model.takeRequests();
+        UT_CHECK_EQ( model.beginImageSession( "w.ufyimg", true ).size(), std::size_t( 1 ) );
+        model.noteImageRequest( 5, "journal", "w.ufyjournal" );
+        us::Failed failed;
+        failed.req = 5;
+        failed.reason = "read-only file system";
+        model.foldSession( at( 1, failed ) );
+        bool loads = false;
+        for( const CommandRequest& r : model.takeRequests() ) {
+            if( r.kind == "load" && r.path == "w.ufyimg" ) { loads = true; }
+        }
+        UT_CHECK( loads );
+        UT_CHECK( model.image().journal.empty() );
+
+        /* And when it can, the panel says where it is. */
+        model.noteImageRequest( 6, "journal", "elsewhere.ufyjournal" );
+        us::Journaling journaling;
+        journaling.req = 6;
+        journaling.path = "elsewhere.ufyjournal";
+        model.foldSession( at( 1, journaling ) );
+        UT_CHECK_EQ( model.image().journal, std::string( "elsewhere.ufyjournal" ) );
+    } );
+
+    registry.add( "G4.13 without a core that journals, the image just loads", []() {
+        Model model = engineless();
+        us::Capabilities caps;
+        caps.images = true;
+        model.setCapabilities( caps );
+        const std::vector<CommandRequest> start = model.beginImageSession( "w.ufyimg", true );
+        UT_CHECK( start.size() == 1 && start[0].kind == "load" && start[0].path == "w.ufyimg" );
+        UT_CHECK( model.beginImageSession( "", true ).empty() );
+        caps.journal = true;
+        model.setCapabilities( caps );
+        const std::vector<CommandRequest> journaled = model.beginImageSession( "", true );
+        UT_CHECK( journaled.size() == 1 && journaled[0].kind == "journal"
+                  && journaled[0].path == "world.ufyjournal" && journaled[0].index == 0 );
+    } );
+
     // -- help: G4 H ------------------------------------------------------------
 
     registry.add( "G4 H F1 in the Image panel opens its page, and every link resolves", []() {
@@ -874,7 +1143,7 @@ int main()
 
         const HelpBook* book = rig.model().helpBook();
         for( const char* id : { "image", "image.save", "image.load", "image.insert",
-                                "image.startup", "overwrite-policies" } ) {
+                                "image.startup", "image.journal", "overwrite-policies" } ) {
             const HelpTopic* topic = book->topic( id );
             UT_CHECK_MSG( topic != NULL, id );
             if( !topic ) { continue; }

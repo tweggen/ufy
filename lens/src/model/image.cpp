@@ -10,7 +10,8 @@ namespace lens {
 
 bool hasUnsavedChanges( const ImageState& image )
 {
-    return image.generationKnown && image.generation > image.cleanGeneration;
+    return image.recovered
+        || ( image.generationKnown && image.generation > image.cleanGeneration );
 }
 
 
@@ -27,6 +28,8 @@ void trackImageGeneration( ImageState& image, const us::Event& event )
         image.cleanGeneration = loaded->generation;
         image.changes = 0;
         image.queryChanges = false;
+        /* A recovered world is saved nowhere, whatever its generation. */
+        image.recovered = loaded->recovered;
         return;
     }
 
@@ -73,6 +76,7 @@ void trackImageGeneration( ImageState& image, const us::Event& event )
         image.cleanGeneration = saved->generation;
         image.changes = 0;
         image.queryChanges = false;
+        image.recovered = false;
     }
 }
 
@@ -80,6 +84,10 @@ void trackImageGeneration( ImageState& image, const us::Event& event )
 std::vector<std::string> unsavedChangesLines( const ImageState& image )
 {
     std::vector<std::string> lines;
+    if( image.recovered ) {
+        lines.push_back( "the session recovered from " + image.recoveredFrom
+                         + ", never saved since" );
+    }
     if( image.changes > 0 ) {
         std::ostringstream os;
         os << image.changes
@@ -93,7 +101,9 @@ std::vector<std::string> unsavedChangesLines( const ImageState& image )
 
     std::ostringstream os;
     os << "generation " << image.generation << " now, " << image.cleanGeneration;
-    if( image.path.empty() ) {
+    if( image.recovered ) {
+        os << " when recovered";
+    } else if( image.path.empty() || image.pathNew ) {
         os << " when lens started";
     } else {
         os << ( image.pathLoaded ? " when loaded from " : " when saved to " )

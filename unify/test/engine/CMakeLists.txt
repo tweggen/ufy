@@ -213,3 +213,22 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-insert COMMAND unify-engine-insert)
 set_tests_properties(unify-engine-insert PROPERTIES TIMEOUT 300)
+
+# Lens gate G4, step 7 -- the journal (IMAGE-FORMAT.md section 8): kept as
+# the world changes, recovered after a session that ended without saving.
+add_executable(unify-engine-journal
+    "${CMAKE_CURRENT_SOURCE_DIR}/journal-test.cpp"
+)
+set_target_properties(unify-engine-journal PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-journal PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-journal PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-journal PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-journal COMMAND unify-engine-journal)
+set_tests_properties(unify-engine-journal PROPERTIES TIMEOUT 300)

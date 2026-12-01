@@ -490,11 +490,33 @@ public:
     /** The dialog is on screen -- not closed by C-x 0 or C-x 1 meanwhile. */
     bool confirmActive() const;
 
-    /** `y` in the dialog: close it and load. */
+    /** What the dialog asks: whether to load over unsaved changes, or
+     *  whether to recover a journal a session left (G4.13). */
+    enum class ConfirmKind { Load, Recover };
+    ConfirmKind confirmKind() const { return m_confirmKind; }
+
+    /** The same tile, asking about image().found. */
+    void openRecoverConfirm();
+
+    /** `y` in the dialog: close it and load, or recover. */
     std::vector<CommandRequest> acceptConfirm();
 
-    /** `n`, Esc or C-g in the dialog: close it; nothing is sent. */
-    void declineConfirm();
+    /**
+     * `n`, Esc or C-g in the dialog: close it. For a load nothing is sent;
+     * a journal is set aside -- kept, under another name, and not asked
+     * about again.
+     */
+    std::vector<CommandRequest> declineConfirm();
+
+    /**
+     * What lens asks of the core as it starts (G4.13): to journal --
+     * beside `image` when one was named, as world.ufyjournal otherwise --
+     * which asks first about a journal a session left there; then, the
+     * journal settled, to load `image`. Without a core that journals, just
+     * the load. `journal` false: no journal, just the load.
+     */
+    std::vector<CommandRequest> beginImageSession( const std::string& image,
+                                                   bool journal );
 
     /**
      * What `describe()` reported, so the UI can tell the truth about what
@@ -543,6 +565,8 @@ private:
      * transcript's line for the event itself, so the generic rendering
      * does not write a second one.
      */
+    /** The image named at start, once the journal is settled; see beginImageSession(). */
+    void loadStartImage();
     bool foldImage( const us::Event& event );
     void recordRedefinition( const us::Defined& defined );
     void finishUndo();
@@ -604,6 +628,7 @@ private:
 
     ImageState       m_image;
     TileId           m_confirmTile = kNoTile;
+    ConfirmKind      m_confirmKind = ConfirmKind::Load;
     BufferId         m_confirmBuffer = kNoBuffer;
 
     us::Capabilities m_caps;

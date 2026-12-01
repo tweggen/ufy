@@ -79,6 +79,22 @@ struct Options {
     bool session = false;
 
     /**
+     * The image named on the command line: loaded at start, and where the
+     * journal is kept, beside it (G4.13). Empty for a fresh world.
+     */
+    std::string image;
+
+    /**
+     * Keep a journal of the world, so a session that ends without saving
+     * can be recovered (IMAGE-FORMAT.md section 8). On by default
+     * interactively, off under `--script`, for the reason `session` is:
+     * a golden must not write files beside itself, or find one a crashed
+     * run left and ask about it.
+     */
+    bool journal = false;
+    bool journalNamed = false;
+
+    /**
      * Open the help panel on the first-steps page at startup.
      *
      * On interactively, because the first person to run lens could not tell
@@ -106,7 +122,9 @@ struct Options {
 void printUsage( std::FILE* out )
 {
     std::fprintf( out,
-        "usage: unify-lens [options]\n"
+        "usage: unify-lens [options] [IMAGE]\n"
+        "  IMAGE                 load this image (a .ufyimg) at start; the\n"
+        "                        journal is kept beside it\n"
         "  --layout NAME         start in a named layout (default: browse)\n"
         "  --geometry COLSxROWS  force geometry; required with --script\n"
         "  --script FILE         replay a key script, dump the screen, exit\n"
@@ -122,6 +140,10 @@ void printUsage( std::FILE* out )
         "                        interactively: $HOME/.unify_history, shared\n"
         "                        with unify-run -i; under --script: none)\n"
         "  --no-history          neither read nor write a history file\n"
+        "  --journal             keep a journal, so a session that ends\n"
+        "                        without saving can be recovered (default\n"
+        "                        interactively)\n"
+        "  --no-journal          keep none\n"
         "  -h, --help            show this text\n"
         "\n"
         "Layouts: " );
@@ -224,6 +246,14 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             out.session = true;
         } else if( name == "--no-session" ) {
             out.session = false;
+        } else if( name == "--journal" ) {
+            out.journal = true;
+            out.journalNamed = true;
+        } else if( name == "--no-journal" ) {
+            out.journal = false;
+            out.journalNamed = true;
+        } else if( !arg.empty() && arg[0] != '-' && out.image.empty() ) {
+            out.image = arg;
         } else {
             out_error = "unknown option '" + arg + "'";
             return false;
@@ -501,6 +531,14 @@ int runScript( const Options& options )
         }
     };
     settle();   /* the first listing setCapabilities() asked for */
+    if( options.session ) {
+        const std::vector<CommandRequest> start =
+            model.beginImageSession( options.image, options.journal );
+        for( std::size_t i = 0; i < start.size(); ++i ) {
+            bridge.issue( model, start[i] );
+        }
+        settle();
+    }
 
     /* The layout name was validated in main() before anything was built. */
     std::vector<ScriptStep> script;
@@ -636,6 +674,15 @@ int runInteractive( const Options& options )
             return 2;
         }
         model.setCapabilities( bridge.capabilities() );
+        /* G4.13: the journal first -- a session may have left one -- then
+         * the image named on the command line. */
+        const std::vector<CommandRequest> start =
+            model.beginImageSession( options.image, options.journal );
+        for( std::size_t i = 0; i < start.size(); ++i ) {
+            bridge.issue( model, start[i] );
+        }
+    } else if( !options.image.empty() ) {
+        model.setMessage( "no engine (--no-session): " + options.image + " not loaded" );
     }
 
     for( ;; ) {
@@ -747,6 +794,7 @@ int main( int argc, char** argv )
         }
         if( !options.session ) { options.session = !sessionOff; }
         if( !options.welcome ) { options.welcome = !welcomeOff; }
+        if( !options.journalNamed ) { options.journal = true; }
     }
 
 #if defined( LENS_HAVE_TERM )

@@ -90,6 +90,7 @@ public:
     virtual RequestId save     ( std::string path, SaveOptions opt ) = 0;
     virtual RequestId load     ( std::string path ) = 0;
     virtual RequestId insert   ( std::string path, OverwritePolicy policy ) = 0;
+    virtual RequestId journal  ( std::string path, FoundJournal found ) = 0;
 
     // -- debug (single verb, behind a capability flag) -------------------
     virtual RequestId debug    ( DebugCommand cmd ) = 0;
@@ -119,6 +120,7 @@ rather than a proxy-private trick (§5).
 | `release` | **added in revision** | Demand-driven delivery means the core retains undelivered solutions and (for `inspect`) their term trees. Without an explicit release, a session leaks one retained query per query run. `close` releases all. Engine item **E15** |
 | `inspect` | **added in revision** | Expands a `truncated` value node by path. Re-running the query to see a term is wrong: queries are nondeterministic and may have side effects. Needs the solution term trees retained past job completion — engine item **E15**, since `~SolveJob` frees them today |
 | `save`/`load`/`insert` | requirement (b) | Paths resolve **core-side** (§7) |
+| `journal` | G4.13, **added 2026-12-01** | Only the core sees every change, a query's asserts among them, so only the core can keep the world's journal ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §8). The front end says where, and what to do about a journal a session left there. The file, like an image, is on the core's filesystem (§7) |
 | `debug` | debugging | One verb over a `DebugCommand` variant (`SetTrace`, `AddBreakpoint`, `RemoveBreakpoint`, `Step`, `StepOver`, `Continue`, `StackAt`) rather than seven methods. Behind `Capabilities.debug` |
 | `describe`/`close`/`subscribe` | lifecycle | |
 
@@ -229,8 +231,32 @@ struct Saved      { RequestId req; std::string path; Gen generation;
                     uint32_t modules, changes; uint64_t bytes; };
 struct Loaded     { RequestId req; std::string path; Gen generation;
                     uint32_t modules, changes, errors;
-                    std::string startupGoal; QueryId startup; };
+                    std::string startupGoal; QueryId startup;
+                    bool recovered; uint64_t droppedBytes;       // 2026-12-01
+                    std::string journal, journalSetAside; };
+// Saved gained `journal` and `journalSetAside` too (2026-12-01).
+
+// the journal (2026-12-01, lens G4.13)
+struct Journaling   { RequestId req; std::string path, setAside; };
+struct JournalFound { RequestId req; std::string path; uint64_t bytes;
+                      std::string modified; bool readable; std::string why;
+                      uint32_t modules, changes; uint64_t droppedBytes; };
 ```
+
+Sixteen kinds since 2026-12-01: `Journaling` and `JournalFound` answer
+`journal`. With a journal kept, **no event reaches the front end before
+the journal holds the world as of that event's generation**: what a user
+saw happen is what a crash leaves. (Solutions and output are the
+exception, synced at most every quarter second, and the query's end is
+never one of them.) While the world is as last saved or loaded there is no
+journal file at all. After a `save` or `load` of P the journal moves to
+`journalPathFor( P )`, beside the image; a journal this session did not
+write, found there, is set aside as `<journal>.declined`, never
+overwritten. `journal` with `FoundJournal::Ask` touches nothing when it
+finds one and answers `JournalFound`; the front end asks its user and
+calls again with `Recover`, which is a synchronisation point like `load`
+and answers `Loaded` with `recovered` set and no startup goal run, or with
+`SetAside`. `Capabilities.journal` says whether a core keeps one.
 
 Fourteen kinds. `Loaded` is the fourteenth (2026-11-30). A `load` that
 succeeded replaced the world, and is followed by `WorldChanged`. Its

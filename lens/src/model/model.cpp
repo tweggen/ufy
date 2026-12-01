@@ -178,7 +178,8 @@ std::string Model::contextualTopicId() const
     case PanelKind::Catalogue:   return "catalogue";
     case PanelKind::Image:       return "image";
     /* G4 H: the dialog links to what a load does, which is its question. */
-    case PanelKind::Confirm:     return "image.load";
+    case PanelKind::Confirm:
+        return m_confirmKind == ConfirmKind::Recover ? "image.journal" : "image.load";
     case PanelKind::Placeholder:
         break;
     }
@@ -1155,6 +1156,8 @@ void Model::openLoadConfirm( const std::string& path )
     if( kNoBuffer == m_confirmBuffer ) {
         m_confirmBuffer = addBuffer( "Load image?", {}, PanelKind::Confirm );
     }
+    m_confirmKind = ConfirmKind::Load;
+    buffer( m_confirmBuffer )->title = "Load image?";
     m_image.confirmPath = path;
     /*
      * A tile, not an overlay (UI.md section 4), split from the focused
@@ -1188,12 +1191,93 @@ void Model::closeConfirm()
 }
 
 
+namespace {
+
+/** `journal` with FoundJournal Ask (0), Recover (1) or SetAside (2). */
+CommandRequest journalRequest( const std::string& path, std::uint64_t found )
+{
+    CommandRequest request;
+    request.kind = "journal";
+    request.path = path;
+    request.index = found;
+    return request;
+}
+
+} // namespace
+
+
+void Model::openRecoverConfirm()
+{
+    closeConfirm();
+    if( kNoBuffer == m_confirmBuffer ) {
+        m_confirmBuffer = addBuffer( "Recover?", {}, PanelKind::Confirm );
+    }
+    m_confirmKind = ConfirmKind::Recover;
+    buffer( m_confirmBuffer )->title = "Recover?";
+    m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
+                                           m_confirmBuffer, 0.5 );
+    m_message = "a session ended without saving: y recovers it, n sets it aside";
+}
+
+
+std::vector<CommandRequest> Model::beginImageSession( const std::string& image,
+                                                      bool journal )
+{
+    std::vector<CommandRequest> requests;
+    if( !m_caps.images ) {
+        if( !image.empty() ) {
+            m_message = "no engine that loads images: " + image + " not loaded";
+        }
+        return requests;
+    }
+    m_image.journalHome = image.empty() ? std::string( "world.ufyjournal" )
+                                        : us::journalPathFor( image );
+    if( journal && m_caps.journal ) {
+        /* The load waits for the answer: a recovery would replace it. */
+        m_image.startImage = image;
+        requests.push_back( journalRequest( m_image.journalHome, 0 ) );
+        return requests;
+    }
+    if( !image.empty() ) {
+        CommandRequest request;
+        request.kind = "load";
+        request.path = image;
+        requests.push_back( request );
+        m_image.startLoading = image;
+    }
+    return requests;
+}
+
+
+void Model::loadStartImage()
+{
+    if( m_image.startImage.empty() ) {
+        return;
+    }
+    CommandRequest request;
+    request.kind = "load";
+    request.path = m_image.startImage;
+    m_image.startLoading = m_image.startImage;
+    m_image.startImage.clear();
+    m_outbox.push_back( request );
+    m_message = "loading " + request.path;
+}
+
+
 std::vector<CommandRequest> Model::acceptConfirm()
 {
-    const std::string path = m_image.confirmPath;
+    const ConfirmKind kind = m_confirmKind;
+    const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
+                                                          : m_image.confirmPath;
     closeConfirm();
     std::vector<CommandRequest> requests;
     if( path.empty() ) {
+        return requests;
+    }
+    if( kind == ConfirmKind::Recover ) {
+        m_image.found = us::JournalFound();
+        requests.push_back( journalRequest( path, 1 ) );
+        m_message = "recovering " + path;
         return requests;
     }
     CommandRequest request;
@@ -1205,11 +1289,28 @@ std::vector<CommandRequest> Model::acceptConfirm()
 }
 
 
-void Model::declineConfirm()
+std::vector<CommandRequest> Model::declineConfirm()
 {
-    const std::string path = m_image.confirmPath;
+    const ConfirmKind kind = m_confirmKind;
+    const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
+                                                          : m_image.confirmPath;
     closeConfirm();
+    std::vector<CommandRequest> requests;
+    if( kind == ConfirmKind::Recover ) {
+        /*
+         * Not deleted: a slip of the finger must not cost the session the
+         * journal exists to keep. Set aside, it is not asked about again,
+         * and it is still there to open by hand.
+         */
+        m_image.found = us::JournalFound();
+        if( !path.empty() ) {
+            requests.push_back( journalRequest( path, 2 ) );
+            m_message = "setting " + path + " aside as " + path + ".declined";
+        }
+        return requests;
+    }
     m_message = "not loaded: " + path + " -- this world is as it was";
+    return requests;
 }
 
 
@@ -1230,20 +1331,77 @@ bool Model::foldImage( const us::Event& event )
         im.pending.erase( saved->req );
         im.path = saved->path;
         im.pathLoaded = false;
+        im.pathNew = false;
         im.lastFailed = false;
         im.lastOutcome = "saved " + saved->path + ": " + savedSummary( *saved );
         say( TranscriptEntry::Kind::Status, "-- " + im.lastOutcome );
         m_message = im.lastOutcome;
+        im.journal = saved->journal;
+        im.recoveredFrom.clear();
+        if( !saved->journalSetAside.empty() ) {
+            say( TranscriptEntry::Kind::Status,
+                 "-- a journal another session left beside it was set aside as "
+                 + saved->journalSetAside );
+        }
+        return true;
+    }
+
+    if( const us::Journaling* journaling = std::get_if<us::Journaling>( &event.body ) ) {
+        im.pending.erase( journaling->req );
+        im.journal = journaling->path;
+        if( !journaling->setAside.empty() ) {
+            say( TranscriptEntry::Kind::Status,
+                 "-- the journal of a session that ended without saving was set aside as "
+                 + journaling->setAside );
+            m_message = "set aside as " + journaling->setAside;
+        }
+        loadStartImage();
+        return true;
+    }
+
+    if( const us::JournalFound* found = std::get_if<us::JournalFound>( &event.body ) ) {
+        im.pending.erase( found->req );
+        im.found = *found;
+        openRecoverConfirm();
         return true;
     }
 
     if( const us::Loaded* loaded = std::get_if<us::Loaded>( &event.body ) ) {
         im.pending.erase( loaded->req );
-        im.path = loaded->path;
-        im.pathLoaded = true;
+        im.startLoading.clear();
+        im.pathNew = false;
         im.startupGoal = loaded->startupGoal;
         im.lastFailed = false;
-        im.lastOutcome = "loaded " + loaded->path + ": " + loadedSummary( *loaded );
+        im.journal = loaded->journal;
+        if( loaded->recovered ) {
+            /*
+             * G4.13. The world the session left, saved nowhere: tied to the
+             * image lens was started with, so F2 offers to save it there,
+             * and unsaved until it is.
+             */
+            im.path = im.startImage;
+            im.pathLoaded = false;
+            im.startImage.clear();
+            im.recoveredFrom = loaded->journal;
+            std::ostringstream os;
+            os << "recovered " << loaded->journal << ": " << loadedSummary( *loaded );
+            if( loaded->droppedBytes > 0 ) {
+                os << "; its last " << loaded->droppedBytes
+                   << ( loaded->droppedBytes == 1 ? " byte was" : " bytes were" )
+                   << " cut short and left out";
+            }
+            im.lastOutcome = os.str();
+        } else {
+            im.path = loaded->path;
+            im.pathLoaded = true;
+            im.recoveredFrom.clear();
+            im.lastOutcome = "loaded " + loaded->path + ": " + loadedSummary( *loaded );
+        }
+        if( !loaded->journalSetAside.empty() ) {
+            say( TranscriptEntry::Kind::Status,
+                 "-- a journal another session left beside it was set aside as "
+                 + loaded->journalSetAside );
+        }
 
         /*
          * UI.md section 8: undo does not cross a load. Every entry's
@@ -1312,8 +1470,26 @@ bool Model::foldImage( const us::Event& event )
             /* The core put the old world back (IMAGE-FORMAT.md section 7). */
             im.lastOutcome += " -- this world is as it was";
         }
+        if( request.kind == "journal" ) {
+            /* A journal not recovered is left as it was; the start goes on. */
+            im.lastOutcome += " -- it is left as it was, and this session keeps no journal";
+        }
+        if( request.kind == "load" && request.path == im.startLoading ) {
+            /* `unify-lens new.ufyimg`: a world to be saved there, not one
+             * that was. F2 offers it. */
+            im.path = request.path;
+            im.pathLoaded = false;
+            im.pathNew = true;
+            im.lastOutcome += "; F2 saves this world there";
+        }
+        if( request.kind == "load" ) {
+            im.startLoading.clear();
+        }
         say( TranscriptEntry::Kind::Diagnostic, "-- " + im.lastOutcome );
         m_message = im.lastOutcome;
+        if( request.kind == "journal" ) {
+            loadStartImage();
+        }
         return true;
     }
 
@@ -3125,8 +3301,7 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
                 return model.acceptConfirm();
             }
             if( ( plain && ( key.ch == U'n' || key.ch == U'N' ) ) || isCancel( key ) ) {
-                model.declineConfirm();
-                return requests;
+                return model.declineConfirm();
             }
         }
     }
@@ -3749,6 +3924,25 @@ void registerShellCommands( Model& model )
                    .onRun( []( Model& m ) {
                        stepInsertPolicy( m, +1 );
                        return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.recover", "Recover a session\xe2\x80\xa6",
+                        "Ask again about the journal a session left when it "
+                        "ended without saving -- the one beside the image "
+                        "lens was started with, or world.ufyjournal -- and "
+                        "recover it or set it aside." )
+                   .helpTopic( "image.journal" )
+                   .enabledWhen( []( const Model& m ) { return m.capabilities().journal; } )
+                   .onRun( []( Model& m ) {
+                       std::vector<CommandRequest> requests;
+                       const std::string home = m.image().journalHome.empty()
+                           ? std::string( "world.ufyjournal" ) : m.image().journalHome;
+                       CommandRequest request;
+                       request.kind = "journal";
+                       request.path = home;
+                       requests.push_back( request );
+                       m.setMessage( "looking for " + home );
+                       return requests;
                    } ) );
 
     table.add( Command( "view.catalogue", "Catalogue",

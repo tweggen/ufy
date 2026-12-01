@@ -15,6 +15,8 @@
 #include "vault-unify-term-value.hpp"
 #include "vault-unify-image.hpp"
 
+#include <boost/filesystem.hpp>
+
 #include <algorithm>
 #include <ctime>
 #include <fstream>
@@ -207,6 +209,12 @@ int LocalSession::start()
     m_rt.getEngine()->setOutputSink( m_pSinks );
     m_rt.getEngine()->setDiagnosticSink( m_pSinks );
 
+    // The world the session starts with is the one a journal is kept
+    // against until something is saved or loaded: nothing to recover
+    // until it changes.
+    m_journal.cleanGeneration = m_rt.getWorld()->currentGeneration();
+    m_journal.syncedGeneration = m_journal.cleanGeneration;
+
     m_sessionThread = boost::thread( &LocalSession::sessionLoop, this );
     m_sessionThreadId = m_sessionThread.get_id();
     return 0;
@@ -221,6 +229,7 @@ void LocalSession::sessionLoop()
         bool haveWork = false;
         bool haveEvent = false;
         EventSink* pSink = NULL;
+        bool journalDue = false;
 
         {
             Guard g( m_mutex );
@@ -228,38 +237,63 @@ void LocalSession::sessionLoop()
             // too; events do not.
             while( !m_stopping && ( m_requests.empty() || m_holding )
                    && m_events.empty() ) {
-                m_cond.wait( g );
+                /*
+                 * A query asserting for minutes sends nothing a sync could
+                 * ride on, so while there is a journal the wait wakes now
+                 * and then to bring it up to date: a crash loses at most
+                 * about this much of what a running query did.
+                 */
+                if( m_journal.path.empty() ) {
+                    m_cond.wait( g );
+                } else if( !m_cond.timed_wait( g, boost::posix_time::milliseconds( 500 ) )
+                           && m_rt.getWorld()->currentGeneration()
+                                  > m_journal.syncedGeneration ) {
+                    journalDue = true;
+                    m_busy = true;   // waitUntilQuiet() waits for the write
+                    break;
+                }
             }
             if( m_stopping ) {
                 return;
             }
 
-            // Events before requests: a front end that is behind should not
-            // be made to fall further behind by new work, and delivering
-            // first keeps the queue bounded.
-            if( !m_events.empty() ) {
-                event = m_events.front();
-                m_events.pop_front();
-                pSink = m_pSink;
-                haveEvent = true;
-                // Popping is not delivering. The sink callback runs below
-                // with the lock released, so without this flag the queue
-                // reads empty while an event is still being handed to the
-                // front end -- and waitUntilQuiet() would return while the
-                // caller's sink was still being written to. That is not a
-                // theoretical gap: ThreadSanitizer reported the contract
-                // suite's recorder being read by the test thread and
-                // written by this one at the same moment.
-                m_delivering = true;
-            } else {
-                work = m_requests.front();
-                m_requests.pop_front();
-                m_busy = true;
-                haveWork = true;
+            if( !journalDue ) {
+                // Events before requests: a front end that is behind should not
+                // be made to fall further behind by new work, and delivering
+                // first keeps the queue bounded.
+                if( !m_events.empty() ) {
+                    event = m_events.front();
+                    m_events.pop_front();
+                    pSink = m_pSink;
+                    haveEvent = true;
+                    // Popping is not delivering. The sink callback runs below
+                    // with the lock released, so without this flag the queue
+                    // reads empty while an event is still being handed to the
+                    // front end -- and waitUntilQuiet() would return while the
+                    // caller's sink was still being written to. That is not a
+                    // theoretical gap: ThreadSanitizer reported the contract
+                    // suite's recorder being read by the test thread and
+                    // written by this one at the same moment.
+                    m_delivering = true;
+                } else {
+                    work = m_requests.front();
+                    m_requests.pop_front();
+                    m_busy = true;
+                    haveWork = true;
+                }
             }
         }
 
+        if( journalDue ) {
+            syncJournal();
+            Guard g( m_mutex );
+            m_busy = false;
+            m_cond.notify_all();
+            continue;
+        }
+
         if( haveEvent ) {
+            syncJournalBefore( event );
             if( pSink ) {
                 // Delivered WITHOUT the lock: a front end folding an event
                 // and issuing a request from that fold is the normal case,
@@ -456,6 +490,7 @@ Capabilities LocalSession::describe() const
     caps.realDemand = false;            // E11: solutions materialise at once
     caps.realCancel = false;            // E8: no bounded slices, no stop
     caps.images = true;                 // save, load and insert (lens G4)
+    caps.journal = true;                // IMAGE-FORMAT.md section 8
     caps.retention = true;              // solutions are copied out and kept
 
     if( m_started ) {
@@ -1547,6 +1582,26 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
     saved.modules = stats.modules;
     saved.changes = stats.changes;
     saved.bytes = text.size();
+
+    /*
+     * The image holds the world as of `generation`, so that is clean now,
+     * and the journal is the image's from here on. Anything a query did
+     * while this was written is newer, and the sync below journals it at
+     * once -- in the new place, before the old one goes, so there is no
+     * moment when neither holds it.
+     */
+    m_startupGoal = options.startupGoal;
+    m_journal.cleanGeneration = generation;
+    m_journal.recovered = false;
+    if( !m_journal.path.empty() ) {
+        const std::string previous = m_journal.onDisk ? m_journal.path : std::string();
+        saved.journalSetAside = claimJournal( journalPathFor( path ) );
+        syncJournal();
+        if( !previous.empty() && previous != m_journal.path ) {
+            std::remove( previous.c_str() );
+        }
+        saved.journal = m_journal.path;
+    }
     emit( saved );
 }
 
@@ -1631,6 +1686,24 @@ void LocalSession::doLoad( RequestId req, std::string path )
     m_rt.getWorld()->adoptFileDebugInfo( m_pDefineFileDebugInfo );
     m_moduleFileInfos.clear();
 
+    /*
+     * The old world is gone, and its journal with it: the front end asked
+     * before loading over what it held (G4.12). The new world is the
+     * image's, so nothing is journaled until it changes.
+     */
+    m_startupGoal = image.meta.startupGoal;
+    m_journal.cleanGeneration = m_rt.getWorld()->currentGeneration();
+    m_journal.recovered = false;
+    std::string journalSetAside;
+    if( !m_journal.path.empty() ) {
+        if( m_journal.onDisk ) {
+            std::remove( m_journal.path.c_str() );
+            m_journal.onDisk = false;
+        }
+        journalSetAside = claimJournal( journalPathFor( path ) );
+        syncJournal();
+    }
+
     for( size_t i = 0; i < report.warnings.size(); ++i ) {
         Diagnostic d;
         d.req = req;
@@ -1648,6 +1721,8 @@ void LocalSession::doLoad( RequestId req, std::string path )
     loaded.changes = report.changes;
     loaded.errors = report.errors;
     loaded.startupGoal = image.meta.startupGoal;
+    loaded.journal = m_journal.path;
+    loaded.journalSetAside = journalSetAside;
     if( !loaded.startupGoal.empty() ) {
         // As if typed at the prompt, with the demand lens gives a typed
         // query; the front end asks for more as it would there.
@@ -1673,6 +1748,364 @@ void LocalSession::doLoad( RequestId req, std::string path )
     if( kNoQuery != loaded.startup ) {
         doSolve( loaded.startup );
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// The journal -- IMAGE-FORMAT.md section 8, gate G4.13
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** Whether a file is at `path` and holds anything. */
+bool nonEmptyFile( const std::string& path, std::uint64_t* pBytes = NULL )
+{
+    boost::system::error_code ec;
+    const boost::uintmax_t size = boost::filesystem::file_size( path, ec );
+    if( ec ) {
+        return false;
+    }
+    if( pBytes ) { *pBytes = (std::uint64_t) size; }
+    return size > 0;
+}
+
+std::string modifiedUtc( const std::string& path )
+{
+    boost::system::error_code ec;
+    const std::time_t t = boost::filesystem::last_write_time( path, ec );
+    if( ec ) {
+        return std::string();
+    }
+    std::tm tm;
+#if defined( _WIN32 )
+    gmtime_s( &tm, &t );
+#else
+    gmtime_r( &t, &tm );
+#endif
+    char buf[32];
+    std::strftime( buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm );
+    return buf;
+}
+
+bool readWhole( const std::string& path, std::string& out )
+{
+    std::ifstream in( path.c_str(), std::ios::binary );
+    if( !in ) {
+        return false;
+    }
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    out = buf.str();
+    return true;
+}
+
+/** `<path>.declined`, replacing an older one (rename replaces, on Windows
+ *  too); "" when it could not be moved. */
+std::string setAside( const std::string& path )
+{
+    const std::string aside = path + ".declined";
+    boost::system::error_code ec;
+    boost::filesystem::rename( path, aside, ec );
+    return ec ? std::string() : aside;
+}
+
+} // namespace
+
+
+RequestId LocalSession::journal( std::string path, FoundJournal found )
+{
+    RequestId req;
+    {
+        Guard g( m_mutex );
+        req = m_nextRequest++;
+    }
+    emit( Started{ req } );
+    if( found == FoundJournal::Recover ) {
+        /* It replaces the world: a synchronisation point, as `load` is. */
+        post( [this, req, path]() {
+            {
+                Guard g( m_mutex );
+                m_holding = true;
+            }
+            submitBarrier( [this, req, path]( boost::shared_ptr<vault::unify::Job> ) {
+                Guard g( m_mutex );
+                m_holding = false;
+                m_requests.push_front( [this, req, path]() { doRecover( req, path ); } );
+                m_cond.notify_all();
+            } );
+        } );
+    } else {
+        post( [this, req, path, found]() { doJournal( req, path, found ); } );
+    }
+    return req;
+}
+
+
+std::string LocalSession::claimJournal( const std::string& next )
+{
+    std::string aside;
+    const bool ours = m_journal.onDisk && next == m_journal.path;
+    if( !ours ) {
+        if( nonEmptyFile( next ) ) {
+            aside = setAside( next );
+        }
+        m_journal.onDisk = false;
+        m_journal.written.clear();
+    }
+    m_journal.path = next;
+    return aside;
+}
+
+
+void LocalSession::doJournal( RequestId req, std::string path, FoundJournal found )
+{
+    if( path.empty() ) {
+        /* Stopped; the file, if any, is left as it is. */
+        m_journal.path.clear();
+        m_journal.onDisk = false;
+        m_journal.written.clear();
+        emit( Journaling{ req, std::string(), std::string() } );
+        return;
+    }
+
+    const bool ours = m_journal.onDisk && path == m_journal.path;
+    std::uint64_t bytes = 0;
+    if( !ours && nonEmptyFile( path, &bytes ) && found == FoundJournal::Ask ) {
+        /*
+         * A session that ended without saving. Nothing is touched -- not
+         * the file, not this session's own journal -- until the front end
+         * has asked its user. Reading it here lets the question say what
+         * a recovery would bring back.
+         */
+        JournalFound f;
+        f.req = req;
+        f.path = path;
+        f.bytes = bytes;
+        f.modified = modifiedUtc( path );
+        std::string text;
+        vault::unify::Image image;
+        if( !readWhole( path, text ) ) {
+            f.why = "it cannot be opened";
+        } else if( vault::unify::readJournal( text, image, f.droppedBytes, f.why ) ) {
+            f.readable = true;
+            f.modules = (std::uint32_t) image.modules.size();
+            f.changes = (std::uint32_t) image.changes.size();
+        }
+        emit( f );
+        return;
+    }
+
+    const std::string previous = m_journal.onDisk ? m_journal.path : std::string();
+    const std::string aside = claimJournal( path );
+    m_journal.failure.clear();
+    syncJournal();
+    if( !previous.empty() && previous != m_journal.path ) {
+        std::remove( previous.c_str() );
+    }
+    emit( Journaling{ req, path, aside } );
+}
+
+
+void LocalSession::doRecover( RequestId req, std::string path )
+{
+    std::string bytes;
+    if( !readWhole( path, bytes ) || bytes.empty() ) {
+        emit( Failed{ req, "cannot recover " + path + ": there is no journal there", false } );
+        return;
+    }
+    std::string why;
+    std::uint64_t dropped = 0;
+    vault::unify::Image image;
+    if( !vault::unify::readJournal( bytes, image, dropped, why ) ) {
+        emit( Failed{ req, "cannot recover " + path + ": " + why, false } );
+        return;
+    }
+
+    {
+        Guard g( m_mutex );
+        m_currentRequest = req;
+    }
+    vault::unify::ReplayReport report;
+    const bool replayed = vault::unify::replayImage( m_rt, image, report, why );
+    {
+        Guard g( m_mutex );
+        m_currentRequest = kNoRequest;
+    }
+    if( !replayed ) {
+        emit( Failed{ req, "cannot recover " + path + ": " + why, false } );
+        return;
+    }
+
+    m_pDefineFileDebugInfo = new vault::unify::FileDebugInfo( kSessionFileUri );
+    m_rt.getWorld()->adoptFileDebugInfo( m_pDefineFileDebugInfo );
+    m_moduleFileInfos.clear();
+
+    /*
+     * The journal is this session's now, and the world it holds is saved
+     * nowhere else: it stays until a save, and is rewritten whole at the
+     * first change, from the world rather than from the file.
+     */
+    const std::string previous = m_journal.onDisk ? m_journal.path : std::string();
+    m_startupGoal = image.meta.startupGoal;
+    m_journal.path = path;
+    m_journal.onDisk = true;
+    m_journal.written.clear();
+    m_journal.recovered = true;
+    m_journal.cleanGeneration = m_rt.getWorld()->currentGeneration();
+    m_journal.syncedGeneration = m_journal.cleanGeneration;
+    m_journal.failure.clear();
+    if( !previous.empty() && previous != path ) {
+        std::remove( previous.c_str() );
+    }
+
+    for( size_t i = 0; i < report.warnings.size(); ++i ) {
+        Diagnostic d;
+        d.req = req;
+        d.sev = Severity::Warning;
+        d.file = path;
+        d.message = report.warnings[i];
+        emit( d );
+    }
+
+    Loaded loaded;
+    loaded.req = req;
+    loaded.generation = m_rt.getWorld()->currentGeneration();
+    loaded.modules = report.modules;
+    loaded.changes = report.changes;
+    loaded.errors = report.errors;
+    loaded.startupGoal = image.meta.startupGoal;
+    loaded.recovered = true;
+    loaded.droppedBytes = dropped;
+    loaded.journal = path;
+    emit( loaded );
+
+    std::vector<vault::unify::CatalogueEntry> after;
+    m_rt.getWorld()->copyCatalogue( after );
+    WorldChanged changed;
+    changed.generation = m_rt.getWorld()->currentGeneration();
+    changed.predicateCount = (std::uint32_t) after.size();
+    for( size_t i = 0; i < after.size(); ++i ) {
+        changed.clauseCount += after[i].clauseCount;
+    }
+    emit( changed );
+}
+
+
+void LocalSession::syncJournalBefore( const Event& event )
+{
+    if( m_journal.path.empty() ) {
+        return;
+    }
+    if( event.header.worldGeneration <= m_journal.syncedGeneration ) {
+        /* Every move of the journal syncs at once; only a change can be owed. */
+        return;
+    }
+    /*
+     * The promise is that no event reaches the front end before the
+     * journal holds the world as of that event -- so a user who saw a
+     * change happen will find it after a crash. A query asserting ten
+     * thousand facts sends ten thousand solutions, though, and syncing
+     * before each would render the world ten thousand times. Those two
+     * kinds wait for the timer or the next event of any other kind, which
+     * the query's own end always is.
+     */
+    if( std::get_if<Solution>( &event.body ) || std::get_if<Output>( &event.body ) ) {
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        if( now - m_journal.lastSync < std::chrono::milliseconds( 250 ) ) {
+            return;
+        }
+    }
+    syncJournal();
+}
+
+
+void LocalSession::syncJournal()
+{
+    JournalState& j = m_journal;
+    if( j.path.empty() ) {
+        return;
+    }
+    j.lastSync = std::chrono::steady_clock::now();
+    vault::unify::World* pWorld = m_rt.getWorld().get();
+
+    if( !j.recovered && pWorld->currentGeneration() <= j.cleanGeneration ) {
+        /* As saved or loaded: nothing to recover, so no journal. */
+        if( j.onDisk ) {
+            std::remove( j.path.c_str() );
+            j.onDisk = false;
+        }
+        j.written.clear();
+        j.syncedGeneration = pWorld->currentGeneration();
+        return;
+    }
+
+    std::vector<vault::unify::ChangeEntry> log;
+    uint64_t generation = 0;
+    pWorld->snapshotChangeLog( log, generation );
+    if( j.onDisk && generation <= j.syncedGeneration ) {
+        return;
+    }
+
+    const Capabilities caps = describe();
+    vault::unify::ImageMeta meta;
+    meta.engine = caps.coreName + " " + caps.coreVersion;
+    meta.startupGoal = m_startupGoal;
+
+    std::string why;
+    const std::string end( vault::unify::kImageEnd );
+    auto render = [&]( Gen header, const std::string& created, std::string& out ) {
+        meta.created = created;
+        if( !vault::unify::renderImage( log, header, meta, out, why ) ) {
+            return false;
+        }
+        if( out.size() >= end.size() ) {
+            out.erase( out.size() - end.size() );
+        }
+        return true;
+    };
+
+    /*
+     * Rendered whole each time and compared with what was written: when
+     * the new text only adds to the old -- the common case, a change after
+     * changes -- the addition is appended; otherwise (a module added before
+     * the first change, an import's other spelling, the first write) it is
+     * written whole, by rename. Either way what is on disk is the world as
+     * an image, which is why recovering it is a `load`.
+     */
+    std::string text;
+    bool ok = false;
+    if( j.onDisk && !j.written.empty()
+        && render( j.headerGeneration, j.created, text )
+        && text.compare( 0, j.written.size(), j.written ) == 0 ) {
+        ok = text.size() == j.written.size()
+          || vault::unify::appendFileDurably( j.path, text.substr( j.written.size() ), why );
+    }
+    if( !ok ) {
+        const std::string created = utcNow();
+        if( render( generation, created, text )
+            && vault::unify::writeFileReplacing( j.path, text, why ) ) {
+            j.headerGeneration = generation;
+            j.created = created;
+            ok = true;
+        }
+    }
+
+    if( !ok ) {
+        /* A text still being parsed renders nothing; the next sync will. */
+        if( why != "a text is still being parsed" && why != j.failure ) {
+            j.failure = why;
+            Diagnostic d;
+            d.sev = Severity::Warning;
+            d.file = j.path;
+            d.message = "the journal cannot be written: " + why;
+            emit( d );
+        }
+        return;
+    }
+    j.failure.clear();
+    j.written = text;
+    j.onDisk = true;
+    j.syncedGeneration = generation;
 }
 
 

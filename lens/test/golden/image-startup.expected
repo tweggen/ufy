@@ -16,13 +16,13 @@
 ┌ Image ─────────────────────────────────────────────────────────────────┐│                                            │
 │image     loaded from a.ufyimg                                          ││                                            │
 │state     unchanged since loaded                                        ││                                            │
+│journal   off · a crash loses what is unsaved                           ││                                            │
 │startup   colour( $x )                                                  ││                                            │
 │insert    ◂ replace ▸                                                   ││                                            │
 │world     1 predicate, 1 clause                                         ││                                            │
 │last      loaded a.ufyimg: 0 modules, 1 change                          ││                                            │
 │                                                                        ││                                            │
 │modules   (none: nothing was read from a file)                          ││                                            │
-│                                                                        ││                                            │
 │                                                                        ││                                            │
 │                                                                        ││                                            │
 │                                                                        ││                                            │

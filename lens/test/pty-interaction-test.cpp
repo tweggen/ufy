@@ -327,6 +327,18 @@ public:
         return false;
     }
 
+    /** Kill the child as a crash would: SIGKILL, no chance to clean up. */
+    bool killHard( int& out_status )
+    {
+        if( m_child <= 0 ) {
+            return false;
+        }
+        ::kill( m_child, SIGKILL );
+        const pid_t done = ::waitpid( m_child, &out_status, 0 );
+        m_child = -1;
+        return done > 0;
+    }
+
     const std::string& text() const { return m_text; }
     bool eof() const { return m_eof; }
 
@@ -581,6 +593,99 @@ int main( int argc, char** argv )
         int status = 0;
         UT_CHECK( repl.waitExit( 10000, status ) );
         removeTemporaryHome( home );
+    } );
+
+    // -- G4.13: killed, restarted, recovered ---------------------------------
+
+    registry.add( "G4.13 lens SIGKILLed mid-session comes back with the world it showed", []() {
+        const std::string home = makeTemporaryHome();
+        const std::string image = home + "/w.ufyimg";
+        const std::string journal = home + "/w.ufyjournal";
+        const std::vector<std::string> args = { "--no-welcome", "--layout", "run", image };
+        /* Removed however the case ends: a failed check throws. */
+        struct Cleanup {
+            std::string home, image, journal;
+            ~Cleanup()
+            {
+                ::unlink( image.c_str() );
+                ::unlink( journal.c_str() );
+                removeTemporaryHome( home );
+            }
+        } cleanup{ home, image, journal };
+
+        {
+            LensOnPty lens( 120, 40, g_lensBinary, args, home );
+            UT_CHECK_MSG( lens.waitFor( "it cannot be opened", 10000 ),
+                          "lens did not start on the new image:\n" << tail( lens.text() ) );
+
+            /* Each line, and what the screen says it did, before the next. */
+            const std::pair<const char*, const char*> steps[] = {
+                { "colour( red );\r", "-- defined colour/1" },
+                { "assert( colour( blue ) )\r", "-- 1 solution" },
+                { "colour( green );\r", "-- defined colour/1" },
+                { "retract( colour( red ) )\r", "-- 1 solution" },
+            };
+            for( const auto& step : steps ) {
+                lens.drainFor( 100 );
+                lens.clear();
+                lens.send( step.first );
+                UT_CHECK_MSG( lens.waitFor( step.second, 10000 ),
+                              step.first << " never showed " << step.second << ":\n"
+                                         << tail( lens.text() ) );
+            }
+
+            /* Seen on screen; now the crash, with nothing saved. */
+            int status = 0;
+            UT_CHECK( lens.killHard( status ) );
+            UT_CHECK_MSG( WIFSIGNALED( status ) && WTERMSIG( status ) == SIGKILL, status );
+        }
+        UT_CHECK_MSG( !readFile( journal ).empty(), "no journal at " << journal );
+        UT_CHECK_MSG( readFile( image ).empty(), "nothing was saved, yet " << image << " exists" );
+
+        {
+            LensOnPty lens( 120, 40, g_lensBinary, args, home );
+            UT_CHECK_MSG( lens.waitFor( "Recover the session that ended without saving?", 10000 ),
+                          "lens did not offer the journal:\n" << tail( lens.text() ) );
+            lens.drainFor( 100 );
+            lens.clear();
+            lens.send( "y" );
+            UT_CHECK_MSG( lens.waitFor( "-- recovered", 10000 ),
+                          "not recovered:\n" << tail( lens.text() ) );
+
+            lens.drainFor( 100 );
+            lens.clear();
+            lens.send( "colour( $c )\r" );
+            UT_CHECK_MSG( lens.waitFor( "-- 2 solutions", 10000 ),
+                          "the recovered world answered otherwise:\n" << tail( lens.text() ) );
+            /* Which two: a terminal is sent only the cells that changed, so
+             * each fact is asked on its own and its count read. */
+            const std::pair<const char*, const char*> asks[] = {
+                { "colour( blue )\r", "-- 1 solution" },
+                { "colour( green )\r", "-- 1 solution" },
+                { "colour( red )\r", "-- no solutions" },
+            };
+            for( const auto& ask : asks ) {
+                lens.drainFor( 100 );
+                lens.clear();
+                lens.send( ask.first );
+                UT_CHECK_MSG( lens.waitFor( ask.second, 10000 ),
+                              ask.first << " did not answer " << ask.second << ":\n"
+                                        << tail( lens.text() ) );
+            }
+
+            /* Saved, as F2 offers: to the image lens was started with. */
+            lens.clear();
+            lens.send( "\x1BOQ" );
+            UT_CHECK_MSG( lens.waitFor( "Save image to:", 5000 ), tail( lens.text() ) );
+            lens.send( "\r" );
+            UT_CHECK_MSG( lens.waitFor( "-- saved", 10000 ), tail( lens.text() ) );
+            lens.send( kQuit );
+            int status = 0;
+            UT_CHECK( lens.waitExit( 10000, status ) );
+        }
+        UT_CHECK( !readFile( image ).empty() );
+        UT_CHECK_MSG( readFile( journal ).empty(), "the journal outlived the save" );
+
     } );
 
     return registry.run( "lens on a real pseudo-terminal" ) == 0 ? 0 : 1;

@@ -204,6 +204,7 @@ public:
     us::RequestId save  ( std::string path, us::SaveOptions options ) override;
     us::RequestId load  ( std::string path ) override;
     us::RequestId insert( std::string path, us::OverwritePolicy policy ) override;
+    us::RequestId journal( std::string path, us::FoundJournal found ) override;
 
     us::RequestId debug( us::DebugCommand command ) override;
 
