@@ -888,7 +888,7 @@ void Model::foldResults( const us::Event& event )
 
     if( const us::Failed* failed = std::get_if<us::Failed>( &event.body ) ) {
         /*
-         * A refused define (the Fail policy needs engine item E12) answers
+         * A refused define (define does not take the Fail policy) answers
          * with Failed, which carries a request id this model never sees --
          * so a Failed while a redefinition is outstanding is taken to be
          * its answer. The transcript shows the reason either way.

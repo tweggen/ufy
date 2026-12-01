@@ -194,3 +194,22 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-image-load COMMAND unify-engine-image-load)
 set_tests_properties(unify-engine-image-load PROPERTIES TIMEOUT 300)
+
+# Lens gate G4, step 5 -- `insert` on engine item E12's staged parse: all
+# or nothing, a query refused, and atomic against running queries.
+add_executable(unify-engine-insert
+    "${CMAKE_CURRENT_SOURCE_DIR}/insert-test.cpp"
+)
+set_target_properties(unify-engine-insert PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-insert PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-insert PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-insert PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-insert COMMAND unify-engine-insert)
+set_tests_properties(unify-engine-insert PROPERTIES TIMEOUT 300)

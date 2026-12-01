@@ -507,7 +507,8 @@ not be filed under Phase 4 tooling.
       clauses of every predicate the text defined, or take the new ones
       back if it did not parse -- and `undefine` on the first. Not atomic
       against a query STARTING between the append and the retirement; a
-      query already running keeps its view. Closing that window is E12, as
+      query already running keeps its view. Closing that window is E12 (done
+      for `insert`, 2026-11-30), as
       is the `Fail` policy, which is still refused. Found on the way: a
       define with an error after some good clauses changed the world
       without a `WorldChanged`, because the event was sent only for a clean
@@ -575,12 +576,34 @@ not be filed under Phase 4 tooling.
       `unify-engine-image-load`, which includes
       `save(load(save(w))) == save(w)` and a 200-run property over the
       parser/worker race; every guard was mutated.
-- [ ] **E11, E12, E15** — not started. (E6, E9 and E13 are above.) (E7 is above,
+- [x] **E12 — Staged parse and commit.** *(2026-11-30.)* While a
+      `Staging` is begun on a World, everything a parse on that thread
+      would do to the world is recorded in it instead:
+      - each clause, desugared ones included;
+      - each text opened and closed, imports nested;
+      - an import's claim on the once-registry, and its aliases;
+      - the debug info its terms get.
+
+      Thread-local, so a query asserting on the worker meanwhile is not
+      staged. A query the staged text holds is counted and never started.
+      `World::commitStaging()` applies it all under the clause-db lock at
+      ONE generation, stamped on every appended clause and on every
+      retirement a replacement makes, and published last. A query sees
+      the whole of it or none of it, which closes E3's window for
+      `insert`; `define` still appends as it parses, because a define runs
+      its queries. `World::discardStaging()` frees the clauses and leaves
+      the world as a reader sees it. `LocalSession::insert` is built on
+      it: Append, ReplacePredicates and, at last, Fail. Tested by
+      `unify-engine-insert`, including a property in which 12,000
+      findall snapshots taken while files replace each other each see one
+      whole definition. Smaller than the lens plan feared: the parse
+      target needed no parameter, only the World's few writing methods a
+      check for a staging begun on this thread.
+- [ ] **E11, E15** — not started. (E6, E9, E12 and E13 are above.) (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through
       E7's grounded clones (lens G5.2 runs on it); whether anything is
-      left of E15 is a decision still to take. E12 (staged parse and
-      commit) is the one the lens plan calls out as larger than it looks.
+      left of E15 is a decision still to take.
       *(2026-11-28, found by lens G3.7's bench: a query run and released
       through `LocalSession` leaves about 0.3–0.5 KB resident that is never
       given back, with no definition changed. Not the session's query map

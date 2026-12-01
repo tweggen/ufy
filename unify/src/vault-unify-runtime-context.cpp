@@ -367,12 +367,22 @@ int RuntimeContext::parseExecuteSegment(
                 // ownership).
                 jobSolve->adoptGoal( pGoal );
                 jobSolve->onFinished( onFinished );
-                if( getWorld()->replayHooks() ) {
+                Staging* pStaging = getWorld()->staging();
+                if( getWorld()->replayHooks() || pStaging ) {
                     // Engine item E13: a replay runs no query. What this
                     // one did is in the image already; built all the same,
                     // because building its goal made the clauses its
                     // desugaring needs, and those are this text's clauses
                     // the image counts. Never started, it is just freed.
+                    // Engine item E12: nor does a staged parse, whose text
+                    // may yet be thrown away -- and what a query did could
+                    // not be. It is counted, for the caller to refuse.
+                    if( pStaging ) {
+                        Staging::Query query;
+                        query.file = pFileDebugInfo ? pFileDebugInfo->getFileUri() : std::string();
+                        query.line = lastStartLine;
+                        pStaging->queries.push_back( query );
+                    }
                     boost::shared_ptr<vault::unify::Job> spUnrun( jobSolve );
                     clauseContext.reset();
                 } else {

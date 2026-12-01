@@ -455,7 +455,7 @@ Capabilities LocalSession::describe() const
     caps.structuredSolutions = true;    // E7.3: bindings arrive as term trees
     caps.realDemand = false;            // E11: solutions materialise at once
     caps.realCancel = false;            // E8: no bounded slices, no stop
-    caps.images = false;                // E5/E6/E9/E12/E13
+    caps.images = true;                 // save, load and insert (lens G4)
     caps.retention = true;              // solutions are copied out and kept
 
     if( m_started ) {
@@ -739,12 +739,13 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
 {
     if( OverwritePolicy::Fail == policy ) {
         // "Refuse if anything the text defines exists" has to know what the
-        // text defines BEFORE any of it is committed, and this engine's
-        // parser appends as it parses. That is engine item E12 (staged
-        // parse and commit). Refusing is the only honest answer meanwhile.
+        // text defines BEFORE any of it is committed. `insert` stages its
+        // parse for that (engine item E12); a define cannot, because it runs
+        // the queries its text holds as it parses, and those cannot be
+        // taken back if the define then refused.
         emit( Failed{ req,
-            "the Fail overwrite policy needs engine item E12 (staged parse)",
-            false } );
+            "define does not take the Fail policy, because it runs a text's queries "
+            "as it parses; insert takes it", false } );
         return;
     }
 
@@ -848,14 +849,26 @@ void LocalSession::doDefine( RequestId req, std::string text, Origin origin,
 
     m_rt.getWorld()->endText( textId, (uint32_t) errorCount );
 
+    reportDefinition( req, origin.module, before, replacedKeys, (std::uint32_t) errorCount,
+                      (std::uint32_t) queriesRun, generationBefore );
+}
+
+
+void LocalSession::reportDefinition(
+        RequestId req, ModuleId module,
+        const std::vector<vault::unify::CatalogueEntry>& before,
+        const std::set<std::pair<std::string, int> >& replacedKeys,
+        std::uint32_t errorCount, std::uint32_t queriesRun,
+        std::uint64_t generationBefore )
+{
     std::vector<vault::unify::CatalogueEntry> after;
     m_rt.getWorld()->copyCatalogue( after );
 
     Defined defined;
     defined.req = req;
-    defined.module = origin.module;
-    defined.errorCount = (std::uint32_t) errorCount;
-    defined.queriesRun = (std::uint32_t) queriesRun;
+    defined.module = module;
+    defined.errorCount = errorCount;
+    defined.queriesRun = queriesRun;
 
     // Diff the catalogue rather than asking the parser what it did: the
     // parser reports a count, and a clause it desugars produces predicates
@@ -1663,7 +1676,7 @@ void LocalSession::doLoad( RequestId req, std::string path )
 }
 
 
-RequestId LocalSession::insert( std::string, OverwritePolicy )
+RequestId LocalSession::insert( std::string path, OverwritePolicy policy )
 {
     RequestId req;
     {
@@ -1671,8 +1684,126 @@ RequestId LocalSession::insert( std::string, OverwritePolicy )
         req = m_nextRequest++;
     }
     emit( Started{ req } );
-    emit( Failed{ req, "insert needs engine item E12 (staged parse)", false } );
+    post( [this, req, path, policy]() { doInsert( req, path, policy ); } );
     return req;
+}
+
+
+namespace {
+
+/** Line `n` (1-based) of `text`, for a Diagnostic's source line. */
+std::string lineOf( const std::string& text, int n )
+{
+    std::string::size_type from = 0;
+    for( int i = 1; i < n && from != std::string::npos; ++i ) {
+        from = text.find( '\n', from );
+        if( from != std::string::npos ) { ++from; }
+    }
+    if( from == std::string::npos || from >= text.size() ) {
+        return std::string();
+    }
+    const std::string::size_type to = text.find( '\n', from );
+    return text.substr( from, to == std::string::npos ? std::string::npos : to - from );
+}
+
+} // namespace
+
+
+void LocalSession::doInsert( RequestId req, std::string path, OverwritePolicy policy )
+{
+    /*
+     * IMAGE-FORMAT.md section 5.1, gates G4.6-G4.8: all or nothing. The file
+     * -- and every file it imports -- is parsed STAGED (engine item E12):
+     * nothing reaches the world until the whole of it has parsed cleanly,
+     * and then all of it does, at one generation, so a query running
+     * meanwhile sees the old definitions or the new, never both or neither.
+     * A text with an error, a query (whose effects could not be taken back
+     * with it), or under Fail a predicate that already exists, inserts
+     * nothing: Diagnostics say why, and Defined says nothing was added.
+     */
+    std::string text;
+    {
+        std::ifstream in( path.c_str(), std::ios::binary );
+        if( !in ) {
+            emit( Failed{ req, "cannot insert " + path + ": it cannot be opened", false } );
+            return;
+        }
+        std::ostringstream buf;
+        buf << in.rdbuf();
+        text = buf.str();
+    }
+
+    vault::unify::WorldPtr spWorld = m_rt.getWorld();
+    const uint64_t generationBefore = spWorld->currentGeneration();
+    std::vector<vault::unify::CatalogueEntry> before;
+    spWorld->copyCatalogue( before );
+
+    const bool replacing = OverwritePolicy::ReplacePredicates == policy;
+    boost::shared_ptr<const std::string> spText( new std::string( text ) );
+
+    vault::unify::Staging staging( spWorld.get() );
+    {
+        Guard g( m_mutex );
+        m_currentRequest = req;
+    }
+    spWorld->beginStaging( staging );
+    vault::unify::FileDebugInfo* pInfo = new vault::unify::FileDebugInfo( path );
+    spWorld->adoptFileDebugInfo( pInfo );
+    const uint32_t textId = spWorld->beginText(
+        true, path, spText,
+        replacing ? vault::unify::ChangeEntry::REPLACE_PREDICATES
+                  : vault::unify::ChangeEntry::APPEND );
+    std::uint32_t errors = (std::uint32_t) m_rt.parseExecuteSegment(
+        spText->begin(), spText->end(),
+        []( boost::shared_ptr<vault::unify::Job> ) {},
+        pInfo, vault::unify::ClauseOrigin::MODULE );
+    spWorld->endText( textId, errors );
+    spWorld->endStaging();
+    {
+        Guard g( m_mutex );
+        m_currentRequest = kNoRequest;
+    }
+
+    for( size_t i = 0; i < staging.queries.size(); ++i ) {
+        const vault::unify::Staging::Query& query = staging.queries[i];
+        Diagnostic d;
+        d.req = req;
+        d.sev = Severity::Error;
+        d.file = query.file;
+        d.line = (std::uint32_t) query.line;
+        d.message = "insert does not run a query, and nothing was inserted: what a "
+                    "query does cannot be taken back if the insert is. "
+                    "`define` runs a text's queries.";
+        if( query.file == path ) {
+            d.sourceLine = lineOf( text, query.line );
+        }
+        emit( d );
+        ++errors;
+    }
+
+    std::set<std::pair<std::string, int> > replacedKeys;
+    if( 0 == errors ) {
+        std::set<std::pair<std::string, int> > conflicts;
+        if( !spWorld->commitStaging( staging, replacing, OverwritePolicy::Fail == policy,
+                                     replacedKeys, conflicts ) ) {
+            for( std::set<std::pair<std::string, int> >::const_iterator it = conflicts.begin();
+                 it != conflicts.end(); ++it ) {
+                Diagnostic d;
+                d.req = req;
+                d.sev = Severity::Error;
+                d.file = path;
+                d.message = it->first + "/" + std::to_string( it->second )
+                          + " is already defined, and the Fail policy inserts nothing then";
+                emit( d );
+                ++errors;
+            }
+        }
+    }
+    if( 0 != errors ) {
+        spWorld->discardStaging( staging );
+    }
+
+    reportDefinition( req, kNoModule, before, replacedKeys, errors, 0, generationBefore );
 }
 
 

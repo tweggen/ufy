@@ -18,6 +18,7 @@
 
 #include <vault-unify-clause-builtin.hpp>
 #include <vault-unify-debug.hpp>
+#include "vault-unify-clause-standard.hpp"
 
 #include <set>
 
@@ -158,6 +159,12 @@ void World::setTermDebugInfo( const AbstractTerm* pTerm, TermDebugInfo* pTermDeb
     // LOCK ORDER: ExecutionState::appendClause() calls this while already
     // holding clauseDbMutex(), so m_mutexDebugInfos is always taken SECOND
     // and must never be held while taking the clause-db lock.
+    // Engine item E12: a staged parse's debug info waits with its clauses.
+    if( Staging* pStaging = staging() ) {
+        pStaging->debugInfos[pTerm] = pTermDebugInfo;
+        return;
+    }
+
     Guard g( m_mutexDebugInfos );
 
     /*
@@ -181,6 +188,14 @@ TermDebugInfo* World::getTermDebugInfo( const AbstractTerm* pTerm )
     // a std::map lookup concurrent with a std::map insert is undefined
     // behaviour outright, not a benign word-sized race, and this lookup is
     // reachable from the debugger's thread while the parser is inserting.
+    if( Staging* pStaging = staging() ) {
+        std::map<const AbstractTerm*, TermDebugInfo*>::const_iterator itStaged
+            = pStaging->debugInfos.find( pTerm );
+        if( itStaged != pStaging->debugInfos.end() ) {
+            return itStaged->second;
+        }
+    }
+
     Guard g( m_mutexDebugInfos );
 
     TermDebugMap::iterator it = m_mapDebugInfos.find( pTerm );
@@ -403,7 +418,7 @@ size_t World::retirePredicate( const std::string& strName, int nArity,
 
 
 size_t World::retirePredicateLocked( const std::string& strName, int nArity,
-                                     size_t beforeIndex )
+                                     size_t beforeIndex, uint64_t generation )
 {
     ExecutionState* pRoot = getRootState();
     const size_t nEnd = std::min( beforeIndex, pRoot->m_clauseStore.size() );
@@ -429,7 +444,7 @@ size_t World::retirePredicateLocked( const std::string& strName, int nArity,
         return 0;
     }
 
-    const uint64_t gen = bumpGeneration();
+    const uint64_t gen = generation ? generation : bumpGeneration();
     for( size_t i = 0; i < lsVictims.size(); ++i ) {
         lsVictims[i]->retire( gen );
         catalogueRetire( lsVictims[i] );
@@ -493,6 +508,17 @@ uint32_t World::beginText( bool moduleText, const std::string& uri,
                            ChangeEntry::Policy policy,
                            const std::string& canonicalKey )
 {
+    if( Staging* pStaging = staging() ) {
+        Staging::Event e;
+        e.kind = Staging::Event::OPEN;
+        e.moduleText = moduleText;
+        e.uri = uri;
+        e.text = text;
+        e.policy = policy;
+        e.key = canonicalKey;
+        pStaging->events.push_back( e );
+        return (uint32_t) pStaging->events.size();
+    }
     Guard g( clauseDbMutex() );
     return m_changeLog.openText( moduleText, uri, text, policy,
                                  currentGeneration(), canonicalKey );
@@ -501,6 +527,13 @@ uint32_t World::beginText( bool moduleText, const std::string& uri,
 
 void World::endText( uint32_t id, uint32_t errors )
 {
+    if( Staging* pStaging = staging() ) {
+        Staging::Event e;
+        e.kind = Staging::Event::CLOSE;
+        e.errors = errors;
+        pStaging->events.push_back( e );
+        return;
+    }
     Guard g( clauseDbMutex() );
     m_changeLog.closeText( id, errors );
 }
@@ -509,6 +542,14 @@ void World::endText( uint32_t id, uint32_t errors )
 void World::noteImportAlias( const std::string& canonicalKey,
                              const std::string& resolvedPath )
 {
+    if( Staging* pStaging = staging() ) {
+        Staging::Event e;
+        e.kind = Staging::Event::ALIAS;
+        e.key = canonicalKey;
+        e.path = resolvedPath;
+        pStaging->events.push_back( e );
+        return;
+    }
     Guard g( clauseDbMutex() );
     m_changeLog.noteImportAlias( canonicalKey, resolvedPath );
 }
@@ -594,7 +635,191 @@ void World::replacePredicatesSince( size_t boundary,
 
 bool World::claimImport( const std::string& key )
 {
+    if( Staging* pStaging = staging() ) {
+        return !m_importedFiles.count( key ) && pStaging->claims.insert( key ).second;
+    }
     return m_importedFiles.insert( key ).second;
+}
+
+
+void World::adoptFileDebugInfo( FileDebugInfo* pFileDebugInfo )
+{
+    // Not staged: a staged parse's file is the world's to free either way,
+    // and owning it changes nothing a reader of the world can see.
+    m_lsOwnedFileDebugInfos.push_back( pFileDebugInfo );
+}
+
+
+// ---------------------------------------------------------------------------
+// Engine item E12: staged parse and commit
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/**
+ * The staging this thread has begun, if any. Thread-local, so no other
+ * thread -- a query asserting on the worker, the debugger reading debug
+ * info -- ever sees it, and nothing needs a lock to read it.
+ */
+thread_local Staging* t_pStaging = NULL;
+
+} // namespace
+
+
+void World::beginStaging( Staging& staging )
+{
+    t_pStaging = &staging;
+}
+
+
+void World::endStaging()
+{
+    t_pStaging = NULL;
+}
+
+
+Staging* World::staging() const
+{
+    return ( t_pStaging && t_pStaging->world() == this ) ? t_pStaging : NULL;
+}
+
+
+bool World::commitStaging( Staging& s, bool replace, bool failIfDefined,
+                           std::set<std::pair<std::string, int> >& out_replaced,
+                           std::set<std::pair<std::string, int> >& out_conflicts )
+{
+    Guard g( clauseDbMutex() );
+
+    std::set<std::pair<std::string, int> > defined;
+    for( size_t i = 0; i < s.events.size(); ++i ) {
+        const Staging::Event& e = s.events[i];
+        // A desugared clause's name is unique to it, so it never replaces
+        // or clashes with anything; and a staged parse asserts nothing.
+        if( e.kind == Staging::Event::CLAUSE && e.pClause->leftHandTerm() ) {
+            defined.insert( std::make_pair( e.pClause->leftHandTerm()->getName().value(),
+                                            e.pClause->leftHandTerm()->getArity() ) );
+        }
+    }
+
+    if( failIfDefined ) {
+        std::map<PredicateKey, CatalogueEntry>::const_iterator it;
+        for( it = m_mapCatalogue.begin(); it != m_mapCatalogue.end(); ++it ) {
+            if( it->second.clauseCount > 0
+                && defined.count( std::make_pair( it->first.name, it->first.arity ) ) ) {
+                out_conflicts.insert( std::make_pair( it->first.name, it->first.arity ) );
+            }
+        }
+        if( !out_conflicts.empty() ) {
+            return false;
+        }
+    }
+
+    /*
+     * One generation for all of it, published LAST. Every clause is stamped
+     * with it and every retirement too, but the world's own counter moves
+     * to it only once the last of them is in place: a query that starts
+     * meanwhile snapshots the generation before, and sees none of this --
+     * the new clauses are too new for it, the retired ones not yet retired.
+     */
+    const uint64_t generation = currentGeneration() + 1;
+    ExecutionState* pRoot = getRootState();
+    const size_t boundary = pRoot->m_clauseStore.size();
+    std::vector<uint32_t> open;
+    for( size_t i = 0; i < s.events.size(); ++i ) {
+        Staging::Event& e = s.events[i];
+        switch( e.kind ) {
+        case Staging::Event::OPEN:
+            open.push_back( m_changeLog.openText( e.moduleText, e.uri, e.text, e.policy,
+                                                  generation, e.key ) );
+            break;
+        case Staging::Event::CLAUSE:
+            pRoot->appendClauseLocked( this, e.pClause, e.origin, generation );
+            e.pClause = NULL;
+            break;
+        case Staging::Event::CLOSE:
+            if( !open.empty() ) {
+                m_changeLog.closeText( open.back(), e.errors );
+                open.pop_back();
+            }
+            break;
+        case Staging::Event::ALIAS:
+            m_changeLog.noteImportAlias( e.key, e.path );
+            break;
+        }
+    }
+    if( replace ) {
+        for( std::set<std::pair<std::string, int> >::const_iterator it = defined.begin();
+             it != defined.end(); ++it ) {
+            if( retirePredicateLocked( it->first, it->second, boundary, generation ) > 0 ) {
+                out_replaced.insert( *it );
+            }
+        }
+    }
+    m_importedFiles.insert( s.claims.begin(), s.claims.end() );
+    {
+        Guard gDebug( m_mutexDebugInfos );
+        for( std::map<const AbstractTerm*, TermDebugInfo*>::const_iterator it = s.debugInfos.begin();
+             it != s.debugInfos.end(); ++it ) {
+            TermDebugMap::iterator itOld = m_mapDebugInfos.find( it->first );
+            if( itOld != m_mapDebugInfos.end() && itOld->second && itOld->second != it->second ) {
+                m_lsRetiredDebugInfos.push_back( itOld->second );
+            }
+            m_mapDebugInfos[ it->first ] = it->second;
+        }
+    }
+    m_mutationGeneration.store( generation );
+
+    s.events.clear();
+    s.queries.clear();
+    s.claims.clear();
+    s.debugInfos.clear();
+    return true;
+}
+
+
+void World::discardStaging( Staging& s )
+{
+    // The clauses' terms, each once: a tree may be shared within a clause.
+    std::set<const AbstractTerm*> terms;
+    for( size_t i = 0; i < s.events.size(); ++i ) {
+        const Staging::Event& e = s.events[i];
+        if( e.kind != Staging::Event::CLAUSE || !e.pClause ) {
+            continue;
+        }
+        collectTermTree( e.pClause->leftHandTerm(), terms );
+        const StandardClause* pStandard = dynamic_cast<const StandardClause*>( e.pClause );
+        if( pStandard && pStandard->rightHandGoal() ) {
+            const Goal* pGoal = pStandard->rightHandGoal();
+            for( std::list<const AbstractTerm*>::const_iterator it = pGoal->m_listAbstractTerms.begin();
+                 it != pGoal->m_listAbstractTerms.end(); ++it ) {
+                collectTermTree( *it, terms );
+            }
+        }
+    }
+    for( std::set<const AbstractTerm*>::const_iterator it = terms.begin(); it != terms.end(); ++it ) {
+        delete *it;
+    }
+    for( size_t i = 0; i < s.events.size(); ++i ) {
+        if( s.events[i].kind == Staging::Event::CLAUSE ) {
+            delete s.events[i].pClause;
+        }
+    }
+
+    // Debug info is shared in ways only ~World()'s de-duplicating sweep
+    // undoes safely, so it goes to the lists that sweep reads. Nothing a
+    // reader sees: the term map is as it was.
+    {
+        Guard gDebug( m_mutexDebugInfos );
+        for( std::map<const AbstractTerm*, TermDebugInfo*>::const_iterator it = s.debugInfos.begin();
+             it != s.debugInfos.end(); ++it ) {
+            m_lsRetiredDebugInfos.push_back( it->second );
+        }
+    }
+
+    s.events.clear();
+    s.queries.clear();
+    s.claims.clear();
+    s.debugInfos.clear();
 }
 
 

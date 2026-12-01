@@ -13,12 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9 and `load` (E13) done; G4.1–G4.5, G4.9, G4.11 and G4.15 discharged; `insert`, lens's side, journal and compaction to come |
+> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13) and `insert` (E12) done; G4.1–G4.9, G4.11 and G4.15 discharged; lens's side, journal and compaction to come |
 > | **G6–G9** | not started | |
 >
-> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E13, E14, E16** are
-> done; **E11, E12, E15** are not. `ctest` is 35/35 on `build/unify` and
-> 81/81 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
+> are done; **E11, E15** are not. `ctest` is 36/36 on `build/unify` and
+> 82/82 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -579,6 +579,40 @@ Three harnesses, all in the repo's established golden style
 > 100 loads in one session, the same thread count, the heap flat. Its
 > confirmation dialog is lens's, also step 6.
 
+> **2026-11-30 — G4 step 5 of 7: `insert` (engine item E12).**
+> `LocalSession::insert` parses the file staged. While a `Staging` is begun
+> on a World, everything a parse on that thread would do to the world is
+> recorded instead: clauses, texts, import claims, debug info. Then it
+> either commits all of it at one generation, published last, or discards
+> it. A file that does not parse, holds a query (its own or an imported
+> file's), or under Fail defines a predicate that exists inserts nothing.
+> A `Diagnostic` says why, and `Defined` adds nothing. `unify-engine-insert`
+> has 9 cases. "Nothing" is checked as strictly as a session lets a user
+> look:
+>
+> - the saved image, change log and generation included, byte for byte;
+> - the catalogue, with every entry's generation;
+> - the once-registry, through an import that must read the file again.
+>
+> "All at once" is a property: 12,000 findall snapshots taken while files
+> replace each other each see one whole definition. A mutation that
+> published the generation first was caught by it.
+>
+> 29 mutations; 23 were caught at once. The six that survived showed
+> missing checks: a staging must touch only its own thread and its own
+> world, its debug info must be readable by that thread alone until
+> commit, the world's import claims must stand during a staged parse,
+> every retirement must share the one generation, and a define after an
+> insert must reach the world. A direct case at the World and three
+> session checks now cover them, and all 29 are caught. Three pieces of
+> code were removed before the run because no test could reach them: the
+> staged branch of `adoptFileDebugInfo` (the World owns a staged parse's
+> FileDebugInfo either way), a filter for clauses that define nothing (a
+> staged parse makes no asserted or builtin clause, and synthesized names
+> are unique), and a defensive discard in `Staging`'s destructor.
+>
+> **Discharged: G4.6, G4.7 and G4.8.** `Capabilities::images` is now true.
+
 | # | Criterion |
 | --- | --- |
 | G4.1 **[done]** | Round trip: `mediaplayer.ufy` → save → load in a fresh session → golden query output byte-identical to the original run. *(2026-11-30: read as a golden query set, as agreed; `unify-engine-image-load`, see the G4 step 4 note.)* |
@@ -586,9 +620,9 @@ Three harnesses, all in the repo's established golden style
 | G4.3 **[done]** | A program using `for`/`foreach`/`if` round-trips, and its `@module` block contains the original text, not `__fe__` clauses. *(2026-11-30: `unify-engine-image-load`; the module's embedded query did not run again.)* |
 | G4.4 **[done]** | **Edit-then-save composes.** Redefine a predicate in place (G3.3), save, load: the loaded world matches the live one including trial order. *This is the case the first draft of the format could not answer, and it is the reason `@changes` exists.* *(2026-11-30: `unify-engine-image-load`, including a replacement that failed to parse.)* |
 | G4.5 **[done]** | **Retraction survives.** Retract a module-defined fact, save, load: it stays gone. *(2026-11-30: `unify-engine-image-load`, a module fact, a define's and an assert's.)* |
-| G4.6 | `ReplacePredicates` insert replaces exactly the keys the incoming text defines and nothing else. |
-| G4.7 | An insert whose text fails to parse leaves the world bit-identical — nothing retracted, nothing added, diagnostics reported. Requires engine item E12 (staged parse); the gate does not pass on a best-effort approximation. |
-| G4.8 | An insert containing a top-level `query { … }` block is **rejected** with a diagnostic and nothing applied — the un-rollback-able case ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §5.1). |
+| G4.6 **[done]** | `ReplacePredicates` insert replaces exactly the keys the incoming text defines and nothing else. *(2026-11-30: `unify-engine-insert`.)* |
+| G4.7 **[done]** | An insert whose text fails to parse leaves the world bit-identical — nothing retracted, nothing added, diagnostics reported. Requires engine item E12 (staged parse); the gate does not pass on a best-effort approximation. *(2026-11-30: on E12's staged parse, `unify-engine-insert`; the image, catalogue and once-registry compared after errors in the file, in a file it imports, and after a desugaring.)* |
+| G4.8 **[done]** | An insert containing a top-level `query { … }` block is **rejected** with a diagnostic and nothing applied — the un-rollback-able case ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §5.1). *(2026-11-30: `unify-engine-insert`, in the file and in a file it imports; the query does not run.)* |
 | G4.9 **[done]** | Imports inside module text are not re-followed on load, and a post-load `import` of a module already in the image does not duplicate it — on a machine where the original imported files do **not** exist (engine item E13). *(2026-11-30: `unify-engine-image-load`, with the files deleted, and by a spelling the image never saw once the file is back.)* |
 | G4.10 | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. *(2026-11-30: in place at the boundary, `unify-engine-image-load`; open until lens shows it, step 6.)* |
 | G4.11 **[done]** | `#!ufy-image 2` is refused with a clear message and no partial read. *(2026-11-30: `unify-engine-image-load`.)* |
