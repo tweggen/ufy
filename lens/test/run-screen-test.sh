@@ -61,9 +61,22 @@ WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 ACTUAL="$WORKDIR/actual"
 
-"$LENS_BIN" --geometry "$GEOMETRY" --layout "$LAYOUT" \
+# Run from the scratch directory, so a script that saves or loads an image
+# (gate G4) names it by a relative path -- which is what the screen shows --
+# and leaves nothing behind in the build tree. Every argument is absolute.
+absolute() {
+    case "$1" in
+        /*|[A-Za-z]:*) printf '%s' "$1" ;;
+        *)             printf '%s/%s' "$PWD" "$1" ;;
+    esac
+}
+LENS_BIN="$(absolute "$LENS_BIN")"
+SCRIPT="$(absolute "$SCRIPT")"
+SCREEN_CWD="$WORKDIR/cwd"
+mkdir -p "$SCREEN_CWD"
+( cd "$SCREEN_CWD" && "$LENS_BIN" --geometry "$GEOMETRY" --layout "$LAYOUT" \
     "$SESSION_FLAG" "$WELCOME_FLAG" \
-    --script "$SCRIPT" > "$ACTUAL" 2>"$WORKDIR/stderr"
+    --script "$SCRIPT" ) > "$ACTUAL" 2>"$WORKDIR/stderr"
 RC=$?
 
 # On Windows the C runtime writes \r\n for every \n on a text-mode stream,

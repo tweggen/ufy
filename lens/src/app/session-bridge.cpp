@@ -185,6 +185,49 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         return;
     }
 
+    /*
+     * G4. Each answer -- Saved, Loaded, Defined, or Failed -- is matched to
+     * its request by id, so the transcript can say "load x failed" rather
+     * than a bare reason, and an insert's Defined is not taken for F3's.
+     * The path goes as typed: it resolves on the core's filesystem
+     * (SESSION-API.md section 7), which for this bridge is lens's own.
+     */
+    if( request.kind == "save" ) {
+        us::SaveOptions options;
+        options.startupGoal = request.text;
+        model.noteImageRequest( m_session->save( request.path, options ),
+                                request.kind, request.path );
+        return;
+    }
+
+    if( request.kind == "load" ) {
+        model.noteImageRequest( m_session->load( request.path ),
+                                request.kind, request.path );
+        return;
+    }
+
+    if( request.kind == "insert" ) {
+        us::OverwritePolicy policy = us::OverwritePolicy::ReplacePredicates;
+        if( request.index == 0 ) { policy = us::OverwritePolicy::Append; }
+        if( request.index == 2 ) { policy = us::OverwritePolicy::Fail; }
+        const us::RequestId req = m_session->insert( request.path, policy );
+        model.noteImageRequest( req, request.kind, request.path );
+        /*
+         * A world request of lens's own, as a define is: the generation it
+         * moves is accounted for, and an undo entry for a predicate the
+         * file redefines can no longer be trusted (G3.8).
+         */
+        model.noteWorldRequest( req, request.kind );
+        return;
+    }
+
+    if( request.kind == "release" ) {
+        /* The query the panels stopped showing when a load's startup goal
+         * took its place -- as `solve` releases the one it replaces. */
+        m_session->release( (us::QueryId) request.handle );
+        return;
+    }
+
     if( request.kind == "cancel" ) {
         m_session->cancel( (us::QueryId) request.handle );
         return;

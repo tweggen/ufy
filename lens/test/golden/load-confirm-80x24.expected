@@ -1,0 +1,24 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Transcript ────────────────────────────────────┐┌ Solutions ─────────────────┐
+│?- colour( red );                               ││no query yet                │
+│-- defined colour/1                             ││solve a goal in the Transcri│
+│-- saved a.ufyimg: 0 modules, 1 change, 252 byte││                            │
+│?- colour( green );                             ││                            │
+│-- defined colour/1                             ││                            │
+│?-                                              ││                            │
+└────────────────────────────────────────────────┘│                            │
+┌ Load image? ───────────────────────────────────┐│                            │
+│Load a.ufyimg? It replaces this world.          ││                            │
+│y load it · n or Esc keeps this world · F1 help ││                            │
+│Lost unless saved first (F2):                   ││                            │
+│  - 1 definition, insert or undefine            ││                            │
+│  - generation 15 now, 14 when saved to a.ufyimg││                            │
+│                                                ││                            │
+└────────────────────────────────────────────────┘└────────────────────────────┘
+┌ Catalogue ───────────────────────────────────────────────────────────────────┐
+│▾ <transcript>                                                                │
+│    colour/1                                                                 2│
+│▸ builtins (13)                                                               │
+└──────────────────────────────────────────────────────────────────────────────┘
+ load a.ufyimg? y loads, n keeps this world, F1 explains
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F10 Menu

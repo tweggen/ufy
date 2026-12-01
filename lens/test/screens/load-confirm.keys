@@ -1,0 +1,14 @@
+# G4.12 on screen, at 80x24: a load over a world that changed since it was
+# saved asks first, in a tile of its own, and names what would be lost.
+type colour( red );
+Enter
+F2
+C-u
+type a.ufyimg
+Enter
+type colour( green );
+Enter
+M-x
+type image.load
+Enter
+Enter

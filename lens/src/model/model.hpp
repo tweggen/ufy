@@ -31,6 +31,7 @@
 #include "scroll.hpp"
 #include "catalogue.hpp"
 #include "help-content.hpp"
+#include "image.hpp"
 #include "results.hpp"
 #include "undo.hpp"
 #include "transcript.hpp"
@@ -59,7 +60,9 @@ enum class PanelKind {
     Inspector,     //!< G5.2
     Diagnostics,   //!< G5.3
     Source,        //!< G5.3's target, and G3.2's definition view
-    Catalogue      //!< G3.1
+    Catalogue,     //!< G3.1
+    Image,         //!< G4: the image, its startup goal, save/load/insert
+    Confirm        //!< G4.12: "load over unsaved changes?" -- a dialog tile
 };
 
 /** The Help panel's own state (UI.md section 5.3). */
@@ -448,6 +451,51 @@ public:
     /** What the status line should say about the session right now. */
     std::string sessionStatus() const;
 
+    // -- the image (gate G4) -------------------------------------------------
+
+    const ImageState& image() const { return m_image; }
+    ImageState&       image()       { return m_image; }
+
+    /**
+     * The bridge says which request id a save, load or insert got, so its
+     * answer -- Saved, Loaded, Defined or Failed -- can be told apart from
+     * every other request's and reported as what it was.
+     */
+    void noteImageRequest( us::RequestId req, const std::string& kind,
+                           const std::string& path );
+
+    /**
+     * Whether a load now would lose something: the world moved since it
+     * was last saved or loaded, or the Source panel holds an edit that was
+     * never sent. Either is what G4.12's confirmation is for.
+     */
+    bool loadWouldLose() const;
+
+    /** What the confirmation says would be lost, one item per line. */
+    std::vector<std::string> loadLosses() const;
+
+    /**
+     * `load` from a command: the request at once when nothing would be
+     * lost, otherwise the confirmation dialog and no request at all -- so
+     * declining has nothing to take back (G4.12).
+     */
+    std::vector<CommandRequest> requestLoad( const std::string& path );
+
+    /**
+     * The confirmation dialog: a tile that takes focus (UI.md section 4),
+     * split from the focused one so the work stays in view beside it.
+     */
+    void openLoadConfirm( const std::string& path );
+    void closeConfirm();
+    /** The dialog is on screen -- not closed by C-x 0 or C-x 1 meanwhile. */
+    bool confirmActive() const;
+
+    /** `y` in the dialog: close it and load. */
+    std::vector<CommandRequest> acceptConfirm();
+
+    /** `n`, Esc or C-g in the dialog: close it; nothing is sent. */
+    void declineConfirm();
+
     /**
      * What `describe()` reported, so the UI can tell the truth about what
      * the core cannot do. Set once by the composition root.
@@ -489,6 +537,13 @@ private:
 
     /** G3.8: the undo stack's half -- attribution and invalidation. */
     void foldUndo( const us::Event& event );
+
+    /**
+     * G4: answers to save, load and insert. Returns true when it wrote the
+     * transcript's line for the event itself, so the generic rendering
+     * does not write a second one.
+     */
+    bool foldImage( const us::Event& event );
     void recordRedefinition( const us::Defined& defined );
     void finishUndo();
 
@@ -546,6 +601,10 @@ private:
     InspectorState   m_inspector;
     DiagnosticsState m_diagnostics;
     SourceLocation   m_source;
+
+    ImageState       m_image;
+    TileId           m_confirmTile = kNoTile;
+    BufferId         m_confirmBuffer = kNoBuffer;
 
     us::Capabilities m_caps;
 };

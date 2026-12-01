@@ -176,6 +176,9 @@ std::string Model::contextualTopicId() const
                    && m_definition.selectorFocused
                ? "overwrite-policies" : "source";
     case PanelKind::Catalogue:   return "catalogue";
+    case PanelKind::Image:       return "image";
+    /* G4 H: the dialog links to what a load does, which is its question. */
+    case PanelKind::Confirm:     return "image.load";
     case PanelKind::Placeholder:
         break;
     }
@@ -221,8 +224,47 @@ Buffer* Model::transcript()
 }
 
 
+namespace {
+
+/**
+ * `defined a/1 b/2 \xc2\xb7 c/3 replaced (4 clauses)`, or empty when the
+ * text added and replaced nothing. UI.md section 10 rule 3: a redefinition
+ * is named, with what is left -- never silent. A Defined that replaced and
+ * added nothing else reads as exactly that: `c/3 replaced (4 clauses)`.
+ */
+std::string definedSummary( const us::Defined& defined )
+{
+    const std::size_t added = defined.added.size();
+    if( 0 == added && defined.replaced.empty() ) {
+        return std::string();
+    }
+    std::ostringstream os;
+    if( added > 0 ) {
+        os << "defined";
+        for( std::size_t i = 0; i < added; ++i ) {
+            os << " " << defined.added[i].name << "/" << defined.added[i].arity;
+        }
+    }
+    for( std::size_t i = 0; i < defined.replaced.size(); ++i ) {
+        if( added > 0 || i > 0 ) { os << " \xc2\xb7 "; }
+        os << defined.replaced[i].name << "/"
+           << defined.replaced[i].arity << " replaced";
+        if( i < defined.replacedClauses.size() ) {
+            const std::uint32_t n = defined.replacedClauses[i];
+            os << " (" << n << ( n == 1 ? " clause)" : " clauses)" );
+        }
+    }
+    return os.str();
+}
+
+} // namespace
+
+
 void Model::foldSession( const us::Event& event )
 {
+    /* Every event carries the world's generation: G4.12's whole input. */
+    trackImageGeneration( m_image, event );
+
     /*
      * The results panels first, and whatever the layout: the debug layout
      * has an Inspector and no Transcript, and a fold that returned early for
@@ -230,6 +272,9 @@ void Model::foldSession( const us::Event& event )
      */
     foldUndo( event );
     foldResults( event );
+    if( foldImage( event ) ) {
+        return;
+    }
 
     Buffer* buffer = transcript();
     if( !buffer ) {
@@ -405,38 +450,13 @@ void Model::foldSession( const us::Event& event )
             return;
         }
 
-        std::ostringstream os;
-        const std::size_t added = defined->added.size();
-        const std::size_t replaced = defined->replaced.size();
-        if( 0 == added && 0 == replaced ) {
+        const std::string summary = definedSummary( *defined );
+        if( summary.empty() ) {
             return;
         }
-        os << "-- defined";
-        for( std::size_t i = 0; i < defined->added.size(); ++i ) {
-            os << " " << defined->added[i].name << "/" << defined->added[i].arity;
-        }
-        /*
-         * UI.md section 10 rule 3: a redefinition is named, with what is
-         * left -- `route/3 replaced (4 clauses)` -- never silent. A Defined
-         * that replaced and added nothing else reads as exactly that.
-         */
-        if( 0 == added ) {
-            os.str( "" );
-            os << "--";
-        }
-        for( std::size_t i = 0; i < defined->replaced.size(); ++i ) {
-            os << ( 0 == added && 0 == i ? " " : " \xc2\xb7 " )
-               << defined->replaced[i].name << "/"
-               << defined->replaced[i].arity << " replaced";
-            if( i < defined->replacedClauses.size() ) {
-                const std::uint32_t n = defined->replacedClauses[i];
-                os << " (" << n << ( n == 1 ? " clause)" : " clauses)" );
-            }
-        }
-
         TranscriptEntry entry;
         entry.kind = TranscriptEntry::Kind::Status;
-        entry.text = os.str();
+        entry.text = "-- " + summary;
         t.entries.push_back( entry );
         return;
     }
@@ -860,7 +880,8 @@ void Model::foldResults( const us::Event& event )
 
     if( const us::Defined* defined = std::get_if<us::Defined>( &event.body ) ) {
         SourceDefinition& d = m_definition;
-        if( d.redefinePending ) {
+        /* An insert's answer is not F3's, whatever is outstanding. */
+        if( d.redefinePending && !m_image.pending.count( defined->req ) ) {
             d.redefinePending = false;
             std::ostringstream os;
             os << d.key.name << "/" << d.key.arity;
@@ -893,7 +914,8 @@ void Model::foldResults( const us::Event& event )
          * so a Failed while a redefinition is outstanding is taken to be
          * its answer. The transcript shows the reason either way.
          */
-        if( m_definition.redefinePending && !failed->fatal ) {
+        if( m_definition.redefinePending && !failed->fatal
+            && !m_image.pending.count( failed->req ) ) {
             m_definition.redefinePending = false;
             m_message = "not redefined: " + failed->reason;
         }
@@ -1055,6 +1077,7 @@ void Model::showPanel( PanelKind kind )
         case PanelKind::Diagnostics: title = "Diagnostics"; break;
         case PanelKind::Source:      title = "Source"; break;
         case PanelKind::Catalogue:   title = "Catalogue"; break;
+        case PanelKind::Image:       title = "Image"; break;
         default: break;
         }
         id = addBuffer( title, {}, kind );
@@ -1063,6 +1086,271 @@ void Model::showPanel( PanelKind kind )
     /* Beside the work, in the largest tile -- as help opens (openHelp). */
     m_layout.focus( largestTile() );
     m_layout.splitFocused( splitDirectionForNewPanel(), id, 0.45 );
+}
+
+
+// ---------------------------------------------------------------------------
+// G4: the image -- save, load, insert, and the confirmation before a load.
+// ---------------------------------------------------------------------------
+
+void Model::noteImageRequest( us::RequestId req, const std::string& kind,
+                              const std::string& path )
+{
+    ImageRequest request;
+    request.kind = kind;
+    request.path = path;
+    m_image.pending[ req ] = request;
+}
+
+
+bool Model::loadWouldLose() const
+{
+    return hasUnsavedChanges( m_image )
+        || ( m_sourceShows == SourceShows::Definition && m_definition.set
+             && m_definition.dirty );
+}
+
+
+std::vector<std::string> Model::loadLosses() const
+{
+    std::vector<std::string> lines;
+    if( hasUnsavedChanges( m_image ) ) {
+        lines = unsavedChangesLines( m_image );
+    }
+    /*
+     * Not the world's, but lost all the same: a load clears the Source
+     * panel, because the definition it shows is the old world's, and an
+     * F3 of it afterwards would be undone into a world it never came from.
+     */
+    if( m_sourceShows == SourceShows::Definition && m_definition.set
+        && m_definition.dirty ) {
+        std::ostringstream os;
+        os << "your edit of " << m_definition.key.name << "/"
+           << m_definition.key.arity << " in the Source panel, never sent";
+        lines.push_back( os.str() );
+    }
+    return lines;
+}
+
+
+std::vector<CommandRequest> Model::requestLoad( const std::string& path )
+{
+    std::vector<CommandRequest> requests;
+    if( loadWouldLose() ) {
+        openLoadConfirm( path );
+        return requests;
+    }
+    CommandRequest request;
+    request.kind = "load";
+    request.path = path;
+    requests.push_back( request );
+    m_message = "loading " + path;
+    return requests;
+}
+
+
+void Model::openLoadConfirm( const std::string& path )
+{
+    closeConfirm();
+    if( kNoBuffer == m_confirmBuffer ) {
+        m_confirmBuffer = addBuffer( "Load image?", {}, PanelKind::Confirm );
+    }
+    m_image.confirmPath = path;
+    /*
+     * A tile, not an overlay (UI.md section 4), split from the focused
+     * tile as the palette is -- so closing it hands the space back to
+     * exactly the tile it came from, and declining leaves the screen as
+     * it was.
+     */
+    m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
+                                           m_confirmBuffer, 0.5 );
+    m_message = "load " + path + "? y loads, n keeps this world, F1 explains";
+}
+
+
+bool Model::confirmActive() const
+{
+    if( kNoTile == m_confirmTile ) {
+        return false;
+    }
+    const std::vector<TileId> tiles = m_layout.tiles();
+    return std::find( tiles.begin(), tiles.end(), m_confirmTile ) != tiles.end();
+}
+
+
+void Model::closeConfirm()
+{
+    if( confirmActive() && m_layout.focus( m_confirmTile ) ) {
+        m_layout.closeFocused();
+    }
+    m_confirmTile = kNoTile;
+    m_image.confirmPath.clear();
+}
+
+
+std::vector<CommandRequest> Model::acceptConfirm()
+{
+    const std::string path = m_image.confirmPath;
+    closeConfirm();
+    std::vector<CommandRequest> requests;
+    if( path.empty() ) {
+        return requests;
+    }
+    CommandRequest request;
+    request.kind = "load";
+    request.path = path;
+    requests.push_back( request );
+    m_message = "loading " + path;
+    return requests;
+}
+
+
+void Model::declineConfirm()
+{
+    const std::string path = m_image.confirmPath;
+    closeConfirm();
+    m_message = "not loaded: " + path + " -- this world is as it was";
+}
+
+
+bool Model::foldImage( const us::Event& event )
+{
+    ImageState& im = m_image;
+    Buffer* buffer = transcript();
+
+    const auto say = [ & ]( TranscriptEntry::Kind kind, const std::string& text ) {
+        if( !buffer ) { return; }
+        TranscriptEntry entry;
+        entry.kind = kind;
+        entry.text = text;
+        buffer->transcript.entries.push_back( entry );
+    };
+
+    if( const us::Saved* saved = std::get_if<us::Saved>( &event.body ) ) {
+        im.pending.erase( saved->req );
+        im.path = saved->path;
+        im.pathLoaded = false;
+        im.lastFailed = false;
+        im.lastOutcome = "saved " + saved->path + ": " + savedSummary( *saved );
+        say( TranscriptEntry::Kind::Status, "-- " + im.lastOutcome );
+        m_message = im.lastOutcome;
+        return true;
+    }
+
+    if( const us::Loaded* loaded = std::get_if<us::Loaded>( &event.body ) ) {
+        im.pending.erase( loaded->req );
+        im.path = loaded->path;
+        im.pathLoaded = true;
+        im.startupGoal = loaded->startupGoal;
+        im.lastFailed = false;
+        im.lastOutcome = "loaded " + loaded->path + ": " + loadedSummary( *loaded );
+
+        /*
+         * UI.md section 8: undo does not cross a load. Every entry's
+         * inverse names the old world's clauses, and the generations start
+         * afresh, so the stack goes -- and the undo bookkeeping's clock
+         * with it, or the new world's lower generations would look like
+         * nothing happening.
+         */
+        m_undo.entries.clear();
+        m_undo.capture = UndoCapture();
+        m_undo.knownGeneration = loaded->generation;
+
+        /* The Source panel showed the old world's text; see loadLosses(). */
+        if( m_sourceShows == SourceShows::Definition ) {
+            m_definition = SourceDefinition();
+            m_sourceShows = SourceShows::Nothing;
+        }
+
+        say( TranscriptEntry::Kind::Status, "-- " + im.lastOutcome );
+        m_message = im.lastOutcome;
+
+        if( loaded->startup != us::kNoQuery && buffer ) {
+            /*
+             * G4.10. The startup goal runs "exactly as if typed at the
+             * prompt" (Loaded), so it is shown as if typed -- an input line,
+             * re-runnable with F5 like any other -- and its query becomes
+             * the live one: its solutions, output and end land under it,
+             * and a goal that fails says so there, under a load that has
+             * happened either way.
+             */
+            TranscriptState& t = buffer->transcript;
+            TranscriptEntry echo;
+            echo.kind = TranscriptEntry::Kind::Input;
+            echo.text = std::string( kTranscriptPrompt ) + loaded->startupGoal;
+            echo.source = loaded->startupGoal;
+            echo.query = loaded->startup;
+            t.entries.push_back( echo );
+            t.finished = false;
+            t.produced = 0;
+        }
+        if( loaded->startup != us::kNoQuery ) {
+            const us::QueryId previous = beginQuery( loaded->startup );
+            if( previous != us::kNoQuery ) {
+                /* Retained for the panels; owed a release, as a solve's is. */
+                CommandRequest release;
+                release.kind = "release";
+                release.handle = (std::uint64_t) previous;
+                m_outbox.push_back( release );
+            }
+        }
+        return true;
+    }
+
+    if( const us::Failed* failed = std::get_if<us::Failed>( &event.body ) ) {
+        const std::map<us::RequestId, ImageRequest>::iterator it =
+            im.pending.find( failed->req );
+        if( it == im.pending.end() ) {
+            return false;
+        }
+        const ImageRequest request = it->second;
+        im.pending.erase( it );
+        im.lastFailed = true;
+        im.lastOutcome = request.kind + " " + request.path + " failed: "
+                       + failed->reason;
+        if( request.kind == "load" ) {
+            /* The core put the old world back (IMAGE-FORMAT.md section 7). */
+            im.lastOutcome += " -- this world is as it was";
+        }
+        say( TranscriptEntry::Kind::Diagnostic, "-- " + im.lastOutcome );
+        m_message = im.lastOutcome;
+        return true;
+    }
+
+    if( const us::Defined* defined = std::get_if<us::Defined>( &event.body ) ) {
+        const std::map<us::RequestId, ImageRequest>::iterator it =
+            im.pending.find( defined->req );
+        if( it == im.pending.end() || it->second.kind != "insert" ) {
+            return false;
+        }
+        const ImageRequest request = it->second;
+        im.pending.erase( it );
+        im.insertPath = request.path;
+
+        std::ostringstream os;
+        if( defined->errorCount > 0 ) {
+            /*
+             * All or nothing (G4.7): the diagnostics arrived on their own,
+             * and this says the part a reader would otherwise have to
+             * know -- that nothing of the file is in the world.
+             */
+            os << request.path << " not inserted: " << defined->errorCount
+               << ( defined->errorCount == 1 ? " error" : " errors" )
+               << "; the world is unchanged";
+            im.lastFailed = true;
+        } else {
+            const std::string summary = definedSummary( *defined );
+            os << "inserted " << request.path << ": "
+               << ( summary.empty() ? std::string( "nothing defined" ) : summary );
+            im.lastFailed = false;
+        }
+        im.lastOutcome = os.str();
+        say( TranscriptEntry::Kind::Status, "-- " + im.lastOutcome );
+        m_message = im.lastOutcome;
+        return true;
+    }
+
+    return false;
 }
 
 
@@ -1234,6 +1522,8 @@ ScrollView Model::observeFocusedScroll( bool& out_valid ) const
         view.totalLines = (int) m_definition.editor.lineCount();
         out_valid = view.viewportRows > 0;
         return view;
+    case PanelKind::Image:      /* neither scrolls: each fits what it shows */
+    case PanelKind::Confirm:
     case PanelKind::Placeholder:
         break;
     }
@@ -1823,6 +2113,8 @@ void followCursor( Model& model, Buffer& buffer )
                                sourceTextRows( inner.h ), d.top );
         return;
     }
+    case PanelKind::Image:
+    case PanelKind::Confirm:
     case PanelKind::Placeholder:
         return;
     }
@@ -2701,6 +2993,88 @@ std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
 }
 
 
+namespace {
+
+/** Run a registered command by id, as its key would. */
+std::vector<CommandRequest> runCommand( Model& model, const char* id )
+{
+    const Command* command = model.commands().find( id );
+    if( !command ) {
+        model.setMessage( std::string( "no such command: " ) + id );
+        return std::vector<CommandRequest>();
+    }
+    if( !command->enabled( model ) ) {
+        model.setMessage( command->title() + " is not available here" );
+        return std::vector<CommandRequest>();
+    }
+    return command->run( model );
+}
+
+
+/** The insert policy one step along: replace, append, fail, round again. */
+void stepInsertPolicy( Model& model, int step )
+{
+    static const int kOrder[] = { kPolicyReplace, kPolicyAppend, kPolicyFail };
+    int at = 0;
+    for( int i = 0; i < 3; ++i ) {
+        if( kOrder[i] == model.image().policy ) { at = i; }
+    }
+    at = ( at + step + 3 ) % 3;
+    model.image().policy = kOrder[at];
+    model.setMessage( std::string( "insert will " )
+                      + ( kOrder[at] == kPolicyReplace
+                              ? "replace the predicates the file defines"
+                          : kOrder[at] == kPolicyAppend
+                              ? "append to the predicates the file defines"
+                              : "refuse a file that defines an existing predicate" ) );
+}
+
+
+/**
+ * The Image panel's own keys: one letter per action, named on its last
+ * line, and Left/Right for the policy as the Source panel's selector has.
+ * The same commands the menu and M-x run, so there is one path each.
+ */
+std::vector<CommandRequest> foldImagePanel( Model& model, const Key& key )
+{
+    if( key.code == Key::Code::Left )  { stepInsertPolicy( model, -1 ); return {}; }
+    if( key.code == Key::Code::Right ) { stepInsertPolicy( model, +1 ); return {}; }
+    if( key.code != Key::Code::Char || key.ctrl || key.alt ) {
+        return std::vector<CommandRequest>();
+    }
+    switch( key.ch ) {
+    case U's': return runCommand( model, "image.save" );
+    case U'l': return runCommand( model, "image.load" );
+    case U'i': return runCommand( model, "image.insert" );
+    case U'g': return runCommand( model, "image.startup" );
+    case U'p': return runCommand( model, "image.policy" );
+    default:   break;
+    }
+    return std::vector<CommandRequest>();
+}
+
+
+/** A prompt's answer with the blanks round it gone; empty for none. */
+std::string trimmed( const std::string& text )
+{
+    const std::string::size_type first = text.find_first_not_of( " \t" );
+    if( first == std::string::npos ) {
+        return std::string();
+    }
+    const std::string::size_type last = text.find_last_not_of( " \t" );
+    return text.substr( first, last - first + 1 );
+}
+
+/** Where a save or load is offered first: where this world came from. */
+std::string offeredImagePath( const Model& model )
+{
+    return model.image().path.empty() ? std::string( "world.ufyimg" )
+                                      : model.image().path;
+}
+
+} // namespace
+
+
 std::vector<CommandRequest> Model::foldInner( Model& model,
                                               const Event& event )
 {
@@ -2732,6 +3106,29 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
     }
     if( model.menuActive() ) {
         return foldMenu( model, event.key );
+    }
+
+    /*
+     * The load confirmation answers its own three keys while it has focus,
+     * before any binding -- so `n` cannot be taken by something else, and
+     * C-g declines rather than aborting a query behind the dialog's back.
+     * Everything else falls through: F1 explains, C-x o leaves it open.
+     */
+    {
+        const Buffer* focused = model.focusedBuffer();
+        if( focused && focused->kind == PanelKind::Confirm
+            && model.m_pending.empty() ) {
+            const Key& key = event.key;
+            const bool plain = key.code == Key::Code::Char && !key.ctrl && !key.alt;
+            if( ( plain && ( key.ch == U'y' || key.ch == U'Y' ) )
+                || key.code == Key::Code::Enter ) {
+                return model.acceptConfirm();
+            }
+            if( ( plain && ( key.ch == U'n' || key.ch == U'N' ) ) || isCancel( key ) ) {
+                model.declineConfirm();
+                return requests;
+            }
+        }
     }
 
     KeySeq attempt = model.m_pending;
@@ -2798,6 +3195,14 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
     }
     if( focused && focused->kind == PanelKind::Source ) {
         return foldSource( model, event.key );
+    }
+    if( focused && focused->kind == PanelKind::Image ) {
+        return foldImagePanel( model, event.key );
+    }
+    if( focused && focused->kind == PanelKind::Confirm ) {
+        model.setMessage( "y loads " + model.image().confirmPath
+                          + ", n keeps this world, F1 explains" );
+        return requests;
     }
 
     /*
@@ -3227,6 +3632,123 @@ void registerShellCommands( Model& model )
                    .helpTopic( "world-undo" )
                    .onRun( []( Model& m ) {
                        return m.beginUndo();
+                   } ) );
+
+    /*
+     * G4: the image. Under the Image heading, in the order a session uses
+     * them; the panel first, since it is where the rest are explained.
+     */
+    const auto imagesUsable = []( const Model& m ) { return m.capabilities().images; };
+
+    table.add( Command( "view.image", "Image",
+                        "Show the Image panel: the image this world was "
+                        "saved to or loaded from, whether it has changed "
+                        "since, the startup goal and the insert policy." )
+                   .category( "Image" )
+                   .helpTopic( "image" )
+                   .onRun( []( Model& m ) {
+                       m.showPanel( PanelKind::Image );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.save", "Save image\xe2\x80\xa6",
+                        "Write the whole world to an image file: the texts "
+                        "it was built from and every change since, with the "
+                        "startup goal. Asks for the file name." )
+                   .helpTopic( "image.save" )
+                   .enabledWhen( imagesUsable )
+                   .onRun( []( Model& m ) {
+                       m.openPrompt( "Save image to: ", offeredImagePath( m ),
+                           []( Model& model, const std::string& answer ) {
+                               std::vector<CommandRequest> requests;
+                               const std::string path = trimmed( answer );
+                               if( path.empty() ) {
+                                   model.setMessage( "no file name given; nothing saved" );
+                                   return requests;
+                               }
+                               CommandRequest request;
+                               request.kind = "save";
+                               request.path = path;
+                               request.text = model.image().startupGoal;
+                               requests.push_back( request );
+                               model.setMessage( "saving " + path );
+                               return requests;
+                           } );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.load", "Load image\xe2\x80\xa6",
+                        "Replace the world with an image's. Asks for the "
+                        "file name, and first asks whether to go on when the "
+                        "world holds changes no image has. Waits for running "
+                        "queries; runs the image's startup goal." )
+                   .helpTopic( "image.load" )
+                   .enabledWhen( imagesUsable )
+                   .onRun( []( Model& m ) {
+                       m.openPrompt( "Load image: ", offeredImagePath( m ),
+                           []( Model& model, const std::string& answer ) {
+                               const std::string path = trimmed( answer );
+                               if( path.empty() ) {
+                                   model.setMessage( "no file name given; nothing loaded" );
+                                   return std::vector<CommandRequest>();
+                               }
+                               return model.requestLoad( path );
+                           } );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.insert", "Insert file\xe2\x80\xa6",
+                        "Add a Unify source file to the world under the "
+                        "insert policy -- all of it or, if it has an error "
+                        "or a query, none of it. Asks for the file name." )
+                   .helpTopic( "image.insert" )
+                   .enabledWhen( imagesUsable )
+                   .onRun( []( Model& m ) {
+                       m.openPrompt( "Insert file: ", m.image().insertPath,
+                           []( Model& model, const std::string& answer ) {
+                               std::vector<CommandRequest> requests;
+                               const std::string path = trimmed( answer );
+                               if( path.empty() ) {
+                                   model.setMessage( "no file name given; nothing inserted" );
+                                   return requests;
+                               }
+                               CommandRequest request;
+                               request.kind = "insert";
+                               request.path = path;
+                               request.index = (std::uint64_t) model.image().policy;
+                               requests.push_back( request );
+                               model.setMessage( "inserting " + path + " ("
+                                                 + policyName( model.image().policy ) + ")" );
+                               return requests;
+                           } );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.startup", "Startup goal\xe2\x80\xa6",
+                        "Set the goal the next save writes into the image, "
+                        "to be run each time it is loaded. Empty for none." )
+                   .helpTopic( "image.startup" )
+                   .onRun( []( Model& m ) {
+                       m.openPrompt( "Startup goal: ", m.image().startupGoal,
+                           []( Model& model, const std::string& answer ) {
+                               model.image().startupGoal = trimmed( answer );
+                               model.setMessage( model.image().startupGoal.empty()
+                                   ? std::string( "no startup goal; the next save writes none" )
+                                   : "the next save runs " + model.image().startupGoal
+                                         + " on load" );
+                               return std::vector<CommandRequest>();
+                           } );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "image.policy", "Insert policy",
+                        "Choose what insert does with a predicate the file "
+                        "defines that already exists: replace it (the "
+                        "default), append to it, or refuse the file." )
+                   .helpTopic( "image.insert" )
+                   .onRun( []( Model& m ) {
+                       stepInsertPolicy( m, +1 );
+                       return std::vector<CommandRequest>();
                    } ) );
 
     table.add( Command( "view.catalogue", "Catalogue",

@@ -13,12 +13,12 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13) and `insert` (E12) done; G4.1–G4.9, G4.11 and G4.15 discharged; lens's side, journal and compaction to come |
+> | **G4** Image | **PARTIAL** | E6, the change log with `save`, E9, `load` (E13), `insert` (E12) and lens's side done; G4.1–G4.12, G4.15 and H discharged; journal and compaction to come |
 > | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
 > are done; **E11, E15** are not. `ctest` is 36/36 on `build/unify` and
-> 82/82 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 85/85 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -612,6 +612,53 @@ Three harnesses, all in the repo's established golden style
 > are unique), and a defensive discard in `Staging`'s destructor.
 >
 > **Discharged: G4.6, G4.7 and G4.8.** `Capabilities::images` is now true.
+>
+> **2026-12-01 — G4 step 6 of 7: lens's side.** `F2` saves. The Image
+> menu, `M-x` and the new Image panel reach save, load, insert, the startup
+> goal and the insert policy. The panel shows the image this world came
+> from or went to, whether it changed since, the startup goal, the policy,
+> the modules, and the outcome of the last save, load or insert. Save, load
+> and insert are disabled, not hidden, when the core cannot do them.
+>
+> A load's startup goal appears as if typed: an input line, re-runnable
+> with `F5`, with its output and solutions under it. Its query becomes the
+> live one, and the one it replaces is released.
+>
+> Before a load, lens works out what it would lose from the world
+> generation every event carries:
+>
+> - the definitions, inserts and undefines since the last save or load;
+> - whether a query asserted or retracted, which no `Defined` reports;
+> - an edit in the Source panel that was never sent.
+>
+> If anything would be lost, the load asks first, in a tile of its own
+> that names what would be lost. `F1` there opens the `load` topic. `y` or
+> `Enter` loads; `n`, `Esc` or `C-g` declines, and declining changes
+> nothing. World undo is cleared by a load, as UI.md section 8 says.
+>
+> `lens-image` has 25 cases on a real `LocalSession`, and two golden
+> screens show the startup output and the dialog at 80x24. 77 mutations;
+> 61 were caught at first. The 16 survivors each showed a missing check,
+> and all 16 are caught now:
+>
+> - what counts as a change: an undefine, a redefinition that only
+>   replaces, an answer that changed nothing, and a define that is not a
+>   query's;
+> - what a load and a save reset: the counts, the query flag, and whether
+>   the path was loaded or saved, with the dialog's wording for each;
+> - the undo stack's clock after a load;
+> - that a startup goal shows as running until its query ends;
+> - that an insert's or a load's answer is not taken for `F3`'s;
+> - that an insert is lens's own change, so undo entries it did not touch
+>   still stand;
+> - the panel's unsaved state, and the dialog's "(+N more)" when its tile
+>   is too short.
+>
+> The Image panel does not yet show the drift markers or the change list
+> from UI.md section 3; see the dated note there. `insert` is `i` in the
+> panel and in the menu, and `F3` stays Redefine.
+>
+> **Discharged: G4.10, G4.12 and H.**
 
 | # | Criterion |
 | --- | --- |
@@ -624,13 +671,13 @@ Three harnesses, all in the repo's established golden style
 | G4.7 **[done]** | An insert whose text fails to parse leaves the world bit-identical — nothing retracted, nothing added, diagnostics reported. Requires engine item E12 (staged parse); the gate does not pass on a best-effort approximation. *(2026-11-30: on E12's staged parse, `unify-engine-insert`; the image, catalogue and once-registry compared after errors in the file, in a file it imports, and after a desugaring.)* |
 | G4.8 **[done]** | An insert containing a top-level `query { … }` block is **rejected** with a diagnostic and nothing applied — the un-rollback-able case ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §5.1). *(2026-11-30: `unify-engine-insert`, in the file and in a file it imports; the query does not run.)* |
 | G4.9 **[done]** | Imports inside module text are not re-followed on load, and a post-load `import` of a module already in the image does not duplicate it — on a machine where the original imported files do **not** exist (engine item E13). *(2026-11-30: `unify-engine-image-load`, with the files deleted, and by a spelling the image never saw once the file is back.)* |
-| G4.10 | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. *(2026-11-30: in place at the boundary, `unify-engine-image-load`; open until lens shows it, step 6.)* |
+| G4.10 **[done]** | `@startup` runs on load, output reaches the transcript, and a *failing* startup goal reports without aborting the load. *(2026-11-30: in place at the boundary, `unify-engine-image-load`; open until lens shows it, step 6.)* *(2026-12-01: lens shows it, `lens-image`: the goal as an input line, its output and its solutions, and a goal that fails or names no predicate leaves the load standing. See the G4 step 6 note.)* |
 | G4.11 **[done]** | `#!ufy-image 2` is refused with a clear message and no partial read. *(2026-11-30: `unify-engine-image-load`.)* |
-| G4.12 | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* *(2026-11-30: it is `load` now: 100 loads of `mediaplayer.ufy`'s image in one session, `unify-engine-image-load`. Open for the confirmation, step 6.)* |
+| G4.12 **[done]** | `load` over a world with unsaved runtime state confirms first; declining changes nothing. Repeated `load` 100 times leaks no threads and no memory (engine item E9). *(2026-11-29: the engine half is in place: 100 `resetWorld()`s, each followed by loading and running a program, keep one Engine and one thread count, destroy every old World, and keep the heap in use flat. See `unify-engine-world-reset`. The criterion stays open until it is `load` that does this, with the confirmation.)* *(2026-11-30: it is `load` now: 100 loads of `mediaplayer.ufy`'s image in one session, `unify-engine-image-load`. Open for the confirmation, step 6.)* *(2026-12-01: the confirmation is in, `lens-image`: it names what would be lost, declining by `n`, `Esc` or `C-g` changes nothing, and 100 loads confirmed through lens leave one retained query. See the G4 step 6 note.)* |
 | G4.13 | **Journal recovery.** `SIGKILL` lens mid-session; restart; the recovered world equals the pre-kill world. |
 | G4.14 | **Compaction preserves behaviour.** `save` and `save --compact` of the same world load to worlds answering the golden query set identically. |
 | G4.15 **[done]** | An interrupted `save` leaves the previous image intact (write-to-temp-and-rename). *(2026-11-29: `unify-engine-image-save`, see the G4 step 2 note.)* |
-| **H** | Help pages for save/load/insert and for the startup goal, reachable by `F1` from the image panel; the confirm dialog links to the `load` topic. |
+| **H** **[done]** | Help pages for save/load/insert and for the startup goal, reachable by `F1` from the image panel; the confirm dialog links to the `load` topic. *(2026-12-01: `lens-image`; every link on those pages resolves.)* |
 
 ## G5 — Inspect
 
