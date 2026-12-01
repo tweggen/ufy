@@ -167,6 +167,20 @@ Each is an IDE module (§7); none is privileged in the code.
 | **Queries** | Every query in flight or retained: id, goal, state, solutions produced, and whether it still holds engine memory. `release` and `cancel` act from here. The API permits concurrent queries; without this panel a retained query is invisible and a leak is undiagnosable. | `cancel`, `release` |
 | **Help** | §5 — always available, never absent. | — |
 
+*(2026-12-01, gate G4 step 6: the Image panel is built. It shows where the
+world was last saved to or loaded from, whether it has changed since, the
+startup goal, the insert policy (Left/Right, as the Source panel's
+selector), how many predicates and clauses the program holds, what the last
+save, load or insert did, and the files the world was built from. Two parts
+of this row are not built. The digest-drift markers need a module's digest,
+which the boundary does not report, and lens reading the image itself would
+be wrong for a remote core. The change list of §8 is the other. Insert is
+`i` in the panel, the Image menu and `M-x image.insert`, but not `F3`. §2's
+hint line pairs `F3` with Insert while the Source row pairs it with
+Redefine. One key bound to two commands by focus would make the hint line,
+which is generated from the one keymap, wrong in one of the two places, so
+`F3` stays Redefine. `F2` is Save, as §2 says.)*
+
 ### 3.1 The editor — the largest single item in this plan
 
 "Editable" was one word in the first draft and is person-months of work. It
@@ -215,6 +229,16 @@ combining-mark corpus.
   exception, and §1.1 says why it does not reopen that class of bug.)
 - `Esc` always cancels the innermost thing; `Ctrl-g` aborts to the
   transcript from anywhere.
+
+*(2026-12-01: the destructive-load confirmation is built, gate G4.12. It is
+a tile split from the focused one, as the palette is, so declining hands
+the space back to the tile it came from. It says what would be lost: the
+definitions, inserts and undefines since the last save or load; facts that
+queries asserted, when an event shows one did; the generations; and an
+unsent edit in the Source panel. While the dialog has focus, `y` or Enter
+loads, and `n`, Esc or `C-g` declines. Inside the dialog, `C-g` declines
+rather than aborting a query behind it. Every other key falls through, so
+`F1` opens the `load` topic beside the dialog and `C-x o` leaves it open.)*
 
 ## 5. Online help — present from the first gate
 

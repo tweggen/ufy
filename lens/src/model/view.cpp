@@ -8,6 +8,7 @@
 
 #include "../modreg/help.hpp"
 #include "text-wrap.hpp"
+#include "unicode.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -911,6 +912,211 @@ void drawSource( CellGrid& grid, const Model& model, const Rect& inner,
 
 
 /** One tile: a titled box, with the buffer's placeholder lines inside. */
+/**
+ * `text` cut to `width` columns from the FRONT, marked with an ellipsis:
+ * for a path, whose end is the part that names it.
+ */
+std::string elideFront( const std::string& text, int width )
+{
+    if( width <= 0 || displayWidth( text ) <= width ) {
+        return text;
+    }
+    const std::vector<Cluster> parts = clusters( text );
+    std::string tail;
+    int used = 1;   /* the ellipsis */
+    for( std::size_t i = parts.size(); i-- > 0; ) {
+        const std::string piece = text.substr( parts[i].begin, parts[i].end - parts[i].begin );
+        const int w = parts[i].width;
+        if( used + w > width ) { break; }
+        tail = piece + tail;
+        used += w;
+    }
+    return "\xe2\x80\xa6" + tail;
+}
+
+
+/**
+ * G4: the Image panel. What this world's image is, whether the world has
+ * moved since, what a save would write as its startup goal, what an
+ * insert would do, and the files the world was built from. Its keys on
+ * the last line, so the panel says how to use it.
+ */
+void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
+{
+    const ImageState& im = model.image();
+    Attr label;
+    label.colour = Colour::Dim;
+    Attr dim;
+    dim.colour = Colour::Dim;
+
+    /* The key line is kept whatever else has to go. */
+    const int keyRow = inner.h > 1 ? inner.y + inner.h - 1 : -1;
+    const int lastRow = keyRow >= 0 ? keyRow : inner.y + inner.h;
+    int y = inner.y;
+
+    const auto row = [ & ]( const char* name, const std::string& value,
+                            const Attr& attr ) {
+        if( y >= lastRow ) { return; }
+        const int at = grid.drawText( inner.x, y, name, inner.w, label );
+        grid.drawText( inner.x + std::max( at, 10 ), y, value,
+                       inner.w - std::max( at, 10 ), attr );
+        ++y;
+    };
+
+    /* A path's end names the file; its start is what a narrow tile drops. */
+    const int valueWidth = std::max( 1, inner.w - 10 );
+    if( im.path.empty() ) {
+        row( "image", "none yet \xc2\xb7 s saves this world as one", dim );
+    } else {
+        const std::string verb = im.pathLoaded ? "loaded from " : "saved to ";
+        row( "image", verb + elideFront( im.path, valueWidth - displayWidth( verb ) ),
+             Attr() );
+    }
+    if( model.capabilities().location != "local"
+        && !model.capabilities().location.empty() ) {
+        /* SESSION-API.md section 7: paths are the core's. */
+        row( "", "paths are on " + model.capabilities().location, dim );
+    }
+
+    if( !im.generationKnown ) {
+        row( "state", "no session", dim );
+    } else if( hasUnsavedChanges( im ) ) {
+        Attr warn;
+        warn.colour = Colour::Warning;
+        warn.bold = true;
+        std::ostringstream os;
+        os << "unsaved \xc2\xb7 changed since generation " << im.cleanGeneration
+           << ", now " << im.generation;
+        row( "state", os.str(), warn );
+    } else {
+        row( "state", im.path.empty() ? "unchanged since lens started"
+                                      : ( im.pathLoaded ? "unchanged since loaded"
+                                                        : "unchanged since saved" ),
+             Attr() );
+    }
+
+    row( "startup", im.startupGoal.empty() ? std::string( "(none) \xc2\xb7 g sets one" )
+                                           : im.startupGoal,
+         im.startupGoal.empty() ? dim : Attr() );
+    row( "insert", std::string( "\xe2\x97\x82 " ) + policyName( im.policy ) + " \xe2\x96\xb8",
+         Attr() );
+    if( model.catalogue().loaded ) {
+        /* What the program holds: the engine's builtins and the helpers
+         * desugaring makes are not what anyone means by "the world". */
+        std::uint32_t predicates = 0;
+        std::uint32_t clauses = 0;
+        for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+            if( e.origin.kind == us::Origin::Kind::Builtin
+                || e.origin.kind == us::Origin::Kind::Synthesized
+                || e.clauseCount == 0 ) {
+                continue;
+            }
+            ++predicates;
+            clauses += e.clauseCount;
+        }
+        std::ostringstream os;
+        os << predicates << ( predicates == 1 ? " predicate, " : " predicates, " )
+           << clauses << ( clauses == 1 ? " clause" : " clauses" );
+        row( "world", os.str(), Attr() );
+    }
+    if( !im.lastOutcome.empty() ) {
+        Attr outcome;
+        if( im.lastFailed ) { outcome.colour = Colour::Error; }
+        row( "last", im.lastOutcome, outcome );
+    }
+
+    /*
+     * The files the world was built from, as the catalogue knows them --
+     * by module, in the order they were read. No digest-drift marker yet:
+     * the boundary does not report a module's digest, and lens reading
+     * the image itself would be wrong for a remote core.
+     */
+    std::vector<std::pair<us::ModuleId, std::string>> modules;
+    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+        if( e.origin.kind != us::Origin::Kind::Module || e.origin.file.empty() ) {
+            continue;
+        }
+        bool seen = false;
+        for( const auto& m : modules ) {
+            if( m.second == e.origin.file ) { seen = true; break; }
+        }
+        if( !seen ) { modules.emplace_back( e.key.module, e.origin.file ); }
+    }
+    std::sort( modules.begin(), modules.end() );
+    if( y < lastRow ) { ++y; }
+    if( modules.empty() ) {
+        row( "modules", model.catalogue().loaded ? "(none: nothing was read from a file)"
+                                                 : "(no listing yet)", dim );
+    } else {
+        const int room = lastRow - y;
+        for( std::size_t i = 0; i < modules.size() && y < lastRow; ++i ) {
+            const bool lastFitting = (int) i == room - 1 && i + 1 < modules.size();
+            if( lastFitting ) {
+                std::ostringstream os;
+                os << "(+" << ( modules.size() - i ) << " more)";
+                row( "", os.str(), dim );
+                break;
+            }
+            row( i == 0 ? "modules" : "", elideFront( modules[i].second, valueWidth ),
+                 Attr() );
+        }
+    }
+
+    if( keyRow >= 0 ) {
+        grid.drawText( inner.x, keyRow,
+                       "s Save  l Load  i Insert  g Startup goal  "
+                       "\xe2\x97\x82\xe2\x96\xb8 Policy  F1 Help",
+                       inner.w, dim );
+    }
+}
+
+
+/**
+ * G4.12: the load confirmation. Says what is about to happen, what would
+ * be lost, and the three answers -- UI.md section 10 rule 3, "destructive
+ * things are named".
+ */
+void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
+{
+    Attr bold;
+    bold.bold = true;
+    Attr warn;
+    warn.colour = Colour::Warning;
+    Attr dim;
+    dim.colour = Colour::Dim;
+
+    /*
+     * The question and its answers first, whatever the tile's size: a
+     * dialog clipped to what it would lose, with the keys cut off below,
+     * asks something nobody can see how to answer. At 80x24 the tile is
+     * six rows.
+     */
+    std::vector<std::pair<std::string, Attr>> lines;
+    lines.emplace_back( "Load " + elideFront( model.image().confirmPath,
+                                              std::max( 8, inner.w - 30 ) )
+                        + "? It replaces this world.", bold );
+    lines.emplace_back( "y load it \xc2\xb7 n or Esc keeps this world \xc2\xb7 F1 help", bold );
+    lines.emplace_back( "Lost unless saved first (F2):", Attr() );
+    const std::vector<std::string> losses = model.loadLosses();
+    for( std::size_t i = 0; i < losses.size(); ++i ) {
+        lines.emplace_back( "  - " + losses[i], warn );
+    }
+
+    const int rows = inner.h;
+    for( int i = 0; i < rows && i < (int) lines.size(); ++i ) {
+        const bool cut = i == rows - 1 && (int) lines.size() > rows;
+        if( cut ) {
+            std::ostringstream os;
+            os << "  (+" << ( lines.size() - (std::size_t) i ) << " more)";
+            grid.drawText( inner.x, inner.y + i, os.str(), inner.w, dim );
+            break;
+        }
+        grid.drawText( inner.x, inner.y + i, lines[ (std::size_t) i ].first, inner.w,
+                       lines[ (std::size_t) i ].second );
+    }
+}
+
+
 void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
                bool focused )
 {
@@ -982,6 +1188,12 @@ void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
         return;
     case PanelKind::Catalogue:
         drawCatalogue( grid, model, inner, focused );
+        return;
+    case PanelKind::Image:
+        drawImage( grid, model, inner );
+        return;
+    case PanelKind::Confirm:
+        drawConfirm( grid, model, inner );
         return;
     case PanelKind::Placeholder:
         break;

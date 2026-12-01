@@ -150,6 +150,7 @@ add_library(lens-model STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/cell-grid.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/completion.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/help-content.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/results.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/undo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/editor.cpp"
@@ -295,6 +296,25 @@ if(NOT MSVC)
 endif()
 add_test(NAME lens-session COMMAND lens-session-test)
 set_tests_properties(lens-session PROPERTIES TIMEOUT 300)
+
+# Gate G4 from lens's side: save, load and insert through the commands, the
+# startup goal in the transcript, and the confirmation before a load over
+# unsaved changes -- against a real engine, asserted on the model.
+add_executable(lens-image-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/image-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+)
+target_link_libraries(lens-image-test PRIVATE lens-model lens-modreg lens-layout
+                                            vault-unify-core)
+target_include_directories(lens-image-test PRIVATE "${LENS_UNIFY_DIR}/src")
+if(NOT MSVC)
+    target_compile_options(lens-image-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-image COMMAND lens-image-test)
+set_tests_properties(lens-image PROPERTIES TIMEOUT 300)
 
 add_executable(lens-grid-test "${CMAKE_CURRENT_SOURCE_DIR}/test/grid-test.cpp")
 target_link_libraries(lens-grid-test PRIVATE lens-model)
@@ -503,6 +523,8 @@ if(BASH_PROGRAM)
         "transcript-parse-error|80x24|run|transcript-parse-error"
         "transcript-output|80x24|run|transcript-output"
         "inspect-tree|120x40|full|inspect-tree"
+        "image-startup|120x40|run|image-startup"
+        "load-confirm-80x24|80x24|run|load-confirm"
     )
 
     foreach(LENS_SCREEN ${LENS_SCREENS})

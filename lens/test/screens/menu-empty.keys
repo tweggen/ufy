@@ -1,5 +1,5 @@
-# M-i: Image has nothing registered under it yet (gate G4), and says so
+# M-d: Debug has nothing registered under it yet (gate G6), and says so
 # rather than dropping down an empty box -- a heading with nothing under it
 # would make the bar look like it was lying about what exists. (It was Edit
-# until G3.6 put Undo and Redo there.)
-M-i
+# until G3.6 put Undo and Redo there, and Image until G4 filled that.)
+M-d

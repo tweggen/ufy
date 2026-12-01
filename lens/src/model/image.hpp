@@ -1,0 +1,111 @@
+#if !defined( _LENS_MODEL_IMAGE_HPP )
+#define _LENS_MODEL_IMAGE_HPP
+
+/**
+ * @file image.hpp
+ *
+ * The Image panel's state -- UI.md section 3, gate G4 -- and the one fact
+ * lens needs to keep a `load` honest: whether the world holds anything no
+ * image has.
+ *
+ * `load` replaces the world. UI.md section 10 rule 3 says a destructive
+ * thing is named and confirmed, and section 8 says `load` is "the one
+ * bright line" undo cannot cross. So before a load lens has to know
+ * whether there is something to lose, and say what. It knows from the
+ * world generation every event carries (EventHeader::worldGeneration):
+ * the world moved since it was last saved or loaded, or it did not.
+ * Whether a query moved it -- an assert, which no `Defined` reports -- is
+ * seen the same way, which is why this does not count `WorldChanged`.
+ *
+ * Like the rest of model/, this sees `vault-unify-session.hpp` and nothing
+ * else of the engine.
+ */
+
+#include "vault-unify-session.hpp"
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace lens {
+
+namespace us = vault::unify::session;
+
+/** A save, load or insert lens sent and the core has not answered yet. */
+struct ImageRequest {
+    std::string kind;   //!< "save", "load" or "insert"
+    std::string path;
+};
+
+struct ImageState {
+    /**
+     * The image this world was last saved to or loaded from; empty for
+     * neither. What `save` and `load` offer first, since saving where the
+     * world came from is the usual thing to do.
+     */
+    std::string path;
+    bool        pathLoaded = false;   //!< `path` was loaded rather than saved
+
+    /** Written as the image's `@startup` by the next save. One line. */
+    std::string startupGoal;
+
+    /** Which OverwritePolicy `insert` uses; kPolicyReplace by default. */
+    int policy = 1;
+
+    /** The last file inserted, offered again by the next insert. */
+    std::string insertPath;
+
+    /** What the last save, load or insert did, as one line. */
+    std::string lastOutcome;
+    bool        lastFailed = false;
+
+    // -- what an unconfirmed load would lose -----------------------------
+
+    /** False until the first event: before it lens knows no generation. */
+    bool    generationKnown = false;
+    /** The newest world generation any event has carried. */
+    us::Gen generation = 0;
+    /** The generation the world had when last saved or loaded. */
+    us::Gen cleanGeneration = 0;
+    /** Defines, inserts and undefines that changed the world since. */
+    std::uint32_t changes = 0;
+    /** A query's own event showed the world moving: an assert or retract. */
+    bool    queryChanges = false;
+
+    /** Sent and unanswered, by request id. */
+    std::map<us::RequestId, ImageRequest> pending;
+
+    /** The load the confirmation dialog is asking about; empty when none. */
+    std::string confirmPath;
+};
+
+/**
+ * Whether a load now would lose something: the world moved since it was
+ * last saved or loaded (or, never having been either, since lens first
+ * saw it).
+ */
+bool hasUnsavedChanges( const ImageState& image );
+
+/**
+ * Keep the generation bookkeeping up to date with one event. Called for
+ * every event, before anything else looks at it. `Saved` and `Loaded`
+ * reset what counts as clean; see image.cpp for the rules.
+ */
+void trackImageGeneration( ImageState& image, const us::Event& event );
+
+/**
+ * What the confirmation dialog says will be lost, one line each: how many
+ * definitions, whether queries changed facts, and the generations.
+ */
+std::vector<std::string> unsavedChangesLines( const ImageState& image );
+
+/** `3 modules, 2 changes, 1234 bytes` -- the counts a Saved reports. */
+std::string savedSummary( const us::Saved& saved );
+
+/** `3 modules, 2 changes` (and parse errors, if any) for a Loaded. */
+std::string loadedSummary( const us::Loaded& loaded );
+
+} // namespace lens
+
+#endif // _LENS_MODEL_IMAGE_HPP

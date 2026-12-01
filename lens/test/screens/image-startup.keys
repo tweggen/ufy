@@ -1,0 +1,23 @@
+# G4 and G4.10 on screen: a world saved with a startup goal, loaded back,
+# the goal's answer in the transcript under the load -- and the Image panel
+# saying where the world came from. The image is a relative path: the
+# runner starts lens in a scratch directory of its own.
+type colour( red );
+Enter
+M-x
+type image.startup
+Enter
+C-u
+type colour( $x )
+Enter
+F2
+C-u
+type a.ufyimg
+Enter
+M-x
+type image.load
+Enter
+Enter
+M-x
+type view.image
+Enter

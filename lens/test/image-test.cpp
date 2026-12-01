@@ -1,0 +1,905 @@
+/**
+ * @file image-test.cpp
+ *
+ * Gate G4 from lens's side: save, load and insert as a user reaches them --
+ * F2, the Image menu, M-x, the Image panel's keys -- against a real engine,
+ * asserted on the model (rule 6).
+ *
+ * The engine half of every criterion is `unify-engine-image-*` and
+ * `unify-engine-insert`. What is claimed here is what only lens can get
+ * wrong: that the startup goal's output reaches the transcript (G4.10),
+ * that a load over unsaved changes asks first and that declining it leaves
+ * everything as it was (G4.12), and that the help is where F1 says (H).
+ */
+
+#include "session-rig.hpp"
+
+#include "../src/model/view.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace unify_test;
+using namespace lens;
+using lens_test::Rig;
+
+namespace fs = std::filesystem;
+
+/** A directory of its own, removed afterwards. */
+struct Scratch {
+    fs::path dir;
+    Scratch()
+    {
+        static int serial = 0;
+        std::ostringstream name;
+        name << "lens-image-test-" << std::hash<std::string>()( fs::current_path().string() )
+             << "-" << ++serial << "-" << (const void*) this;
+        dir = fs::temp_directory_path() / name.str();
+        fs::remove_all( dir );
+        fs::create_directories( dir );
+    }
+    ~Scratch()
+    {
+        std::error_code ec;
+        fs::remove_all( dir, ec );
+    }
+    std::string path( const std::string& name ) const { return ( dir / name ).string(); }
+};
+
+void writeFile( const std::string& path, const std::string& text )
+{
+    std::ofstream out( path.c_str(), std::ios::binary );
+    out << text;
+}
+
+bool mentions( const std::string& haystack, const std::string& needle )
+{
+    return haystack.find( needle ) != std::string::npos;
+}
+
+/** Run a command the way a user without its key would: M-x, its id, Enter. */
+void command( Rig& rig, const std::string& id )
+{
+    rig.press( "M-x" );
+    rig.type( id );
+    rig.press( "Enter" );
+}
+
+/** Answer the minibuffer's question, replacing what it offered. */
+void answer( Rig& rig, const std::string& text )
+{
+    UT_CHECK_MSG( rig.model().promptActive(), "no prompt is asking" );
+    rig.press( "C-u" );
+    rig.type( text );
+    rig.press( "Enter" );
+}
+
+void save( Rig& rig, const std::string& path )
+{
+    rig.press( "F2" );
+    answer( rig, path );
+}
+
+void load( Rig& rig, const std::string& path )
+{
+    command( rig, "image.load" );
+    answer( rig, path );
+}
+
+void setStartup( Rig& rig, const std::string& goal )
+{
+    command( rig, "image.startup" );
+    answer( rig, goal );
+}
+
+/** The transcript lines of one kind, in order. */
+std::vector<std::string> lines( Rig& rig, TranscriptEntry::Kind kind )
+{
+    std::vector<std::string> out;
+    for( const TranscriptEntry& e : rig.transcript().entries ) {
+        if( e.kind == kind ) { out.push_back( e.text ); }
+    }
+    return out;
+}
+
+bool hasLine( Rig& rig, const std::string& needle )
+{
+    for( const TranscriptEntry& e : rig.transcript().entries ) {
+        if( mentions( e.text, needle ) ) { return true; }
+    }
+    return false;
+}
+
+/** name/arity -> clauses, every module, as the catalogue shows the world. */
+std::map<std::string, std::uint32_t> catalogueOf( Rig& rig )
+{
+    std::map<std::string, std::uint32_t> out;
+    for( const us::CatalogueEntry& e : rig.model().catalogue().entries ) {
+        if( e.origin.kind == us::Origin::Kind::Builtin ) { continue; }
+        std::ostringstream key;
+        key << e.key.name << "/" << e.key.arity;
+        out[ key.str() ] += e.clauseCount;
+    }
+    return out;
+}
+
+/** The answers to `goal`, as the transcript shows them. */
+std::vector<std::string> answers( Rig& rig, const std::string& goal )
+{
+    rig.focus( PanelKind::Transcript );
+    const std::size_t before = rig.transcript().entries.size();
+    rig.submit( goal );
+    std::vector<std::string> out;
+    const std::vector<TranscriptEntry>& entries = rig.transcript().entries;
+    for( std::size_t i = before; i < entries.size(); ++i ) {
+        if( entries[i].kind == TranscriptEntry::Kind::Solution ) {
+            out.push_back( entries[i].text );
+        }
+    }
+    return out;
+}
+
+const Buffer* focused( Rig& rig ) { return rig.model().focusedBuffer(); }
+
+/** A model with no engine behind it, for events built by hand. */
+Model engineless()
+{
+    Model model;
+    model.setGeometry( 120, 40 );
+    registerShellCommands( model );
+    model.keymap() = defaultKeymap();
+    applyStockLayout( model, "run" );
+    model.rebuildHelp();
+    us::Capabilities caps;
+    caps.images = true;
+    model.setCapabilities( caps );
+    return model;
+}
+
+us::Event at( us::Gen generation, us::EventBody body )
+{
+    us::Event event;
+    event.header.worldGeneration = generation;
+    event.body = body;
+    return event;
+}
+
+} // namespace
+
+
+int main()
+{
+    Registry registry;
+
+    // -- the commands --------------------------------------------------------
+
+    registry.add( "G4 the Image menu holds the panel and its actions; F2 saves", []() {
+        Rig rig;
+        int heading = -1;
+        const std::vector<MenuHeading> headings = menuHeadings();
+        for( std::size_t i = 0; i < headings.size(); ++i ) {
+            if( headings[i].name == "Image" ) { heading = (int) i; }
+        }
+        UT_CHECK( heading >= 0 );
+        std::vector<std::string> ids;
+        for( const Command* c : rig.model().menuItems( heading ) ) {
+            ids.push_back( c->id() );
+        }
+        const std::vector<std::string> expected = {
+            "view.image", "image.save", "image.load", "image.insert",
+            "image.startup", "image.policy" };
+        UT_CHECK_MSG( ids == expected, "the Image menu holds " << ids.size() << " items" );
+
+        KeySeq f2;
+        parseKeySeq( "F2", f2 );
+        UT_CHECK_EQ( rig.model().keymap().lookup( f2 ), std::string( "image.save" ) );
+
+        /* The core says it can, so they are enabled -- and each explains
+         * itself in a topic that exists (G4 H). */
+        UT_CHECK( rig.model().capabilities().images );
+        for( const std::string& id : expected ) {
+            const Command* c = rig.model().commands().find( id );
+            UT_CHECK( c != NULL && c->enabled( rig.model() ) );
+            UT_CHECK_MSG( rig.model().helpBook()->topic( c->helpTopic() ) != NULL,
+                          id << " links help topic '" << c->helpTopic() << "'" );
+        }
+    } );
+
+    registry.add( "G4 without an engine the three verbs are disabled, not hidden", []() {
+        Model model = engineless();
+        model.setCapabilities( us::Capabilities() );
+        for( const char* id : { "image.save", "image.load", "image.insert" } ) {
+            const Command* c = model.commands().find( id );
+            UT_CHECK( c != NULL && !c->enabled( model ) );
+        }
+        /* Still in M-x: discovering a command does not need it to work. */
+        bool listed = false;
+        for( const Command* c : model.paletteMatches() ) {
+            if( c->id() == "image.load" ) { listed = true; }
+        }
+        UT_CHECK( listed );
+    } );
+
+    // -- save ------------------------------------------------------------------
+
+    registry.add( "G4 F2 saves to the file given; the world is then unchanged since", []() {
+        Scratch scratch;
+        Rig rig;
+        UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+        rig.submit( "colour( red );" );
+        UT_CHECK( hasUnsavedChanges( rig.model().image() ) );
+        UT_CHECK_EQ( rig.model().image().changes, std::uint32_t( 1 ) );
+
+        rig.press( "F2" );
+        const Buffer* prompt = focused( rig );
+        UT_CHECK( prompt != NULL && prompt->kind == PanelKind::Palette );
+        UT_CHECK_EQ( prompt->palette.input, std::string( "world.ufyimg" ) );
+        answer( rig, scratch.path( "a.ufyimg" ) );
+
+        UT_CHECK( fs::exists( scratch.path( "a.ufyimg" ) ) );
+        UT_CHECK_EQ( rig.model().image().path, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( !rig.model().image().pathLoaded );
+        UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+        UT_CHECK_MSG( hasLine( rig, "-- saved " + scratch.path( "a.ufyimg" )
+                                    + ": 0 modules, 1 change, " ),
+                      rig.dump() );
+
+        /* The next save offers where this world went last. */
+        rig.press( "F2" );
+        UT_CHECK_EQ( focused( rig )->palette.input, scratch.path( "a.ufyimg" ) );
+        rig.press( "Esc" );
+        UT_CHECK( !rig.model().paletteActive() );
+    } );
+
+    registry.add( "G4 a save that cannot be written says so and changes nothing", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "no/such/dir/a.ufyimg" ) );
+        UT_CHECK( rig.model().image().lastFailed );
+        UT_CHECK( rig.model().image().path.empty() );
+        UT_CHECK( hasUnsavedChanges( rig.model().image() ) );
+        UT_CHECK_MSG( hasLine( rig, "-- save " + scratch.path( "no/such/dir/a.ufyimg" )
+                                    + " failed: " ),
+                      rig.dump() );
+    } );
+
+    // -- load and the startup goal: G4.10 -----------------------------------
+
+    registry.add( "G4.10 a load runs the startup goal; its output reaches the transcript", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "greet.ufyimg" );
+        {
+            Rig rig;
+            rig.submit( "greet( $who ) { print( \"hello\" ); print( $who ); }" );
+            setStartup( rig, "greet( world )" );
+            UT_CHECK_EQ( rig.model().image().startupGoal, std::string( "greet( world )" ) );
+            save( rig, image );
+            UT_CHECK( !rig.model().image().lastFailed );
+        }
+
+        Rig rig;
+        load( rig, image );
+        UT_CHECK_MSG( !focused( rig ) || focused( rig )->kind != PanelKind::Confirm,
+                      "a fresh world has nothing to lose, so nothing to confirm" );
+        UT_CHECK_MSG( hasLine( rig, "-- loaded " + image + ": 0 modules, 1 change" ),
+                      rig.dump() );
+
+        /* As if typed: an input line, re-runnable, and its query's rows. */
+        const std::vector<TranscriptEntry>& entries = rig.transcript().entries;
+        std::size_t at = entries.size();
+        for( std::size_t i = 0; i < entries.size(); ++i ) {
+            if( entries[i].kind == TranscriptEntry::Kind::Input
+                && entries[i].source == "greet( world )" ) { at = i; }
+        }
+        UT_CHECK_MSG( at < entries.size(), "no startup line" << rig.dump() );
+        const us::QueryId startup = entries[at].query;
+        UT_CHECK( startup != us::kNoQuery );
+        UT_CHECK_EQ( rig.count( TranscriptEntry::Kind::Output, startup ), std::size_t( 2 ) );
+        UT_CHECK_MSG( hasLine( rig, "hello" ) && hasLine( rig, "world" ), rig.dump() );
+        UT_CHECK_MSG( hasLine( rig, "-- 1 solution" ), rig.dump() );
+        UT_CHECK_EQ( rig.model().results().query, startup );
+        UT_CHECK( rig.transcript().finished );
+
+        /* The image's goal is the world's now, so saving again keeps it. */
+        UT_CHECK_EQ( rig.model().image().startupGoal, std::string( "greet( world )" ) );
+        UT_CHECK( rig.model().image().pathLoaded );
+        UT_CHECK_EQ( rig.model().image().path, image );
+    } );
+
+    registry.add( "G4.10 a failing startup goal reports, and the load stands", []() {
+        Scratch scratch;
+        for( const std::string& goal : { std::string( "never( 2 )" ),
+                                        std::string( "nosuch( 1 )" ) } ) {
+            const std::string image = scratch.path( "fail.ufyimg" );
+            {
+                Rig rig;
+                rig.submit( "never( 1 );" );
+                setStartup( rig, goal );
+                save( rig, image );
+            }
+            Rig rig;
+            load( rig, image );
+            UT_CHECK_MSG( !rig.model().image().lastFailed, rig.model().image().lastOutcome );
+            UT_CHECK_MSG( hasLine( rig, "-- loaded " + image ), rig.dump() );
+            UT_CHECK_MSG( hasLine( rig, "?- " + goal ), rig.dump() );
+            const std::vector<std::string> status = lines( rig, TranscriptEntry::Kind::Status );
+            UT_CHECK_MSG( !status.empty()
+                              && ( mentions( status.back(), "-- no solutions" )
+                                   || mentions( status.back(), "-- failed" ) ),
+                          goal << rig.dump() );
+            /* Loaded all the same. */
+            UT_CHECK_EQ( catalogueOf( rig )[ "never/1" ], std::uint32_t( 1 ) );
+            UT_CHECK( answers( rig, "never( $x )" ) == std::vector<std::string>{ "$x = 1" } );
+        }
+    } );
+
+    registry.add( "G4 a load that fails says why, and the world is as it was", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        writeFile( scratch.path( "bad.ufyimg" ), "#!ufy-image 2\n" );
+        load( rig, scratch.path( "bad.ufyimg" ) );
+        UT_CHECK( rig.model().image().lastFailed );
+        UT_CHECK_MSG( hasLine( rig, "-- load " + scratch.path( "bad.ufyimg" ) + " failed: " )
+                          && hasLine( rig, "this world is as it was" ),
+                      rig.dump() );
+        /* Still the image it came from, and still answering. */
+        UT_CHECK_EQ( rig.model().image().path, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( answers( rig, "colour( $x )" ) == std::vector<std::string>{ "$x = red" } );
+    } );
+
+    // -- the confirmation: G4.12 ---------------------------------------------
+
+    registry.add( "G4.12 a load over unsaved changes asks first; n changes nothing", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "a.ufyimg" );
+        for( const char* decline : { "n", "Esc", "C-g", "N" } ) {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+            rig.submit( "colour( green );" );
+            UT_CHECK( rig.model().loadWouldLose() );
+
+            const std::size_t tiles = rig.model().layout().tileCount();
+            const TileId before = rig.model().layout().focused();
+            const std::map<std::string, std::uint32_t> world = catalogueOf( rig );
+            const us::Gen generation = rig.model().image().generation;
+            const std::size_t loadsAsked = rig.asked( "load" );
+
+            load( rig, image );
+            UT_CHECK_MSG( focused( rig ) && focused( rig )->kind == PanelKind::Confirm,
+                          "no confirmation" );
+            UT_CHECK( rig.model().confirmActive() );
+            UT_CHECK_EQ( rig.asked( "load" ), loadsAsked );
+            UT_CHECK_EQ( rig.model().image().confirmPath, image );
+            const std::vector<std::string> losses = rig.model().loadLosses();
+            UT_CHECK_MSG( !losses.empty() && losses[0] == "1 definition, insert or undefine",
+                          ( losses.empty() ? std::string() : losses[0] ) );
+            UT_CHECK( mentions( losses.back(), "when saved to " + image ) );
+            /* And the dialog says it, not only the model. */
+            const std::string screen = view( rig.model() ).toText();
+            UT_CHECK_MSG( mentions( screen, "1 definition, insert or undefine" ),
+                          "the dialog does not name what is lost" );
+
+            rig.press( decline );
+            UT_CHECK_MSG( !rig.model().confirmActive(), decline );
+            UT_CHECK_EQ( rig.asked( "load" ), loadsAsked );
+            UT_CHECK_EQ( rig.model().layout().tileCount(), tiles );
+            UT_CHECK_EQ( rig.model().layout().focused(), before );
+            UT_CHECK( catalogueOf( rig ) == world );
+            UT_CHECK_EQ( rig.model().image().generation, generation );
+            UT_CHECK( rig.model().image().confirmPath.empty() );
+            UT_CHECK_MSG( mentions( rig.model().message(), "this world is as it was" ),
+                          rig.model().message() );
+            UT_CHECK( answers( rig, "colour( $x )" )
+                      == ( std::vector<std::string>{ "$x = red", "$x = green" } ) );
+        }
+    } );
+
+    registry.add( "G4.12 y loads, and what the dialog named is gone", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "a.ufyimg" );
+        for( const char* accept : { "y", "Enter" } ) {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+            rig.submit( "colour( green );" );
+            load( rig, image );
+            UT_CHECK( rig.model().confirmActive() );
+            rig.press( accept );
+            UT_CHECK( !rig.model().confirmActive() );
+            UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 1 ) );
+            UT_CHECK_MSG( hasLine( rig, "-- loaded " + image ), rig.dump() );
+            UT_CHECK( !rig.model().loadWouldLose() );
+            UT_CHECK( answers( rig, "colour( $x )" ) == std::vector<std::string>{ "$x = red" } );
+        }
+    } );
+
+    registry.add( "G4.12 what a query asserted counts as unsaved, and is named", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "sensor( kitchen, on );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( !rig.model().loadWouldLose() );
+        rig.submit( "assert( sensor( hall, off ) )" );
+        UT_CHECK( rig.model().loadWouldLose() );
+        UT_CHECK( rig.model().image().queryChanges );
+        UT_CHECK_EQ( rig.model().image().changes, std::uint32_t( 0 ) );
+        bool named = false;
+        for( const std::string& line : rig.model().loadLosses() ) {
+            if( line == "facts that queries asserted or retracted" ) { named = true; }
+        }
+        UT_CHECK( named );
+
+        /* Saved, it is in the image; the world is clean again -- and a
+         * define after that is a definition, not a query's doing. */
+        save( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( !rig.model().loadWouldLose() );
+        UT_CHECK( !rig.model().image().queryChanges );
+        rig.submit( "colour( red );" );
+        UT_CHECK_EQ( rig.model().loadLosses().size(), std::size_t( 2 ) );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        load( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK_MSG( answers( rig, "sensor( $where, $state )" )
+                          == ( std::vector<std::string>{ "$state = on, $where = kitchen",
+                                                         "$state = off, $where = hall" } ),
+                      rig.dump() );
+    } );
+
+    registry.add( "G4.12 the count is of what changed the world, and nothing else", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        const ImageState& im = rig.model().image();
+        UT_CHECK_EQ( im.changes, std::uint32_t( 0 ) );
+
+        /* A redefinition that only replaces: one. */
+        CommandRequest redefine;
+        redefine.kind = "redefine";
+        redefine.text = "colour( blue );";
+        redefine.index = (std::uint64_t) kPolicyReplace;
+        rig.issue( redefine );
+        UT_CHECK_EQ( im.changes, std::uint32_t( 1 ) );
+        UT_CHECK( !im.queryChanges );
+        std::vector<std::string> losses = rig.model().loadLosses();
+        UT_CHECK_MSG( losses.size() == 2 && losses[0] == "1 definition, insert or undefine",
+                      losses.size() );
+
+        /* An undefine: two. */
+        us::PredicateKey colour;
+        colour.name = "colour";
+        colour.arity = 1;
+        rig.bridge().session().undefine( colour, colour.module );
+        rig.settle();
+        UT_CHECK_EQ( im.changes, std::uint32_t( 2 ) );
+        UT_CHECK( answers( rig, "colour( $x )" ).empty() );
+
+        /* An undefine of nothing, and an insert the policy refuses: the
+         * core answers both with a Defined, and neither changed a thing. */
+        rig.bridge().session().undefine( colour, colour.module );
+        rig.settle();
+        const std::string file = scratch.path( "dup.ufy" );
+        writeFile( file, "shape( round );\n" );
+        rig.submit( "shape( square );" );
+        UT_CHECK_EQ( im.changes, std::uint32_t( 3 ) );
+        rig.model().image().policy = kPolicyFail;
+        command( rig, "image.insert" );
+        answer( rig, file );
+        UT_CHECK_MSG( hasLine( rig, "-- " + file + " not inserted: " ), rig.dump() );
+        UT_CHECK_EQ( im.changes, std::uint32_t( 3 ) );
+        losses = rig.model().loadLosses();
+        UT_CHECK_MSG( losses.size() == 2 && losses[0] == "3 definitions, inserts and undefines",
+                      ( losses.empty() ? std::string() : losses[0] ) );
+    } );
+
+    registry.add( "G4.12 a load starts the count afresh, and the dialog says from where", []() {
+        Scratch scratch;
+        const std::string a = scratch.path( "a.ufyimg" );
+        const std::string b = scratch.path( "b.ufyimg" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, a );
+        }
+        Rig rig;
+        rig.submit( "sensor( kitchen, on );" );
+        rig.submit( "assert( sensor( hall, off ) )" );
+        UT_CHECK( rig.model().image().changes > 0 && rig.model().image().queryChanges );
+        load( rig, a );
+        rig.press( "y" );
+        UT_CHECK_MSG( hasLine( rig, "-- loaded " + a ), rig.dump() );
+        UT_CHECK_EQ( rig.model().image().changes, std::uint32_t( 0 ) );
+        UT_CHECK( !rig.model().image().queryChanges );
+        UT_CHECK( rig.model().image().pathLoaded );
+
+        rig.submit( "colour( green );" );
+        std::vector<std::string> losses = rig.model().loadLosses();
+        UT_CHECK_MSG( losses.size() == 2 && losses[0] == "1 definition, insert or undefine"
+                          && mentions( losses[1], "when loaded from " + a ),
+                      ( losses.empty() ? std::string() : losses.back() ) );
+
+        /* Saved elsewhere, it is that file the world matches now. */
+        save( rig, b );
+        UT_CHECK_EQ( rig.model().image().path, b );
+        UT_CHECK( !rig.model().image().pathLoaded );
+        rig.submit( "colour( blue );" );
+        losses = rig.model().loadLosses();
+        UT_CHECK_MSG( !losses.empty() && mentions( losses.back(), "when saved to " + b ),
+                      ( losses.empty() ? std::string() : losses.back() ) );
+    } );
+
+    registry.add( "G4 an empty file name sends nothing; a startup goal is trimmed", []() {
+        Rig rig;
+        rig.submit( "colour( red );" );
+        const std::size_t defines = rig.asked( "define" );
+        save( rig, "   " );
+        UT_CHECK_EQ( rig.model().message(), std::string( "no file name given; nothing saved" ) );
+        load( rig, "" );
+        UT_CHECK_EQ( rig.model().message(), std::string( "no file name given; nothing loaded" ) );
+        UT_CHECK( !rig.model().confirmActive() );
+        command( rig, "image.insert" );
+        answer( rig, " " );
+        UT_CHECK_EQ( rig.model().message(),
+                     std::string( "no file name given; nothing inserted" ) );
+        UT_CHECK_EQ( rig.asked( "save" ) + rig.asked( "load" ) + rig.asked( "insert" ),
+                     std::size_t( 0 ) );
+        UT_CHECK_EQ( rig.asked( "define" ), defines );
+
+        setStartup( rig, "  colour( $x )\t" );
+        UT_CHECK_EQ( rig.model().image().startupGoal, std::string( "colour( $x )" ) );
+    } );
+
+    registry.add( "G4.12 an unsent edit in the Source panel counts too", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( !rig.model().loadWouldLose() );
+
+        SourceDefinition& d = rig.model().sourceDefinition();
+        d.set = true;
+        d.key.name = "colour";
+        d.key.arity = 1;
+        d.dirty = true;
+        rig.model().setSourceShows( Model::SourceShows::Definition );
+        UT_CHECK( rig.model().loadWouldLose() );
+        const std::vector<std::string> losses = rig.model().loadLosses();
+        UT_CHECK( losses.size() == 1
+                  && losses[0] == "your edit of colour/1 in the Source panel, never sent" );
+
+        load( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( rig.model().confirmActive() );
+        rig.press( "y" );
+        /* The panel showed the old world; a load clears it. */
+        UT_CHECK( !rig.model().sourceDefinition().set );
+        UT_CHECK( rig.model().sourceShows() == Model::SourceShows::Nothing );
+    } );
+
+    registry.add( "G4.12 the dialog is a tile: F1 explains it, C-x o leaves it open", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        load( rig, scratch.path( "missing.ufyimg" ) );   /* asks before it reads */
+        UT_CHECK( rig.model().confirmActive() );
+
+        UT_CHECK_EQ( rig.model().contextualTopicId(), std::string( "image.load" ) );
+        rig.press( "F1" );
+        const Buffer* help = focused( rig );
+        UT_CHECK( help != NULL && help->kind == PanelKind::Help );
+        UT_CHECK_EQ( help->help.topicId, std::string( "image.load" ) );
+        UT_CHECK( rig.model().confirmActive() );
+
+        /* Away and back: `n` in the transcript is text, not an answer. */
+        rig.focus( PanelKind::Transcript );
+        rig.type( "n" );
+        UT_CHECK( rig.model().confirmActive() );
+        UT_CHECK_EQ( rig.transcript().input, std::string( "n" ) );
+        rig.press( "Backspace" );
+        rig.focus( PanelKind::Confirm );
+        rig.press( "n" );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 0 ) );
+
+        /* Closed by C-x 0 rather than answered: gone, and nothing sent. */
+        load( rig, scratch.path( "missing.ufyimg" ) );
+        rig.press( "C-x 0" );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 0 ) );
+    } );
+
+    registry.add( "G4.12 100 confirmed loads through lens: no query left retained", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "loop.ufyimg" );
+        Rig rig;
+        rig.submit( "tick( 0 );" );
+        rig.submit( "hello( $who ) { print( $who ); }" );
+        setStartup( rig, "hello( up )" );
+        save( rig, image );
+
+        for( int i = 0; i < 100; ++i ) {
+            std::ostringstream fact;
+            fact << "tick( " << ( i + 1 ) << " );";
+            rig.submit( fact.str() );
+            load( rig, image );
+            UT_CHECK( rig.model().confirmActive() );
+            rig.press( "y" );
+            if( !rig.transcript().finished ) { break; }
+        }
+        UT_CHECK( rig.transcript().finished );
+        UT_CHECK_EQ( rig.asked( "load" ), std::size_t( 100 ) );
+        UT_CHECK_EQ( rig.asked( "release" ), std::size_t( 99 ) );
+        /* One retained query: the last startup goal, which the panels show. */
+        UT_CHECK_EQ( rig.bridge().describeNow().retainedQueries, std::uint64_t( 1 ) );
+        UT_CHECK( rig.model().image().pending.empty() );
+        UT_CHECK( answers( rig, "tick( $n )" ) == std::vector<std::string>{ "$n = 0" } );
+        UT_CHECK_EQ( rig.count( TranscriptEntry::Kind::Output ), std::size_t( 100 ) );
+    } );
+
+    registry.add( "G4 world undo does not cross a load", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        UndoEntry entry;
+        entry.label = "colour/1 redefined";
+        rig.model().worldUndo().entries.push_back( entry );
+        load( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( rig.model().message(), std::string( "nothing to undo" ) );
+    } );
+
+    registry.add( "G4 the panel says unsaved; a dialog too small says how much more", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        save( rig, scratch.path( "a.ufyimg" ) );
+        rig.submit( "colour( green );" );
+        rig.submit( "assert( colour( blue ) )" );
+        SourceDefinition& d = rig.model().sourceDefinition();
+        d.set = true;
+        d.key.name = "colour";
+        d.key.arity = 1;
+        d.dirty = true;
+        rig.model().setSourceShows( Model::SourceShows::Definition );
+        const std::vector<std::string> losses = rig.model().loadLosses();
+        UT_CHECK_EQ( losses.size(), std::size_t( 4 ) );
+
+        command( rig, "view.image" );
+        std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "unsaved \xc2\xb7 changed since generation" ), screen );
+
+        /* At 80x24 the dialog's tile is too short for all four: what it
+         * cannot show it counts, rather than dropping it unsaid. */
+        rig.model().setGeometry( 80, 24 );
+        load( rig, scratch.path( "a.ufyimg" ) );
+        UT_CHECK( rig.model().confirmActive() );
+        screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "more)" ), screen );
+        UT_CHECK_MSG( mentions( screen, "y load it" ), screen );
+    } );
+
+    registry.add( "G4 a load's startup goal is running until its query ends", []() {
+        Model model = engineless();
+        model.foldSession( at( 2, us::WorldChanged() ) );
+        TranscriptState& t = model.transcript()->transcript;
+        UT_CHECK( t.finished );
+        us::Loaded loaded;
+        loaded.req = 9;
+        loaded.path = "a.ufyimg";
+        loaded.generation = 1;
+        loaded.startupGoal = "go";
+        loaded.startup = 4;
+        model.foldSession( at( 1, loaded ) );
+        UT_CHECK_MSG( !t.finished, "a startup goal still running shows as idle" );
+        UT_CHECK_EQ( model.results().query, us::QueryId( 4 ) );
+    } );
+
+    registry.add( "G4 after a load, the undo stack trusts the new world's clock", []() {
+        Model model = engineless();
+        /* The old world had come a long way. */
+        model.foldSession( at( 50, us::WorldChanged() ) );
+        us::Loaded loaded;
+        loaded.req = 9;
+        loaded.path = "a.ufyimg";
+        loaded.generation = 3;
+        model.foldSession( at( 3, loaded ) );
+
+        UndoEntry entry;
+        entry.label = "colour/1 redefined";
+        entry.key.name = "colour";
+        entry.key.arity = 1;
+        model.worldUndo().entries.push_back( entry );
+        /* A query asserts in the new world: generation 4, which is lower
+         * than anything the old one reached, and still a change. */
+        model.foldSession( at( 4, us::WorldChanged() ) );
+        UT_CHECK( !model.worldUndo().entries.back().undoable );
+    } );
+
+    registry.add( "G4 an image request's answer is not taken for F3's", []() {
+        Model model = engineless();
+        model.foldSession( at( 1, us::WorldChanged() ) );
+        SourceDefinition& d = model.sourceDefinition();
+        d.set = true;
+        d.key.name = "colour";
+        d.key.arity = 1;
+        d.dirty = true;
+        d.redefinePending = true;
+
+        model.noteImageRequest( 21, "insert", "more.ufy" );
+        us::Defined inserted;
+        inserted.req = 21;
+        us::PredicateKey size;
+        size.name = "size";
+        size.arity = 1;
+        inserted.added.push_back( size );
+        model.foldSession( at( 2, inserted ) );
+        UT_CHECK( d.redefinePending );
+        UT_CHECK( d.dirty );
+
+        model.noteImageRequest( 22, "load", "a.ufyimg" );
+        us::Failed failed;
+        failed.req = 22;
+        failed.reason = "no such file";
+        model.foldSession( at( 2, failed ) );
+        UT_CHECK( d.redefinePending );
+        UT_CHECK_MSG( !mentions( model.message(), "not redefined" ), model.message() );
+    } );
+
+    // -- insert ----------------------------------------------------------------
+
+    registry.add( "G4 an insert is lens's own change: undo beneath it still stands", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        UndoEntry entry;
+        entry.label = "colour/1 redefined";
+        entry.key.name = "colour";
+        entry.key.arity = 1;
+        rig.model().worldUndo().entries.push_back( entry );
+
+        const std::string file = scratch.path( "size.ufy" );
+        writeFile( file, "size( big );\n" );
+        command( rig, "image.insert" );
+        answer( rig, file );
+        UT_CHECK_MSG( hasLine( rig, "-- inserted " + file ), rig.dump() );
+        UT_CHECK_MSG( rig.model().worldUndo().entries.back().undoable,
+                      rig.model().worldUndo().entries.back().reason );
+    } );
+
+    registry.add( "G4 insert under each policy, and a file that cannot go in", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        const std::string file = scratch.path( "more.ufy" );
+        writeFile( file, "colour( blue );\nsize( big );\n" );
+
+        /* replace, the default */
+        UT_CHECK_EQ( rig.model().image().policy, kPolicyReplace );
+        command( rig, "image.insert" );
+        answer( rig, file );
+        UT_CHECK_MSG( hasLine( rig, "-- inserted " + file + ": defined size/1 \xc2\xb7 "
+                                    "colour/1 replaced (1 clause)" ),
+                      rig.dump() );
+        UT_CHECK( answers( rig, "colour( $x )" ) == std::vector<std::string>{ "$x = blue" } );
+        UT_CHECK_EQ( rig.model().image().insertPath, file );
+
+        /* append, from the Image panel: Right steps the policy, i inserts,
+         * and the prompt offers the file inserted last. */
+        command( rig, "view.image" );
+        UT_CHECK( focused( rig )->kind == PanelKind::Image );
+        rig.press( "Right" );
+        UT_CHECK_EQ( rig.model().image().policy, kPolicyAppend );
+        rig.press( "i" );
+        UT_CHECK_EQ( focused( rig )->palette.input, file );
+        rig.press( "Enter" );
+        UT_CHECK_MSG( answers( rig, "colour( $x )" )
+                          == ( std::vector<std::string>{ "$x = blue", "$x = blue" } ),
+                      rig.dump() );
+
+        /* fail: refused, and the world is unchanged. */
+        rig.focus( PanelKind::Image );
+        rig.press( "p" );
+        UT_CHECK_EQ( rig.model().image().policy, kPolicyFail );
+        rig.press( "i" );
+        rig.press( "Enter" );
+        UT_CHECK_MSG( hasLine( rig, "-- " + file + " not inserted: " )
+                          && hasLine( rig, "; the world is unchanged" ),
+                      rig.dump() );
+        UT_CHECK( rig.model().image().lastFailed );
+        UT_CHECK( answers( rig, "colour( $x )" )
+                  == ( std::vector<std::string>{ "$x = blue", "$x = blue" } ) );
+
+        /* A query in the file: refused whatever the policy. */
+        rig.focus( PanelKind::Image );
+        rig.press( "p" );
+        UT_CHECK_EQ( rig.model().image().policy, kPolicyReplace );
+        writeFile( scratch.path( "q.ufy" ), "shape( round );\nquery { print( \"x\" ); }\n" );
+        rig.press( "i" );
+        answer( rig, scratch.path( "q.ufy" ) );
+        UT_CHECK_MSG( hasLine( rig, "-- " + scratch.path( "q.ufy" ) + " not inserted: " ),
+                      rig.dump() );
+        UT_CHECK( catalogueOf( rig ).count( "shape/1" ) == 0 );
+
+        /* A file that is not there. */
+        rig.focus( PanelKind::Image );
+        rig.press( "i" );
+        answer( rig, scratch.path( "absent.ufy" ) );
+        UT_CHECK_MSG( hasLine( rig, "-- insert " + scratch.path( "absent.ufy" ) + " failed: " ),
+                      rig.dump() );
+    } );
+
+    registry.add( "G4 an inserted world saves, loads, and lists its modules", []() {
+        Scratch scratch;
+        const std::string file = scratch.path( "lib.ufy" );
+        writeFile( file, "colour( blue );\n" );
+        Rig rig;
+        command( rig, "image.insert" );
+        answer( rig, file );
+        save( rig, scratch.path( "lib.ufyimg" ) );
+        fs::remove( file );   /* the image holds the text (G4.9) */
+
+        Rig other;
+        load( other, scratch.path( "lib.ufyimg" ) );
+        UT_CHECK( answers( other, "colour( $x )" ) == std::vector<std::string>{ "$x = blue" } );
+        command( other, "view.image" );
+        const std::string screen = view( other.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "lib.ufy\xe2\x94\x82" )   /* the file, then the border */
+                          && mentions( screen, "loaded from \xe2\x80\xa6" )
+                          && mentions( screen, "lib.ufyimg" )
+                          && mentions( screen, "unchanged since loaded" ),
+                      screen );
+    } );
+
+    // -- help: G4 H ------------------------------------------------------------
+
+    registry.add( "G4 H F1 in the Image panel opens its page, and every link resolves", []() {
+        Rig rig;
+        command( rig, "view.image" );
+        UT_CHECK( focused( rig )->kind == PanelKind::Image );
+        rig.press( "F1" );
+        UT_CHECK_EQ( focused( rig )->help.topicId, std::string( "image" ) );
+
+        const HelpBook* book = rig.model().helpBook();
+        for( const char* id : { "image", "image.save", "image.load", "image.insert",
+                                "image.startup", "overwrite-policies" } ) {
+            const HelpTopic* topic = book->topic( id );
+            UT_CHECK_MSG( topic != NULL, id );
+            if( !topic ) { continue; }
+            for( const std::string& line : topic->lines ) {
+                std::string::size_type at = 0;
+                while( ( at = line.find( "[[", at ) ) != std::string::npos ) {
+                    const std::string::size_type end = line.find( "]]", at );
+                    UT_CHECK( end != std::string::npos );
+                    const std::string target = line.substr( at + 2, end - at - 2 );
+                    UT_CHECK_MSG( book->topic( target ) != NULL,
+                                  id << " links [[" << target << "]], which does not exist" );
+                    at = end;
+                }
+            }
+        }
+        /* The page for the startup goal is reachable from the panel's. */
+        bool linked = false;
+        for( const std::string& line : book->topic( "image" )->lines ) {
+            if( mentions( line, "[[image.startup]]" ) ) { linked = true; }
+        }
+        UT_CHECK( linked );
+    } );
+
+    return registry.run( "lens image: save, load, insert and the confirmation "
+                         "against a real engine (G4)" ) == 0
+               ? 0
+               : 1;
+}

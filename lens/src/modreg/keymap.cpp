@@ -299,6 +299,7 @@ Keymap defaultKeymap()
         { "S-Tab",  "window.focus-prev" },
         { "F1",     "help.contextual" },
         { "F5",     "transcript.rerun" },
+        { "F2",     "image.save" },
         { "F3",     "source.redefine" },
         { "C-z",    "edit.undo" },     // the text in Source; the world elsewhere
         { "M-z",    "edit.redo" },
