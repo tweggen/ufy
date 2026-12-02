@@ -12,8 +12,8 @@ by gates whose criteria are executable.
 > | **G1** Shell | **CLOSED** 2026-09-07 | tiling, four layouts, degradation, `--script`, commands, help, palette |
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
+> | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G4** Image | **DISCHARGED** 2026-12-01 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H discharged |
 > | **G6–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
@@ -500,6 +500,12 @@ Three harnesses, all in the repo's established golden style
 
 *Requirement (b), completely.* All seven obligations of
 [IMAGE-FORMAT.md](IMAGE-FORMAT.md) §7 are gate criteria; restated in short:
+
+> **Progress note (2026-12-02). G4 IS CLOSED.** Every criterion, G4.1–G4.15
+> and H, was discharged by 2026-12-01 in seven steps (PRs #12–#19, the last
+> two halves of step 7); the maintainer closed the gate on 2026-12-02 once
+> the last of them was merged. The dated notes below are the record of
+> each step.
 
 > **2026-11-29 — G4 step 2 of 7: the change log and `save`.** The World
 > keeps an ordered log of every mutation: texts parsed into it, including

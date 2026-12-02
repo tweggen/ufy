@@ -14,9 +14,8 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2 and G5 are CLOSED. G3 is done but for G3.7; G4's
-criteria are all discharged (step 7 of 7, the journal and compaction, is
-in; see item 2 below); G6–G9 are untouched.**
+**Gates G0, G1, G2, G4 and G5 are CLOSED (G4 on 2026-12-02; see item 2
+below). G3 is done but for G3.7; G6–G9 are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
