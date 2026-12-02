@@ -2529,6 +2529,17 @@ public:
                             uint64_t& out_generation );
 
     /**
+     * The same, and in the same critical section every clause an entry of
+     * that log appended (SnapshotClause): what the world held at that
+     * generation, clause by clause, for `save --compact`. It walks the
+     * whole clause store under the lock, so a query that asserts waits for
+     * it; only an explicit compaction asks.
+     */
+    void snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
+                            uint64_t& out_generation,
+                            std::vector<SnapshotClause>& out_lsClauses );
+
+    /**
      * Log an append or a runtime retract. LOCKING: the caller holds
      * clauseDbMutex(); public only for ExecutionState::appendClause() and
      * `retract`'s special form, the two call sites, like catalogueAppend().

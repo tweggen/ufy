@@ -195,6 +195,7 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
     if( request.kind == "save" ) {
         us::SaveOptions options;
         options.startupGoal = request.text;
+        options.compact = request.index == 1;   // image.compact
         model.noteImageRequest( m_session->save( request.path, options ),
                                 request.kind, request.path );
         return;

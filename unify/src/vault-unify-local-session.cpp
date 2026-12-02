@@ -491,6 +491,7 @@ Capabilities LocalSession::describe() const
     caps.realCancel = false;            // E8: no bounded slices, no stop
     caps.images = true;                 // save, load and insert (lens G4)
     caps.journal = true;                // IMAGE-FORMAT.md section 8
+    caps.compact = true;                // SaveOptions::compact, gate G4.14
     caps.retention = true;              // solutions are copied out and kept
 
     if( m_started ) {
@@ -1555,8 +1556,13 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
      * such an assert is wholly in this image or wholly out of it.
      */
     std::vector<vault::unify::ChangeEntry> log;
+    std::vector<vault::unify::SnapshotClause> clauses;
     uint64_t generation = 0;
-    m_rt.getWorld()->snapshotChangeLog( log, generation );
+    if( options.compact ) {
+        m_rt.getWorld()->snapshotChangeLog( log, generation, clauses );
+    } else {
+        m_rt.getWorld()->snapshotChangeLog( log, generation );
+    }
 
     const Capabilities caps = describe();
     vault::unify::ImageMeta meta;
@@ -1566,7 +1572,11 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
 
     std::string text, why;
     vault::unify::ImageStats stats;
-    if( !vault::unify::renderImage( log, generation, meta, text, why, &stats ) ) {
+    const bool rendered = options.compact
+        ? vault::unify::renderCompactImage( log, generation, clauses, meta,
+                                            kSessionFileUri, text, why, &stats )
+        : vault::unify::renderImage( log, generation, meta, text, why, &stats );
+    if( !rendered ) {
         emit( Failed{ req, "cannot save: " + why, false } );
         return;
     }
@@ -1582,6 +1592,7 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
     saved.modules = stats.modules;
     saved.changes = stats.changes;
     saved.bytes = text.size();
+    saved.compacted = options.compact;
 
     /*
      * The image holds the world as of `generation`, so that is clean now,

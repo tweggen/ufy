@@ -564,6 +564,25 @@ void World::snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
 }
 
 
+void World::snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
+                               uint64_t& out_generation,
+                               std::vector<SnapshotClause>& out_lsClauses )
+{
+    Guard g( clauseDbMutex() );
+    out_lsEntries = m_changeLog.entries();
+    out_generation = currentGeneration();
+    out_lsClauses.clear();
+    ExecutionState* pRoot = getRootState();
+    const size_t n = pRoot->m_clauseStore.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const Clause* pClause = pRoot->m_clauseStore.at( i );
+        if( pClause && pClause->getOrigin().changeEntry ) {
+            out_lsClauses.push_back( SnapshotClause( pClause, !pClause->isRetired() ) );
+        }
+    }
+}
+
+
 void World::changeLogAppend( const Clause* pClause, ClauseOrigin& io_origin )
 {
     m_changeLog.noteAppend( pClause,

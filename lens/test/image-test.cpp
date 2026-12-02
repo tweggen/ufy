@@ -202,7 +202,7 @@ int main()
             ids.push_back( c->id() );
         }
         const std::vector<std::string> expected = {
-            "view.image", "image.save", "image.load", "image.insert",
+            "view.image", "image.save", "image.compact", "image.load", "image.insert",
             "image.startup", "image.policy", "image.recover" };
         UT_CHECK_MSG( ids == expected, "the Image menu holds " << ids.size() << " items" );
 
@@ -278,6 +278,77 @@ int main()
         UT_CHECK_MSG( hasLine( rig, "-- save " + scratch.path( "no/such/dir/a.ufyimg" )
                                     + " failed: " ),
                       rig.dump() );
+    } );
+
+    // -- compaction: G4.14 -------------------------------------------------------
+
+    registry.add( "G4.14 image.compact saves the world folded: no change log, and it loads the same", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "c.ufyimg" );
+        std::string before;
+        {
+            Rig rig;
+            rig.submit( "colour( red ); colour( green );" );
+            rig.submit( "assert( colour( blue ) )" );
+            rig.submit( "retract( colour( green ) )" );
+            command( rig, "image.compact" );
+            const Buffer* prompt = focused( rig );
+            UT_CHECK( prompt != NULL && prompt->kind == PanelKind::Palette );
+            UT_CHECK_EQ( prompt->palette.input, std::string( "world.ufyimg" ) );
+            answer( rig, image );
+            UT_CHECK_EQ( rig.asked( "save" ), std::size_t( 1 ) );
+
+            const std::string text = readText( image );
+            UT_CHECK_MSG( mentions( text, "\ncolour( red );\ncolour( blue );\n@end-change\n" )
+                              && !mentions( text, " assert keys " )
+                              && !mentions( text, " retract keys " ), text );
+            UT_CHECK_MSG( hasLine( rig, "-- saved " + image + ": 0 modules, 1 change, "
+                                        + std::to_string( text.size() ) + " bytes, compacted" ),
+                          rig.dump() );
+            UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+            UT_CHECK_EQ( rig.model().image().path, image );
+            UT_CHECK( !rig.model().image().lastFailed );
+        }
+
+        Rig rig;
+        load( rig, image );
+        rig.submit( "colour( $c )" );
+        UT_CHECK_MSG( hasLine( rig, "-- 2 solutions" ), rig.dump() );
+        UT_CHECK_MSG( hasLine( rig, "$c = red" ) && hasLine( rig, "$c = blue" ), rig.dump() );
+    } );
+
+    registry.add( "G4.14 c in the Image panel compacts; F2 still saves the whole log", []() {
+        Scratch scratch;
+        Rig rig;
+        rig.submit( "colour( red );" );
+        rig.submit( "assert( colour( blue ) )" );
+        command( rig, "view.image" );
+        UT_CHECK( focused( rig )->kind == PanelKind::Image );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "c Compact" ), screen );
+        rig.press( "c" );
+        UT_CHECK( rig.model().promptActive() );
+        answer( rig, scratch.path( "c.ufyimg" ) );
+        UT_CHECK( !mentions( readText( scratch.path( "c.ufyimg" ) ), " assert keys " ) );
+        save( rig, scratch.path( "p.ufyimg" ) );
+        UT_CHECK( mentions( readText( scratch.path( "p.ufyimg" ) ), " assert keys colour/1" ) );
+        UT_CHECK_MSG( hasLine( rig, "-- saved " + scratch.path( "p.ufyimg" ) + ": 0 modules, 2 changes, " ),
+                      rig.dump() );
+        UT_CHECK_MSG( !mentions( rig.model().image().lastOutcome, "compacted" ),
+                      rig.model().image().lastOutcome );
+    } );
+
+    registry.add( "G4.14 a core that cannot compact: image.compact is disabled, image.save is not", []() {
+        Model model = engineless();
+        us::Capabilities caps;
+        caps.images = true;
+        model.setCapabilities( caps );
+        const Command* c = model.commands().find( "image.compact" );
+        UT_CHECK( c != NULL && !c->enabled( model ) );
+        UT_CHECK( model.commands().find( "image.save" )->enabled( model ) );
+        caps.compact = true;
+        model.setCapabilities( caps );
+        UT_CHECK( c->enabled( model ) );
     } );
 
     // -- load and the startup goal: G4.10 -----------------------------------
@@ -1142,8 +1213,9 @@ int main()
         UT_CHECK_EQ( focused( rig )->help.topicId, std::string( "image" ) );
 
         const HelpBook* book = rig.model().helpBook();
-        for( const char* id : { "image", "image.save", "image.load", "image.insert",
-                                "image.startup", "image.journal", "overwrite-policies" } ) {
+        for( const char* id : { "image", "image.save", "image.compact", "image.load",
+                                "image.insert", "image.startup", "image.journal",
+                                "overwrite-policies" } ) {
             const HelpTopic* topic = book->topic( id );
             UT_CHECK_MSG( topic != NULL, id );
             if( !topic ) { continue; }

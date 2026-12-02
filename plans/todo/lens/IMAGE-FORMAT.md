@@ -79,6 +79,46 @@ particular previous definitions" means precisely.
 
 ---
 
+> **Revision note (2026-12-01, with compaction).** `save --compact`
+> (`SaveOptions.compact`, `renderCompactImage()`) is built, as G4 step 7's
+> second half; §3's paragraph on it is now the design as written. It works
+> from the same snapshot a `save` does, plus every clause the log's
+> entries appended, live or retired, taken in the same critical section.
+> No query is waited for. Each predicate the world has is written in one
+> place, in trial order:
+>
+> - **Its home is the module that wrote its first live clause a module
+>   wrote.** Those of its clauses stay where they are, with their comments
+>   and layout. Its other live clauses -- typed, asserted, or another
+>   module's -- are written between them where trial order puts them.
+>   An asserted fact usually lands after the last of its module's clauses.
+> - **Failing that, where it was.** A predicate whose module clauses are
+>   all gone, such as one redefined at the prompt, is written in place of
+>   the first clause a module ever wrote for it.
+> - **Failing that, after the modules.** A predicate no module ever
+>   defined goes in a `define`, one for each origin, `"<session>"` for what
+>   was typed or only asserted. Its policy is `replace-predicates`, so a
+>   compacted image is a fixed point: loaded and saved, or loaded and
+>   compacted, it comes back the same.
+>
+> A clause is found in its module's text by its own source text
+> (`ClauseOrigin::sourceText`, engine item E5), looked for in order. A
+> deleted clause takes its line when it had the line to itself. It takes
+> the comments in front of it too, unless the next clause kept is of the
+> same predicate; then they introduced a definition that is still there.
+> Anything that is not a clause -- imports, embedded queries, the rest of a
+> module after a parse error -- stays as it was, so each module's `errors`
+> holds again. A module left with no clause, importing nothing and imported
+> by none, is left out. A module a `define` imported stands on its own,
+> since the define is folded away. Desugarings are not written; they are
+> made again from the clause they came from, under fresh numbers.
+>
+> `save` itself is unchanged and never compacts. The journal is a `save`'s
+> image too. A clause's text that is not where the log says fails the
+> whole compaction rather than guessing; nothing is written. Sessions
+> cannot reach that, but a World driven by hand can, and
+> `unify-engine-compact` does.
+
 ## 1. The three verbs
 
 | Verb | Effect on the world | Analogue |
@@ -137,7 +177,8 @@ can — replacing the superseded clause spans, dropping retracted ones — and
 is the operation that keeps long-lived images readable. It requires
 per-clause source spans, which engine item E1 (provenance) provides anyway.
 It is *optional*: a correct implementation of `save` never compacts, and G4
-gates the uncompacted path first.
+gates the uncompacted path first. *(2026-12-01: built; the spans are found
+from E5's per-clause source text. See the revision note of that date.)*
 
 ### 3.1 Why source text is retained rather than re-printed
 

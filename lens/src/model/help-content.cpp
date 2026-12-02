@@ -470,6 +470,7 @@ void HelpBook::addBuiltinTopics()
         "Its keys:",
         "",
         "  s            save              (F2 anywhere)",
+        "  c            save compacted",
         "  l            load",
         "  i            insert a source file",
         "  g            set the startup goal",
@@ -481,8 +482,8 @@ void HelpBook::addBuiltinTopics()
         "retracted. Loading replays it, so the loaded world answers as the",
         "saved one did, in the same order.",
         "",
-        "See [[image.save]], [[image.load]], [[image.insert]],",
-        "[[image.startup]] and [[image.journal]].",
+        "See [[image.save]], [[image.compact]], [[image.load]],",
+        "[[image.insert]], [[image.startup]] and [[image.journal]].",
     } );
 
     add( m_topics, "image.journal", "The journal, and recovering a session", {
@@ -540,7 +541,32 @@ void HelpBook::addBuiltinTopics()
         "it changes after the save began is not in the image, and the",
         "Image panel says unsaved again.",
         "",
-        "See [[image]] and [[image.load]].",
+        "See [[image]], [[image.compact]] and [[image.load]].",
+    } );
+
+    add( m_topics, "image.compact", "Saving an image compacted", {
+        "c in the Image panel, or M-x image.compact. Saves as F2 does, but",
+        "with the changes folded into the files' text, so the image says",
+        "what the world is rather than how it got there:",
+        "",
+        "  - each file the world was built from, as the world now has it:",
+        "    a retracted clause gone, a redefined predicate's new clauses",
+        "    where its old ones were, an asserted fact after the clauses",
+        "    of its predicate -- in the order queries try them",
+        "  - comments, imports and the layout around them, as they were",
+        "  - what no file ever defined -- typed at the prompt, or only",
+        "    asserted -- after the files, one block for each origin",
+        "",
+        "The image loads to the same world a save's does: the same",
+        "predicates answering the same queries in the same order. Only",
+        "the history is gone -- which change made what -- so a compacted",
+        "image is smaller and reads like source. The files on disk are",
+        "not touched.",
+        "",
+        "If the world cannot be compacted, nothing is written and the",
+        "transcript says why; F2 still saves it.",
+        "",
+        "See [[image.save]] and [[image]].",
     } );
 
     add( m_topics, "image.load", "Loading an image", {

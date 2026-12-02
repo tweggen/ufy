@@ -234,7 +234,8 @@ struct Loaded     { RequestId req; std::string path; Gen generation;
                     std::string startupGoal; QueryId startup;
                     bool recovered; uint64_t droppedBytes;       // 2026-12-01
                     std::string journal, journalSetAside; };
-// Saved gained `journal` and `journalSetAside` too (2026-12-01).
+// Saved gained `journal` and `journalSetAside` too (2026-12-01), and
+// `compacted` (2026-12-01, G4.14).
 
 // the journal (2026-12-01, lens G4.13)
 struct Journaling   { RequestId req; std::string path, setAside; };
@@ -283,6 +284,13 @@ with) is a claim about the program, not about a file. `SaveOptions` carries
 only `startupGoal`: an image is a replay of the change log, so it cannot
 leave out the transcript or the asserted facts. See
 [IMAGE-FORMAT.md](IMAGE-FORMAT.md), revision note of 2026-11-29.
+
+`SaveOptions.compact` (2026-12-01, G4.14) asks for the same world with
+its change log folded into the module text: no history, the same answers
+(IMAGE-FORMAT.md §3). `Saved.compacted` says it was done. A world that
+cannot be compacted answers `Failed`, and nothing is written; no session
+makes one, since the log holds the very text each clause was parsed from.
+`Capabilities.compact` says whether a core honours the option.
 
 Of the original twelve, the five added in revision are `Expanded`, `TraceEvent`, and
 the `query`/`querySeq`/`droppedBytes` attribution fields that turn `Output`,
