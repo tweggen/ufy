@@ -11,6 +11,7 @@
 #include <boost/shared_ptr.hpp>
 
 #include <list>
+#include <cstring>
 #include <set>
 #include <utility>
 
@@ -77,6 +78,10 @@ SolveContext::SolveContext(
     , m_pMyGoalPart( pNewGoalPart )
     , m_csCurrent( csCurrent )
     , m_sliceCount( 0 )
+    , m_traceCalled( false )
+    , m_traceExited( false )
+    , m_traceBacktracked( false )
+    , m_traceFailed( false )
 {
     VAULT_UNIFY_DI( UNIFY, "SolveContext(): Creating for %s.\n",
         pNewGoalPart?pNewGoalPart->m_pNewGoal->toString().c_str():"(oldone)" );
@@ -422,6 +427,10 @@ void SolveJob::discardTop( SolveContext*& sc )
         return;
     }
     m_stackContext.pop_back();
+    if( sc->m_parentSolveContext ) {
+        // Lens gate G6: the search is back in the goal that pushed sc.
+        sc->m_parentSolveContext->m_traceBacktracked = true;
+    }
     delete sc;
     sc = NULL;
 }
@@ -709,6 +718,266 @@ int SolveJob::getDebugProperties( std::list<DebugProperty>& out_lsProperties, ui
 }
 
 
+// ---------------------------------------------------------------------------
+// Lens gate G6: the trace.
+//
+// Every SolveContext whose cursor is valid is one goal's box: it is pushed
+// when the goal before it succeeds, tries the goal against one clause per
+// visit, pushes a context for what follows each success, and is popped
+// when it has no clause left. So the ports fall out of the visits: CALL on
+// the first, REDO on one after a context it pushed was popped (if the goal
+// had succeeded since, and has clauses left), FAIL on the one that finds
+// none left. EXIT is the one port a visit does not show, because a goal
+// finishes in the step that pushes what comes after it -- a fact or a
+// builtin at once, a rule when the last goal of its body does, and that
+// may finish the goals that called it too. The step works out which, and
+// leaves them on the context it pushed, to be reported on its first visit
+// before anything else. Who called whom is in the GoalParts: one made from
+// a clause's body is that goal's call (UnifyContext::getTermCursor()).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+bool startsWith( const std::string& s, const char* prefix )
+{
+    return 0 == s.compare( 0, std::strlen( prefix ), prefix );
+}
+
+} // anonymous namespace
+
+
+SolveJob& SolveJob::setTraceHook( const boost::shared_ptr<TraceHook>& spHook )
+{
+    m_spTraceHook = spHook;
+    return *this;
+}
+
+
+bool SolveJob::traceName( const AbstractTerm* pGoal, std::string& out_name,
+                          int& out_arity ) const
+{
+    const ConsTerm* pCons = dynamic_cast<const ConsTerm*>( pGoal );
+    if( !pCons ) {
+        return false;
+    }
+    // A goal the program wrote has a place the parser recorded; one the
+    // desugaring of an `if`, a loop or an expression made up has none
+    // (the user's own goals in such a body keep theirs when they are
+    // cloned into it -- cloneBodyGoal(), vault-unify-parser.cpp).
+    if( !m_spWorld || !m_spWorld->getTermDebugInfo( pGoal ) ) {
+        return false;
+    }
+    std::string name = pCons->getName().value();
+    if( startsWith( name, "__" ) ) {
+        // The special forms the program wrote by name; every other `__`
+        // goal is what the parser made of an `if`, a loop or an expression.
+        static const char* const kSurface[] = {
+            "__builtin_cut", "__builtin_findall", "__builtin_assert",
+            "__builtin_retract", "__builtin_not" };
+        bool surface = false;
+        for( size_t i = 0; i < sizeof( kSurface ) / sizeof( kSurface[0] ); ++i ) {
+            if( name == kSurface[i] ) {
+                surface = true;
+                break;
+            }
+        }
+        if( !surface ) {
+            return false;
+        }
+        name = name.substr( std::strlen( "__builtin_" ) );
+    }
+    out_name = name;
+    out_arity = pCons->getArity();
+    return true;
+}
+
+
+bool SolveJob::traceFrame( const GoalPartCursor& cs, UnifyContext* pBindings,
+                           TraceFrame& out_frame ) const
+{
+    GoalPart* pPart = cs.getGoalPart();
+    if( !pPart ) {
+        return false;
+    }
+    const AbstractTerm* pGoal = cs.getAbstractTerm();
+    if( !traceName( pGoal, out_frame.name, out_frame.arity ) ) {
+        return false;
+    }
+
+    out_frame.depth = 0;
+    for( GoalPart* p = pPart; p; p = p->m_pParentGoalPart ) {
+        if( !p->m_pOriginUnifyContext ) {
+            continue;
+        }
+        std::string name;
+        int arity = 0;
+        if( traceName( p->m_pOriginUnifyContext->getTermCursor().getAbstractTerm(),
+                       name, arity ) ) {
+            ++out_frame.depth;
+        }
+    }
+
+    AbstractTerm* pGrounded = resolveTermGrounded( pGoal, pBindings, cs.getOriginUnifyContext() );
+    const ConsTerm* pGroundedCons = dynamic_cast<const ConsTerm*>( pGrounded );
+    if( pGroundedCons && pGroundedCons->getName().value() != out_frame.name ) {
+        // A special form, shown under the name the program called it by.
+        std::vector<AbstractTerm*> args;
+        for( int i = 0; i < pGroundedCons->getArity(); ++i ) {
+            args.push_back( cloneTermTree( pGroundedCons->getTermAt( i ),
+                std::map<const VarTerm*, VarTerm*>() ) );
+        }
+        AbstractTerm* pRenamed = new ConsTerm( Atom( out_frame.name.c_str() ),
+            (int) args.size(), args.empty() ? NULL : &args[0] );
+        deleteTermTree( pGrounded );
+        pGrounded = pRenamed;
+    }
+    out_frame.goal.reset( pGrounded, &deleteTermTree );
+
+    out_frame.file.clear();
+    out_frame.line = 0;
+    const TermDebugInfo* pInfo = m_spWorld ? m_spWorld->getTermDebugInfo( pGoal ) : NULL;
+    if( pInfo && pInfo->getFileDebugInfo() ) {
+        out_frame.file = pInfo->getFileDebugInfo()->getFileUri();
+        out_frame.line = pInfo->getLine() > 0 ? (uint32_t) pInfo->getLine() : 0;
+    }
+    return true;
+}
+
+
+bool SolveJob::tracePort( TracePort::Kind kind, const GoalPartCursor& cs,
+                          UnifyContext* pBindings )
+{
+    TracePort port;
+    if( !traceFrame( cs, pBindings, port ) ) {
+        return false;
+    }
+    port.kind = kind;
+    m_csTraceLast = cs;
+    m_pTraceLastBindings = pBindings;
+    return m_spTraceHook->onPort( *this, port );
+}
+
+
+bool SolveJob::tracePorts( SolveContext* sc )
+{
+    while( !sc->m_traceExits.empty() ) {
+        GoalPartCursor cs = sc->m_traceExits.front();
+        sc->m_traceExits.erase( sc->m_traceExits.begin() );
+        if( tracePort( TracePort::EXIT, cs, sc->m_pUnifyContext ) ) {
+            return true;
+        }
+    }
+    if( !sc->m_csCurrent.isValid() ) {
+        return false;   // a solution: what it finished was reported above
+    }
+    if( !sc->m_traceCalled ) {
+        sc->m_traceCalled = true;
+        if( tracePort( TracePort::CALL, sc->m_csCurrent, sc->m_pUnifyContext ) ) {
+            return true;
+        }
+    }
+    if( sc->m_traceBacktracked ) {
+        sc->m_traceBacktracked = false;
+        if( sc->m_traceExited && !sc->m_traceFailed ) {
+            sc->m_traceExited = false;
+            if( traceMoreClauses( sc ) ) {
+                if( tracePort( TracePort::REDO, sc->m_csCurrent, sc->m_pUnifyContext ) ) {
+                    return true;
+                }
+            } else {
+                // Nothing left that could answer: the clauses still to be
+                // walked past are other predicates'.
+                sc->m_traceFailed = true;
+                if( tracePort( TracePort::FAIL, sc->m_csCurrent, sc->m_pUnifyContext ) ) {
+                    return true;
+                }
+            }
+        }
+    }
+    if( !sc->m_itNextChildClause.isValid() && !sc->m_traceFailed ) {
+        sc->m_traceFailed = true;
+        if( tracePort( TracePort::FAIL, sc->m_csCurrent, sc->m_pUnifyContext ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+bool SolveJob::traceMoreClauses( SolveContext* sc ) const
+{
+    const ConsTerm* pGoal = dynamic_cast<const ConsTerm*>( sc->m_csCurrent.getAbstractTerm() );
+    if( !pGoal ) {
+        return true;    // cannot tell: say there may be
+    }
+    ExecutionState::ClauseIterator it( sc->m_itNextChildClause );
+    for( ; it.isValid(); it.next() ) {
+        const ConsTerm* pHead = it.getClause()->leftHandTerm();
+        if( pHead->getArity() == pGoal->getArity()
+                && pHead->getName().value() == pGoal->getName().value() ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+void SolveJob::traceExits( SolveContext* sc, SolveContext* scChild, bool goalExits )
+{
+    // The calls still open where the search goes on.
+    std::set<GoalPart*> open;
+    for( GoalPart* p = scChild->m_csCurrent.getGoalPart(); p; p = p->m_pParentGoalPart ) {
+        open.insert( p );
+    }
+
+    // sc's own goal: a fact or builtin finishes it now; a rule, when the
+    // last goal of its body does (a body is never empty: it does not parse).
+    if( goalExits ) {
+        scChild->m_traceExits.push_back( sc->m_csCurrent );
+        sc->m_traceExited = true;
+    }
+
+    // And every call the cursor left on its way to the next goal, innermost
+    // first: each is the goal whose clause body that GoalPart was.
+    for( GoalPart* p = sc->m_csCurrent.getGoalPart(); p; p = p->m_pParentGoalPart ) {
+        if( open.count( p ) || !p->m_pOriginUnifyContext ) {
+            continue;
+        }
+        scChild->m_traceExits.push_back( p->m_pOriginUnifyContext->getTermCursor() );
+        // The context that tried that goal pushed the one that began p.
+        for( SolveContext* d = sc; d; d = d->m_parentSolveContext ) {
+            if( d->m_pMyGoalPart == p ) {
+                if( d->m_parentSolveContext ) {
+                    d->m_parentSolveContext->m_traceExited = true;
+                }
+                break;
+            }
+        }
+    }
+}
+
+
+void SolveJob::traceStack( std::vector<TraceFrame>& out_frames ) const
+{
+    out_frames.clear();
+    TraceFrame frame;
+    if( !traceFrame( m_csTraceLast, m_pTraceLastBindings, frame ) ) {
+        return;
+    }
+    out_frames.push_back( frame );
+    for( GoalPart* p = m_csTraceLast.getGoalPart(); p; p = p->m_pParentGoalPart ) {
+        if( !p->m_pOriginUnifyContext ) {
+            continue;
+        }
+        TraceFrame caller;
+        if( traceFrame( p->m_pOriginUnifyContext->getTermCursor(),
+                        m_pTraceLastBindings, caller ) ) {
+            out_frames.push_back( caller );
+        }
+    }
+}
+
+
 /**
  * Operate as much as possible on the current goal. Returns if no further atomic
  * unification can be performed.
@@ -774,6 +1043,18 @@ int SolveJob::performSlice()
          */
         if( NULL==sc->m_parentSolveContext && 1==sc->m_sliceCount ) {
             sc->m_itNextChildClause = m_pStartState->clauseIterator();
+        }
+
+        /*
+         * Lens gate G6: the ports this visit passes, before it does
+         * anything -- so a hook that pauses the job here stops it with
+         * nothing half done. Coming back, this visit starts again from the
+         * top: what was reported is marked so on sc and is not reported
+         * twice, and the increment above only ever compares with 1.
+         */
+        if( m_spTraceHook && tracePorts( sc ) ) {
+            state( Job::PAUSED );
+            return 0;
         }
 
         /*
@@ -1017,6 +1298,7 @@ int SolveJob::performSlice()
                     NULL,                   // No new GoalPart -- same chain continues.
                     csNext                  // where to iterate next.
                     );
+                if( m_spTraceHook ) { traceExits( sc, scChild, true ); }
                 m_stackContext.push_back( scChild );
 
                 continue;
@@ -1154,6 +1436,7 @@ int SolveJob::performSlice()
                         NULL,
                         csNext
                         );
+                    if( m_spTraceHook ) { traceExits( sc, scChild, true ); }
                     m_stackContext.push_back( scChild );
                 }
                 // else: findall's own search always "succeeds" (possibly
@@ -1281,6 +1564,7 @@ int SolveJob::performSlice()
                         NULL,
                         csNext
                         );
+                    if( m_spTraceHook ) { traceExits( sc, scChild, true ); }
                     m_stackContext.push_back( scChild );
                 }
                 // else: the ground/head-shape check failed above (error
@@ -1436,6 +1720,7 @@ int SolveJob::performSlice()
                         NULL,
                         csNext
                         );
+                    if( m_spTraceHook ) { traceExits( sc, scChild, true ); }
                     m_stackContext.push_back( scChild );
                 }
                 // else: no matching clause found -- an ordinary, silent
@@ -1628,6 +1913,11 @@ int SolveJob::performSlice()
 
             } /* else !haveNewGoal */
 
+            if( m_spTraceHook ) {
+                // A fact (or a builtin) finishes the goal here; a rule
+                // finishes it when its body does, later.
+                traceExits( sc, scChild, !haveNewGoal );
+            }
             m_stackContext.push_back( scChild );
 
         } /* if UnifyLast || UnifyNotLast */
@@ -1799,6 +2089,7 @@ SolveJob::SolveJob()
         , m_pStartState( NULL )
         , m_sliceCount( 0 )
         , m_errorCount( 0 )
+        , m_pTraceLastBindings( NULL )
 {
 }
 

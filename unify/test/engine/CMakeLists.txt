@@ -253,3 +253,26 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-compact COMMAND unify-engine-compact)
 set_tests_properties(unify-engine-compact PROPERTIES TIMEOUT 300)
+
+# Lens gate G6, step 1 -- the engine's half of a debugger: a query's trace
+# ports, a pause that stops only that query, and its goal stack.
+add_executable(unify-engine-trace
+    "${CMAKE_CURRENT_SOURCE_DIR}/trace-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/unify-tool-support.cpp"
+)
+set_target_properties(unify-engine-trace PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-trace PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tools"
+)
+target_link_libraries(unify-engine-trace PRIVATE vault-unify-core)
+target_compile_definitions(unify-engine-trace PRIVATE
+    UNIFY_MEDIAPLAYER="${CMAKE_CURRENT_SOURCE_DIR}/../../mediaplayer.ufy")
+if(NOT MSVC)
+    target_compile_options(unify-engine-trace PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-trace COMMAND unify-engine-trace)
+set_tests_properties(unify-engine-trace PROPERTIES TIMEOUT 300)

@@ -30,6 +30,12 @@ Job& Job::onFinished( boost::function<void (boost::shared_ptr<Job>)> onFinished 
     return *this;
 }
 
+Job& Job::onPaused( boost::function<void (boost::shared_ptr<Job>)> onPaused )
+{
+    m_onPaused = onPaused;
+    return *this;
+}
+
 Job& Job::state( Job::State state )
 {
     // TXWTODO: Mutex

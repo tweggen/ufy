@@ -164,6 +164,28 @@ void deleteScratchTermTree(
     delete pTerm;
 }
 
+/**
+ * A goal of a desugared body (an `if`'s, a `foreach`'s, a `for`'s): the
+ * goal the program wrote, cloned onto the rule's own variables, keeping
+ * where it was written. Lens gate G6: a trace reports the goals a program
+ * wrote and not the ones the desugaring made up, and a goal's recorded
+ * place is how it tells them apart -- so the clone must not lose it.
+ */
+const vault::unify::AbstractTerm* cloneBodyGoal(
+        const vault::unify::WorldPtr& spWorld,
+        const vault::unify::AbstractTerm* pGoal,
+        const std::map<const vault::unify::VarTerm*, vault::unify::VarTerm*>& substitution )
+{
+    vault::unify::AbstractTerm* pClone = vault::unify::cloneTermTree( pGoal, substitution );
+    if( pClone && spWorld ) {
+        if( vault::unify::TermDebugInfo* pInfo = spWorld->getTermDebugInfo( pGoal ) ) {
+            spWorld->setTermDebugInfo( pClone, pInfo );
+        }
+    }
+    return pClone;
+}
+
+
 } // anonymous namespace
 
 /**
@@ -779,7 +801,7 @@ public:
         {
             std::vector<const vault::unify::AbstractTerm*>::const_iterator it, itEnd = auxRuleRoots.end();
             for( it = auxRuleRoots.begin(); it != itEnd; ++it ) {
-                lsClonedRuleBody.push_back( vault::unify::cloneTermTree( *it, subMapRule ) );
+                lsClonedRuleBody.push_back( cloneBodyGoal( spWorld, *it, subMapRule ) );
                 if( *it == pCondTerm ) {
                     lsClonedRuleBody.push_back( new vault::unify::ConsTerm( "__builtin_cut" ) );
                 }
@@ -1142,7 +1164,7 @@ public:
         {
             std::list<vault::unify::AbstractTerm*>::const_iterator it, itEnd = lsBodyTerms.end();
             for( it = lsBodyTerms.begin(); it != itEnd; ++it ) {
-                lsFebRuleBody.push_back( vault::unify::cloneTermTree( *it, subMapFebRule ) );
+                lsFebRuleBody.push_back( cloneBodyGoal( spWorld, *it, subMapFebRule ) );
             }
         }
         lsFebRuleBody.push_back( new vault::unify::ConsTerm( "__builtin_cut" ) );
@@ -1597,7 +1619,7 @@ public:
         {
             std::vector<const vault::unify::AbstractTerm*>::const_iterator it, itEnd = auxRuleRoots.end();
             for( it = auxRuleRoots.begin(); it != itEnd; ++it ) {
-                lsClonedRuleBody.push_back( vault::unify::cloneTermTree( *it, subMapRule ) );
+                lsClonedRuleBody.push_back( cloneBodyGoal( spWorld, *it, subMapRule ) );
             }
         }
 

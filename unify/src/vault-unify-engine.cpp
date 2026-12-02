@@ -168,6 +168,24 @@ void Engine::executionLoop()
         case Job::DONE:            // don't add it, everything is fine.
             break;
 
+        case Job::PAUSED:
+            /*
+             * Lens gate G6: the job stopped itself, and only it waits. It
+             * goes to whoever asked to be told; nothing here keeps it, so
+             * the engine does not halt and no other job notices. With no
+             * one to tell, there is no one to resume it either: run on.
+             */
+            if( spJob->m_onPaused ) {
+                spJob->m_onPaused( spJob );
+            } else {
+                // At the front: it goes on as though it had not stopped,
+                // ahead of whatever was queued behind it meanwhile.
+                Guard g( m_mutex );
+                spJob->m_state = Job::READY;
+                m_lsReadyJobs.push_front( spJob );
+            }
+            break;
+
         case Job::DEBUGHALTED: {
             // Job has halted. Most probably, we want to inform the debugger.
             VAULT_UNIFY_DI( ALWAYS, "Job DEBUGHALTED.\n" );
@@ -281,6 +299,24 @@ JobId Engine::addJob( boost::shared_ptr<Job> spJob )
         }
     }
     return 0;
+}
+
+
+bool Engine::resumeJob( boost::shared_ptr<Job> spJob )
+{
+    if( !spJob ) {
+        return false;
+    }
+    Guard g( m_mutex );
+    if( Job::PAUSED != spJob->m_state ) {
+        return false;
+    }
+    spJob->m_state = Job::READY;
+    m_lsReadyJobs.push_back( spJob );
+    if( m_nThreadsWaiting ) {
+        m_cond.notify_one();
+    }
+    return true;
 }
 
 
