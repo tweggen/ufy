@@ -301,6 +301,10 @@ Keymap defaultKeymap()
         { "F5",     "transcript.rerun" },
         { "F2",     "image.save" },
         { "F3",     "source.redefine" },
+        { "F9",     "debug.trace" },      // G6, as UI.md's hint line has it
+        { "F7",     "debug.step" },       // the Borland IDEs' trace-into
+        { "F8",     "debug.step-over" },
+        { "F4",     "debug.continue" },
         { "C-z",    "edit.undo" },     // the text in Source; the world elsewhere
         { "M-z",    "edit.redo" },
         { "C-x C-z","world.undo" },    // the world, from anywhere

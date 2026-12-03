@@ -82,6 +82,17 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         options.initialDemand = 20;
         options.retain = true;
 
+        /*
+         * G6: F9. The debugger attached as the query starts -- it cannot be
+         * later -- and the first batch of its steps asked for with it; the
+         * rest as the Trace panel is read (G6.4).
+         */
+        const bool traced = request.index == 1 && m_caps.debug;
+        if( traced ) {
+            options.trace = true;
+            options.initialTraceDemand = kTraceBatch;
+        }
+
         const us::QueryId query = m_session->solve( request.text, options );
 
         /*
@@ -92,7 +103,8 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
          * the session (G0.10) -- `retain = true` is a debt, and this is
          * where it is paid.
          */
-        const us::QueryId previous = model.beginQuery( query );
+        const us::QueryId previous =
+            model.beginQuery( query, traced ? kTraceBatch : 0 );
         if( previous != us::kNoQuery ) {
             m_session->release( previous );
         }
@@ -241,6 +253,40 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
 
     if( request.kind == "cancel" ) {
         m_session->cancel( (us::QueryId) request.handle );
+        return;
+    }
+
+    /*
+     * G6. Each debug command's request id is noted, so the Failed a core
+     * answers it with -- `debug: false`, a step at a query not halted, a
+     * breakpoint on nothing -- is put down to it (G6.3).
+     */
+    if( request.kind == "debug" ) {
+        const us::QueryId query = (us::QueryId) request.handle;
+        us::DebugCommand command = us::Continue{ query };
+        if( request.text == "step" ) { command = us::Step{ query }; }
+        if( request.text == "over" ) { command = us::StepOver{ query }; }
+        model.noteDebugRequest( m_session->debug( command ), request.text );
+        return;
+    }
+
+    if( request.kind == "breakpoint" ) {
+        us::PredicateKey key;
+        key.name = request.text;
+        key.arity = (std::uint32_t) request.index;
+        const bool add = request.handle == 1;
+        us::DebugCommand command = us::RemoveBreakpoint{ key };
+        if( add ) { command = us::AddBreakpoint{ key }; }
+        model.noteDebugRequest( m_session->debug( command ), add ? "add" : "remove",
+                                key );
+        return;
+    }
+
+    if( request.kind == "demand-trace" ) {
+        model.noteDebugRequest(
+            m_session->demand( (us::QueryId) request.handle, us::Stream::Trace,
+                               kTraceBatch ),
+            "trace" );
         return;
     }
 

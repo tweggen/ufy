@@ -146,6 +146,16 @@ struct SourceDefinition {
     /** G3.3: the text differs from what the engine last sent. */
     bool dirty = false;
 
+    /** G6.2: where each clause of `text` was written (SourceText::clauses). */
+    std::vector<us::ClauseSpan> spans;
+
+    /**
+     * G6.2: the line of the text a halted query's goal is on, or -1. Shown
+     * only while the text is the core's (`!dirty`): an edit moves lines,
+     * and a mark on the wrong one would be worse than none.
+     */
+    int highlight = -1;
+
     /** F3 was pressed and the core has not answered the define yet. */
     bool redefinePending = false;
 

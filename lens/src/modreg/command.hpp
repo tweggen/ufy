@@ -117,6 +117,16 @@ public:
     Command& notInMenu();
     bool inMenu() const { return m_inMenu; }
 
+    /**
+     * Show this command's key on the hint line only while it is enabled,
+     * and ahead of the others -- gate G6. For keys that mean something at
+     * a moment and nothing otherwise (F7 Step, while a query is halted),
+     * which would crowd the line the rest of the time and, at that moment,
+     * must not be the ones cut off at 80 columns.
+     */
+    Command& hintWhenEnabled();
+    bool hintsWhenEnabled() const { return m_hintWhenEnabled; }
+
     Command& onRun( Handler handler );
     std::vector<CommandRequest> run( Model& model ) const;
 
@@ -127,6 +137,7 @@ private:
     std::string m_helpTopic;
     std::string m_category;
     bool        m_inMenu = true;
+    bool        m_hintWhenEnabled = false;
     Predicate   m_enabled;
     Handler     m_run;
 };

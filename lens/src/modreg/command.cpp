@@ -73,6 +73,13 @@ Command& Command::notInMenu()
 }
 
 
+Command& Command::hintWhenEnabled()
+{
+    m_hintWhenEnabled = true;
+    return *this;
+}
+
+
 Command& Command::enabledWhen( Predicate predicate )
 {
     m_enabled = std::move( predicate );

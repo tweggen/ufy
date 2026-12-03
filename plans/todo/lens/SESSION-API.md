@@ -113,7 +113,7 @@ rather than a proxy-private trick (§5).
 | `define` | (b) insert, and all editing | The single ingestion path. A transcript line, a file, an edited predicate and an `insert` are one operation with different `Origin`/`OverwritePolicy`; collapsing them is most of what keeps the API small. *(2026-11-28, lens G3.8: a `Module` origin that names a `file` is honoured -- the clauses land in that file's module, the first at `origin.line` -- so a world undo can put a module's predicate back where it came from.)* |
 | `undefine` | editing, `ReplacePredicates` | "Define nothing for this key" cannot express deletion. Engine item **E3** (predicate-scoped retract) — done 2026-11-28 |
 | `listing` | browser | Catalogue *metadata* only. The browser shows thousands of keys and the source of none of them |
-| `source` | source panel | One definition's text is a rarer, larger payload than `listing`. Splitting them is the difference between a browser that opens instantly over a socket and one that does not. Since engine item E5 (2026-11-28) the text is what the user typed, per clause, and parses back |
+| `source` | source panel | One definition's text is a rarer, larger payload than `listing`. Splitting them is the difference between a browser that opens instantly over a socket and one that does not. Since engine item E5 (2026-11-28) the text is what the user typed, per clause, and parses back. *(2026-12-03, lens G6 step 3: `clauses` says where each clause of the text was written -- its first line, which is the head's less the comment lines kept above it -- so a front end can mark the line a halted goal reports by file and line. One for the whole text would not do: a predicate's clauses need not be next to each other, nor in one file. A core that cannot say leaves it empty. Additive: no request changed.)* |
 | `solve` | queries | `QueryOptions` carries `initialDemand` (first screen in one round trip), the value `budget`, and `trace` |
 | `demand` | invariant 3 | Takes a `Stream` so solutions and trace steps share one back-pressure mechanism instead of needing two verbs |
 | `cancel` | partial failure | Best-effort in v1 — plan §6 |
@@ -202,7 +202,11 @@ struct Defined    { RequestId req; ModuleId module;
                                              // (2026-11-28, lens G3.8: what a query
                                              // did cannot be undone by retraction)
 struct Listing    { RequestId req; std::vector<CatalogueEntry> entries; bool more; };
-struct SourceText { RequestId req; PredicateKey key; std::string text; Origin origin; };
+struct SourceText { RequestId req; PredicateKey key; std::string text; Origin origin;
+                    std::vector<ClauseSpan> clauses; };  // where each clause was
+                                             // written (2026-12-03, lens G6.2)
+struct ClauseSpan { uint32_t textLine;       // its first line of `text`, 0-based
+                    std::string file; uint32_t line; };  // and of `file`; 0 unknown
 
 // queries
 struct Solution   { uint64_t index;

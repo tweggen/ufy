@@ -181,6 +181,19 @@ Redefine. One key bound to two commands by focus would make the hint line,
 which is generated from the one keymap, wrong in one of the two places, so
 `F3` stays Redefine. `F2` is Save, as §2 says.)*
 
+*(2026-12-03, gate G6: the Trace panel is built. It shows one query, the
+one the Solutions panel shows: the goal stack where it halted, the
+breakpoints, and the trace F9 reads 50 steps at a time. F9 traces the line,
+as the hint line above has always said. From a halt, F7 Steps, F8 Steps
+over and F4 Continues, as the Borland IDEs had them. Those three are the
+hint line's first keys of the moment (`Command::hintWhenEnabled()`): shown
+only while a query is halted, and first, so that at 80 columns they are not
+the ones cut off. A breakpoint is `M-x debug.breakpoint`, or `b` in the
+panel. A halt sends Source to the goal, its line marked U+25B6. The `debug`
+layout has a Transcript across the bottom in place of the Queries
+placeholder, since a stance with nowhere to type the goal was a picture of
+one. Queries is still to be built.)*
+
 *(2026-12-01, G4.14: `c` in the Image panel, and `M-x image.compact`
 from anywhere, save the image compacted: each file as the world now has
 it, and no change log (IMAGE-FORMAT.md §3). It asks for the file name as

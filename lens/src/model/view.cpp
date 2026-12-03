@@ -204,7 +204,7 @@ void drawHintLine( CellGrid& grid, const Model& model )
         text = toString( model.pendingKeys() ) + "-";
     } else {
         const std::vector<Hint> hints =
-            functionKeyHints( model.commands(), model.keymap() );
+            functionKeyHints( model.commands(), model.keymap(), &model );
         text = renderHintLine( hints, model.width() );
     }
 
@@ -725,6 +725,9 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
          << ( d.clauses == 1 ? " clause" : " clauses" );
     if( d.redefinePending )  { head << " \xc2\xb7 redefining\xe2\x80\xa6"; }
     else if( d.dirty )       { head << " \xc2\xb7 modified"; }
+    /* G6.2: said in words, beside the mark, so it is not colour alone. */
+    const bool marked = d.highlight >= 0 && !d.dirty;
+    if( marked ) { head << " \xc2\xb7 halted at line " << ( d.highlight + 1 ); }
     grid.drawText( inner.x, inner.y, head.str(), inner.w, bold );
 
     /*
@@ -749,18 +752,37 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
     const int cursorLine = (int) d.editor.pointLine();
     const int top = ensureVisible( cursorLine, total, rows, d.top );
     const bool editing = focused && !d.selectorFocused;
+
+    /*
+     * G6.2: while a halted goal is marked, every line gets a two-column
+     * gutter and the goal's line a U+25B6 in it -- a mark a monochrome
+     * terminal shows, and the line itself bold and underlined besides.
+     */
+    const int gutter = marked ? 2 : 0;
+    const int textX = inner.x + gutter;
+    const int textW = inner.w - gutter;
     for( int row = 0; row < rows; ++row ) {
         const int index = top + row;
         if( index >= total ) { break; }
         const std::string line = d.editor.line( (std::size_t) index );
         const int y = inner.y + 2 + row;
+        Attr plain;
+        if( marked && index == d.highlight ) {
+            Attr mark;
+            mark.bold = true;
+            mark.colour = Colour::Accent;
+            grid.drawText( inner.x, y, "\xe2\x96\xb6", 1, mark );
+            plain.bold = true;
+            plain.underline = true;
+        }
+        if( textW <= 0 ) { continue; }
         if( !editing || index != cursorLine ) {
-            grid.drawText( inner.x, y, line, inner.w, Attr() );
+            grid.drawText( textX, y, line, textW, plain );
             continue;
         }
         /* The editing line: a block cursor at the column, as the prompt has. */
         const std::size_t column = std::min( d.editor.pointColumn(), line.size() );
-        int at = grid.drawText( inner.x, y, line.substr( 0, column ), inner.w, Attr() );
+        int at = grid.drawText( textX, y, line.substr( 0, column ), textW, plain );
         Attr cursor;
         cursor.reverse = true;
         std::string under = " ";
@@ -769,9 +791,9 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
             next = nextCluster( line, column );   /* the whole character, marks and all */
             under = line.substr( column, next - column );
         }
-        at += grid.drawText( inner.x + at, y, under, inner.w - at, cursor );
+        at += grid.drawText( textX + at, y, under, textW - at, cursor );
         if( next < line.size() ) {
-            grid.drawText( inner.x + at, y, line.substr( next ), inner.w - at, Attr() );
+            grid.drawText( textX + at, y, line.substr( next ), textW - at, plain );
         }
     }
 }
@@ -848,6 +870,57 @@ void drawCatalogue( CellGrid& grid, const Model& model, const Rect& inner,
                 grid.drawText( inner.x + inner.w - cw, y + row, count, cw, attr );
             }
         }
+    }
+}
+
+
+/**
+ * G6: the Trace panel. "unavailable", with the reason, when the core does
+ * not debug (G6.3); otherwise the query's state, the goal stack where it
+ * halted, the breakpoints, and the trace as far as it has been read.
+ */
+void drawTrace( CellGrid& grid, const Model& model, const Rect& inner,
+                bool focused )
+{
+    const us::Capabilities& caps = model.capabilities();
+    if( !caps.debug ) {
+        drawEmpty( grid, inner, "unavailable",
+                   caps.coreName.empty()
+                       ? "no engine: lens has --no-session"
+                       : "the core reports debug: false" );
+        return;
+    }
+
+    const DebugState& d = model.debugger();
+    const std::vector<TraceRow> rows = traceRows( d );
+    if( rows.empty() ) {
+        drawEmpty( grid, inner, "nothing traced yet",
+                   "F9 traces the line \xc2\xb7 b sets a breakpoint" );
+        return;
+    }
+
+    const int total = (int) rows.size();
+    const int top = ensureVisible( d.cursor, total, inner.h, d.top );
+    for( int row = 0; row < inner.h; ++row ) {
+        const int index = top + row;
+        if( index >= total ) { break; }
+        const TraceRow& r = rows[ (std::size_t) index ];
+
+        Attr attr;
+        if( r.kind == TraceRow::Kind::Heading ) {
+            attr.bold = true;
+            attr.underline = true;
+        } else if( r.kind == TraceRow::Kind::Note ) {
+            attr.colour = Colour::Dim;
+        }
+        if( index == d.cursor ) {
+            attr.reverse = focused;
+            attr.bold = attr.bold || !focused;
+        }
+        if( attr.reverse ) {
+            grid.fill( inner.x, inner.y + row, inner.w, 1, U' ', attr );
+        }
+        grid.drawText( inner.x, inner.y + row, r.text, inner.w, attr );
     }
 }
 
@@ -1242,6 +1315,9 @@ void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
         return;
     case PanelKind::Confirm:
         drawConfirm( grid, model, inner );
+        return;
+    case PanelKind::Trace:
+        drawTrace( grid, model, inner, focused );
         return;
     case PanelKind::Placeholder:
         break;

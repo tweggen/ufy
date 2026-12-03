@@ -533,11 +533,29 @@ struct Listing {
     bool                        more = false;
 };
 
+/**
+ * Where one clause of a SourceText's `text` was written -- lens G6.2: a
+ * halted goal is reported by file and line (StackFrame), and the Source
+ * panel showing its definition has to find that line in the text. The
+ * clauses of one predicate need not be next to each other in a file, nor
+ * in the same file, so one line for the whole text would not do.
+ */
+struct ClauseSpan {
+    std::uint32_t textLine = 0;  //!< 0-based line of `text` the clause starts on
+    std::string   file;          //!< as a StackFrame names it
+    std::uint32_t line = 0;      //!< the line of `file` that is `textLine`; 0 unknown
+};
+
 struct SourceText {
     RequestId    req = kNoRequest;
     PredicateKey key;
     std::string  text;
     Origin       origin;
+    /** One per clause, in `text`'s order. May be empty: a core that cannot
+     *  say where its clauses were written leaves it so, and the text is
+     *  still the definition. A clause with no text of its own (one a query
+     *  asserted) has line 0. */
+    std::vector<ClauseSpan> clauses;
 };
 
 // -- queries ---------------------------------------------------------------

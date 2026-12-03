@@ -41,9 +41,14 @@ struct Hint {
  * borrows from showed, and what makes them learnable without documentation:
  * one row, always visible, never a mystery. Chords like `C-x 2` are
  * discoverable through `M-x` and the keymap page instead.
+ *
+ * A command marked Command::hintWhenEnabled() is shown only while it is
+ * enabled for `model`, and before the rest, in their own F1..F12 order;
+ * without a model it is not shown at all.
  */
 std::vector<Hint> functionKeyHints( const CommandTable& table,
-                                    const Keymap& keymap );
+                                    const Keymap& keymap,
+                                    const Model* model = nullptr );
 
 /**
  * Render hints into one line of exactly `width` columns.

@@ -152,6 +152,7 @@ add_library(lens-model STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/help-content.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/image.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/results.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/debugger.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/undo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/editor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/transcript.cpp"
@@ -300,6 +301,24 @@ set_tests_properties(lens-session PROPERTIES TIMEOUT 300)
 # Gate G4 from lens's side: save, load and insert through the commands, the
 # startup goal in the transcript, and the confirmation before a load over
 # unsaved changes -- against a real engine, asserted on the model.
+# G6: lens's debugger -- the Trace panel, the step keys, the Source mark
+# and the help topic -- on the model, and against a real engine.
+add_executable(lens-debug-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/debug-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+)
+target_link_libraries(lens-debug-test PRIVATE lens-model lens-modreg lens-layout
+                                            vault-unify-core)
+target_include_directories(lens-debug-test PRIVATE "${LENS_UNIFY_DIR}/src")
+if(NOT MSVC)
+    target_compile_options(lens-debug-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-debug COMMAND lens-debug-test)
+set_tests_properties(lens-debug PROPERTIES TIMEOUT 300)
+
 add_executable(lens-image-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/image-test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
@@ -505,7 +524,7 @@ if(BASH_PROGRAM)
         "palette-filtered|120x40|browse|palette-filtered"
         "menu-120x40|120x40|browse|menu"
         "menu-window-80x24|80x24|browse|menu-window"
-        "menu-empty-80x24|80x24|browse|menu-empty"
+        "menu-debug-80x24|80x24|browse|menu-debug"
     )
 
     # The welcome page, which needs --welcome. Its own list for the same
@@ -525,6 +544,9 @@ if(BASH_PROGRAM)
         "inspect-tree|120x40|full|inspect-tree"
         "image-startup|120x40|run|image-startup"
         "load-confirm-80x24|80x24|run|load-confirm"
+        "debug-halt-80x24|80x24|debug|debug-halt"
+        "debug-halt-120x40|120x40|debug|debug-halt"
+        "debug-trace-120x40|120x40|debug|debug-trace"
     )
 
     foreach(LENS_SCREEN ${LENS_SCREENS})

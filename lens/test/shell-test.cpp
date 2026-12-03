@@ -935,8 +935,29 @@ int main()
     } );
 
     registry.add( "an empty drop-down says so and Enter does nothing", []() {
-        Model model = makeModel();
-        type( model, "M-d" );   /* Debug: nothing registered there until G6 (Image was, until G4) */
+        /*
+         * Every heading has commands since G6 filled Debug (Image was the
+         * empty one until G4, Edit until G3.6) -- so a table with only the
+         * menu's own commands, which the drop-downs leave out, is the empty
+         * heading this case needs. A module adding a heading gets one.
+         */
+        Model model;
+        model.setGeometry( 120, 40 );
+        CommandTable& table = model.commands();
+        const std::vector<MenuHeading> headings = menuHeadings();
+        for ( std::size_t i = 0; i < headings.size(); ++i ) {
+            table.add( Command( headings[i].commandId, headings[i].name + " menu",
+                                "Open this heading's drop-down." )
+                           .notInMenu()
+                           .onRun( [ i ]( Model& m ) {
+                               m.openMenuHeading( (int) i );
+                               return std::vector<CommandRequest>();
+                           } ) );
+        }
+        model.keymap() = defaultKeymap();
+        applyStockLayout( model, "browse" );
+        model.rebuildHelp();
+        type( model, "M-d" );
         UT_CHECK( model.menuItems( model.menuBar().heading ).empty() );
         const std::size_t tiles = model.layout().tileCount();
         type( model, "Enter" );
