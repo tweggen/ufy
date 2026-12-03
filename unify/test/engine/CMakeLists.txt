@@ -276,3 +276,23 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-trace COMMAND unify-engine-trace)
 set_tests_properties(unify-engine-trace PROPERTIES TIMEOUT 300)
+
+# Lens gate G6, step 2 -- the session's `debug` verb over a real core:
+# breakpoints, the goal stack, stepping, trace credit, and `load` with a
+# query stopped in the debugger.
+add_executable(unify-engine-session-debug
+    "${CMAKE_CURRENT_SOURCE_DIR}/session-debug-test.cpp"
+)
+set_target_properties(unify-engine-session-debug PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-session-debug PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-session-debug PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-session-debug PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-session-debug COMMAND unify-engine-session-debug)
+set_tests_properties(unify-engine-session-debug PROPERTIES TIMEOUT 300)

@@ -14,12 +14,12 @@ by gates whose criteria are executable.
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G6** Debug | **IN PROGRESS** | step 1 of 3 (the engine's trace and per-query pause) done 2026-12-02; the session's `debug` verb and lens's side to come |
+> | **G6** Debug | **IN PROGRESS** | steps 1 and 2 of 3 done: the engine's trace and per-query pause (2026-12-02), the session's `debug` verb and trace demand (2026-12-03, G6.3 and G6.4's contract half); lens's side to come |
 > | **G7–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
-> are done; **E11, E15** are not. `ctest` is 39/39 on `build/unify` and
-> 88/88 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> are done; **E11, E15** are not. `ctest` is 40/40 on `build/unify` and
+> 89/89 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -189,7 +189,7 @@ Three harnesses, all in the repo's established golden style
 | G0.8 **[done]** | **Query attribution.** Two queries run concurrently against `FakeSession`; every `Output` and `Diagnostic` they cause carries the right `QueryId`, and each query's `querySeq` is gapless. |
 | G0.9 **[done]** | **Request during query.** `define`, `listing` and `source` issued while a query is running are answered in bounded time and the catalogue stays correct — the obligation of [ARCHITECTURE.md](ARCHITECTURE.md) §3.1. Engine item E14 (the ROADMAP 5.1 subset) is in place; the suite runs under TSan for this case. *(2026-09-06: the behavioural half passes against the fake. E14 is done and took TSan reports over the corpus from 164 to 13 — but the residual 13 are the unlocked clause-list reader racing `appendClause`'s `push_back`, which E14 as written did not cover. It is pre-existing, not introduced here: the same measurement at `39023de` reports 164. Recorded as engine item E16 and now FIXED: the clause list is an append-only segmented store with a snapshot-count read, at no measurable cost. The criterion's own case now runs against a real LocalSession -- a query is left mid-flight with 1 of 50 solutions delivered, `define`, `listing` and `source` are all answered while it is unfinished, and the query then resumes intact. The whole suite is TSan-clean, as is the .ufy corpus.)* |
 | G0.10 **[done]** | **Query lifetime.** After a terminal `QueryStatus`, `inspect` works while `retained`; `release` frees it; a subsequent `inspect` answers `Failed`; the core's retained-query count returns to zero. A suite that runs 1,000 queries and releases them ends with the same retained count it started with. |
-| G0.11 **[done]** | **Debug is closed over its events.** `debug(SetTrace)` produces `TraceEvent`s; `demand(q, Stream::Trace, n)` bounds them; a core reporting `debug: false` answers `Failed` and never crashes. |
+| G0.11 **[done]** | **Debug is closed over its events.** `debug(SetTrace)` produces `TraceEvent`s; `demand(q, Stream::Trace, n)` bounds them; a core reporting `debug: false` answers `Failed` and never crashes. *(Revised 2026-12-03, G6 step 2: `SetTrace` turns reporting on or off for a query the debugger is attached to -- started traced -- and does not itself produce steps; a traced query's steps come as its trace credit allows. The case now asserts every debug command and a trace demand answered, and "G6.4 a trace is read as it is demanded, never ahead" asserts the bound, on every subject including a fake with `debug: false`.)* |
 | **H** | `describe()` reports the core's builtin list; the help extraction step (UI §5.3) consumes it. |
 
 ## G1 — Shell
@@ -880,6 +880,73 @@ Three harnesses, all in the repo's established golden style
 > trace test with leak detection on) and TSan; 39/39 and 88/88. Mutations:
 > 25, of which 23 caught and 2 were dead guards, now removed (an empty
 > rule body does not parse; every clause has a head).
+
+> **2026-12-03 — G6 step 2 of 3: the session's `debug` verb and trace
+> demand.** `LocalSession` reports `debug: true`. The debugger is attached
+> to a query when it starts -- asked for with `QueryOptions.trace` (or a
+> `SetTrace` with no query, the default for queries from then on), or any
+> breakpoint is set -- and never later, since a job's hook is set before
+> it is queued; `SetTrace` on a query started without it answers Failed.
+> Attached and not tracing, a query reports nothing unless it halts.
+>
+> A query **halts** at a breakpoint -- matched by name and arity, at the
+> goal's CALL, not its REDO -- or after `Step` (the next step of any
+> kind) or `StepOver` (the next step no deeper than the halt). Each halt
+> is one `TraceEvent` with `halted` set and the goal stack, every frame
+> with its goal as bound, its predicate and where it is written; a halt is
+> not trace credit's to withhold. It waits alone, as the maintainer
+> decided: other queries, `define`, `listing`, `save` go on, and output is
+> put down to the query that printed it, the halted one having left the
+> engine's queue. `StackAt` restates a stopped query's last step with its
+> stack. `StackFrame` gained `goal` for this.
+>
+> **Trace credit (G6.4).** A traced query spends one unit of credit per
+> step reported; with none left it stops before the step it cannot report
+> and keeps it, and `demand( q, Trace, n )` sends that step and lets it go
+> on. A traced query therefore does not finish, nor deliver solutions,
+> until its trace is read. A runaway recursion is held at its credit, 1000
+> steps, and goes 500 further for a demand of 500.
+>
+> **`load` with a stopped query -- decided here.** A load waits for the
+> queries that are running, but a stopped query is waiting for its user,
+> who cannot step it while the load holds every request: waiting would
+> never end. So a load that succeeds ends every stopped query, `Aborted`,
+> "the world it ran in was replaced by load", and frees its job, as the
+> reason a load is a synchronisation point says it must -- whatever it
+> did next would land in a world nobody can see. A load that fails leaves
+> it as it was; journal recovery does the same as a load. And `cancel`
+> really stops a query the debugger is attached to: a stopped one is
+> dropped at once, a running one at its next step.
+>
+> One older defect found on the way and fixed: a `demand` for solutions
+> made before a query finished was lost -- the job's callback delivered
+> only `initialDemand`. Untraced queries finish fast enough that nothing
+> hit it; a traced one is unfinished for as long as its trace is read.
+>
+> Tests. The contract suite has a fourth subject, `fake-nodebug`, the
+> fake reporting `debug: false` (G6.3): every debug command and a trace
+> demand answer Failed, not fatal and with a reason, a `trace` option is
+> ignored, and the session goes on. G0.11 was rewritten to that, for every
+> subject, and "G6.4 a trace is read as it is demanded, never ahead" runs
+> on the fake and the real core alike. The fake models trace credit and
+> withholds a traced query's solutions until its trace is out.
+> `unify-engine-session-debug`, 12 cases against the real core: the whole
+> trace with credit to spare; a breakpoint halting with its goal stack,
+> StackAt, Continue, RemoveBreakpoint (G6.1); Step and StepOver; stepping
+> from the first goal to the end giving the trace, one halt at a time
+> (G6.2); a halted query waiting alone while another query prints, a
+> define, a listing and a save go on; the runaway held at its credit and
+> cancelled; cancel of a halted query and of a running attached one; a
+> resumed query's output its own; SetTrace's default and off; a demand
+> kept for a query's end; and `load` with stopped queries. Green under
+> TSan (debug test x5, contract x3) and ASan with leak detection on; 40/40
+> and 89/89. Mutations: 47, of which 43 caught. Four survive, and say what they guard:
+> three are the window between the trace hook's two locked steps, a
+> demand, a SetTrace off or a Step arriving in it (S10, S11, S16), which
+> no deterministic test can open; one is the pending-job count a resumed
+> query adds back (S18), which waitUntilQuiet()'s barrier covers as well.
+> `LocalSession::stoppedJobs()`, a harness hook, was added so that a
+> cancelled or loaded-over query is seen to have its job freed then.
 
 ## G7 — Remote
 

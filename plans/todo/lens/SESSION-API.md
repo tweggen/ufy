@@ -121,7 +121,7 @@ rather than a proxy-private trick (§5).
 | `inspect` | **added in revision** | Expands a `truncated` value node by path. Re-running the query to see a term is wrong: queries are nondeterministic and may have side effects. Needs the solution term trees retained past job completion — engine item **E15**, since `~SolveJob` frees them today |
 | `save`/`load`/`insert` | requirement (b) | Paths resolve **core-side** (§7) |
 | `journal` | G4.13, **added 2026-12-01** | Only the core sees every change, a query's asserts among them, so only the core can keep the world's journal ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §8). The front end says where, and what to do about a journal a session left there. The file, like an image, is on the core's filesystem (§7) |
-| `debug` | debugging | One verb over a `DebugCommand` variant (`SetTrace`, `AddBreakpoint`, `RemoveBreakpoint`, `Step`, `StepOver`, `Continue`, `StackAt`) rather than seven methods. Behind `Capabilities.debug` |
+| `debug` | debugging | One verb over a `DebugCommand` variant (`SetTrace`, `AddBreakpoint`, `RemoveBreakpoint`, `Step`, `StepOver`, `Continue`, `StackAt`) rather than seven methods. Behind `Capabilities.debug`. *(2026-12-03, lens G6 step 2: `LocalSession` reports `debug: true`. The debugger is attached to a query when it starts -- asked for with `QueryOptions.trace`, or a breakpoint is set -- and never later. A query halts at a breakpoint, matched by name and arity at its CALL, or after `Step`/`StepOver`, and waits alone for `Step`, `StepOver` or `Continue`: other queries, `define`, `listing`, `save` go on. Each halt is one `TraceEvent` with `halted` and the goal stack, whatever the credit. A traced query whose trace credit is spent stops before the step it cannot report and does not finish, nor deliver solutions, until `demand( q, Trace, n )`. `cancel` really stops a query the debugger is attached to. `load` and journal recovery end a stopped query, `Aborted`, rather than wait for it: its user cannot step it while the load holds every request.)* |
 | `describe`/`close`/`subscribe` | lifecycle | |
 
 Rejected, deliberately: any request returning a value directly; anything
@@ -215,8 +215,10 @@ struct Expanded   { RequestId req; ValuePath path; Value value; };
 // debug
 struct TraceEvent { enum Kind { Call, Exit, Redo, Fail, BreakpointHit } kind;
                     uint32_t depth; PredicateKey key; Value goal;
-                    std::vector<StackFrame> stack;   // on BreakpointHit only
+                    std::vector<StackFrame> stack;   // on a halt, and for StackAt
                     bool halted; };
+// StackFrame gained `goal`, the frame's goal as bound at the halt
+// (2026-12-03, G6 step 2), so a goal stack can be shown, not just named.
 
 // ambient
 struct Output     { std::string stream; std::string text;
@@ -425,8 +427,12 @@ obligations:
 - After an injected disconnect mid-query, resubscription resumes at `seq`
   or reports expiry; the front end reaches a consistent world view either
   way.
-- On a core built without the xdebug backend, `describe()` reports
-  `debug: false` and `debug(...)` answers `Failed` — never crashes.
+- On a core without the debugger, `describe()` reports `debug: false`,
+  and `debug(...)` and `demand( q, Trace, n )` answer `Failed` — never
+  crash. Run against `FakeSession` with `debug: false` as a subject of its
+  own (gate G6.3).
+- A traced query delivers no more trace steps than were demanded, and has
+  not finished until its trace is read (gate G6.4).
 - **Concurrent request safety:** `listing` and `define` issued while a
   query is running are answered, in bounded time, without corrupting the
   catalogue. See [ARCHITECTURE.md](ARCHITECTURE.md) §3.1 — this is the

@@ -118,14 +118,14 @@ std::string readFile( const std::string& path )
     return buf.str();
 }
 
-void writeFile( const std::string& path, const std::string& text )
+[[maybe_unused]] void writeFile( const std::string& path, const std::string& text )
 {
     std::ofstream out( path.c_str(), std::ios::binary );
     out << text;
 }
 
 /** A header string as the image quotes it: a Windows path has backslashes. */
-std::string q( const std::string& s )
+[[maybe_unused]] std::string q( const std::string& s )
 {
     std::string out = "\"";
     for( char c : s ) {
@@ -326,7 +326,7 @@ struct Core {
  * An image without what is the engine's to number or the clock's to say:
  * `@meta generation`, `@meta created`, and each change's ` gen N`.
  */
-std::string comparable( std::string image )
+[[maybe_unused]] std::string comparable( std::string image )
 {
     std::string out;
     std::istringstream in( image );
