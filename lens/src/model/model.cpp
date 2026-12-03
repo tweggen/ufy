@@ -3710,8 +3710,15 @@ std::vector<CommandRequest> resumeHalted( Model& model, const char* what )
     return requests;
 }
 
-/** Set a breakpoint on `key`, or clear the one there is. */
-std::vector<CommandRequest> toggleBreakpoint( Model& model, const us::PredicateKey& key )
+/**
+ * Set a breakpoint on `key`, or clear the one there is.
+ *
+ * `key` BY VALUE: the Trace panel passes an element of the very list this
+ * erases from, and a reference would read a destroyed string afterwards --
+ * which on one standard library happened to still say "p" and on MSVC's
+ * did not, sending a RemoveBreakpoint for nothing.
+ */
+std::vector<CommandRequest> toggleBreakpoint( Model& model, const us::PredicateKey key )
 {
     std::vector<CommandRequest> requests;
     std::vector<us::PredicateKey>& b = model.debugger().breakpoints;
