@@ -52,6 +52,7 @@ namespace vault {
 namespace unify {
 
 class FileDebugInfo;
+struct TracePort;
 
 namespace session {
 
@@ -84,6 +85,14 @@ public:
      * idle would be the design ARCHITECTURE.md section 3.1 rejects.
      */
     void waitUntilQuiet();
+
+    /**
+     * How many jobs are held stopped in the debugger (lens gate G6). A
+     * HARNESS hook, like waitUntilQuiet(): it lets a test see that a query
+     * ended while stopped -- cancelled, or by a load -- had its job freed
+     * then, and not only when the session closes.
+     */
+    std::size_t stoppedJobs() const;
 
     // -- Session -----------------------------------------------------------
 
@@ -118,8 +127,40 @@ private:
     /** One solution, already flattened out of the job's arena. */
     typedef std::vector<std::pair<std::string, Value>> Bindings;
 
+    /**
+     * Lens gate G6: a query with the debugger attached. Its job reports
+     * each step to onTracePort() on the engine worker, which may stop it
+     * there (Job::PAUSED): halted, at a breakpoint or after a step, until
+     * Step, StepOver or Continue; or waiting, its trace credit spent,
+     * until a demand. A stopped job sits here and on no engine queue, so
+     * it is neither in m_running nor counted in m_pendingJobs.
+     */
+    struct DebugState {
+        enum Stepping { Run, Into, Over };
+
+        bool          attached = false;   //!< the job has our TraceHook
+        bool          tracing = false;    //!< report every step
+        std::uint64_t credit = 0;         //!< steps that may still be reported
+
+        bool          halted = false;     //!< waiting for Step/StepOver/Continue
+        bool          waitingCredit = false; //!< waiting for demand( Trace )
+        bool          haveStash = false;  //!< the step it stopped before, unsent
+        Stepping      stepping = Run;
+        std::uint32_t stepDepth = 0;      //!< StepOver halts no deeper than this
+
+        /** The step it stopped at, with the goal stack: the halt reported,
+         *  or the step a demand will send. What StackAt answers with. */
+        TraceEvent    stop;
+
+        /** The job while it is stopped, from Job::onPaused. */
+        boost::shared_ptr<vault::unify::Job> pausedJob;
+        /** Go on as soon as the job arrives: it was told to before it had
+         *  finished stopping. */
+        bool          resumeWanted = false;
+    };
+
     struct QueryState {
-        QueryState() : produced( 0 ), delivered( 0 ), querySeq( 0 )
+        QueryState() : produced( 0 ), delivered( 0 ), querySeq( 0 ), demanded( 0 )
                      , finished( false ), terminal( false )
                      , retained( false ), released( false )
                      , cancelled( false ), errorCount( 0 ) {}
@@ -143,6 +184,8 @@ private:
         std::uint64_t produced;      //!< how many the job made
         std::uint64_t delivered;     //!< how many have been emitted
         std::uint64_t querySeq;
+        /** Solutions demanded before the job finished, owed when it does. */
+        std::uint64_t demanded;
 
         bool finished;   //!< the job called back
         bool terminal;   //!< a terminal QueryStatus has been emitted
@@ -152,6 +195,8 @@ private:
 
         std::uint32_t errorCount;
         std::string   failure;
+
+        DebugState    debug;
     };
 
     // -- plumbing ----------------------------------------------------------
@@ -160,6 +205,8 @@ private:
     void post( const std::function<void()>& work );
     void emit( const EventBody& body );
     void emitForQuery( QueryId query, const EventBody& body );
+    /** emitForQuery() for a caller that holds m_mutex. */
+    void emitForQueryLocked( QueryId query, const EventBody& body );
 
     /** Executed on the session thread. */
     void doDefine( RequestId req, std::string text, Origin origin,
@@ -240,6 +287,32 @@ private:
 
     /** Called on the ENGINE WORKER thread when a solve job finishes. */
     void onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob );
+
+    // -- the debugger (lens gate G6) ---------------------------------------
+
+    class QueryHook;
+    friend class QueryHook;
+
+    void doDebug( RequestId req, DebugCommand command );
+
+    /** Engine worker: a step of a query with the debugger attached. True
+     *  stops the job there. */
+    bool onTracePort( QueryId qid, vault::unify::SolveJob& job,
+                      const vault::unify::TracePort& port );
+    /** Engine worker: the job stopped by onTracePort() is handed over. */
+    void onJobPaused( QueryId qid, boost::shared_ptr<vault::unify::Job> spJob );
+    /** Session thread: give a stopped query's job back to the engine. */
+    void resumeQuery( QueryId qid );
+    /**
+     * Session thread: end every stopped query, Aborted with `why` -- a
+     * `load` replaced the world they ran in. Their jobs are freed.
+     */
+    void abandonStoppedQueries( const std::string& why );
+
+    /** Breakpoints by name and arity; see AddBreakpoint. Under m_mutex. */
+    std::set<std::pair<std::string, std::uint32_t> > m_breakpoints;
+    /** SetTrace with no query: trace every query started from now on. */
+    bool m_traceByDefault = false;
 
     /** Called on the engine worker thread by the sinks. */
     void onEngineOutput( const std::string& strStream, const std::string& strText );

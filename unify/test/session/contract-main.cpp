@@ -3,7 +3,7 @@
  *
  * Runs the session contract suite against every available subject.
  *
- * Today that is FakeSession under two policies and LocalSession over a real
+ * Today that is FakeSession under three policies and LocalSession over a real
  * in-process engine. Adding a subject is one registration call, which is the
  * point of parameterising the suite over a driver rather than over a
  * Session.
@@ -521,6 +521,20 @@ int main()
         reordering.reorderWindow = 4;
         registerContractSuite( registry, "fake-reordered", [ reordering ]() {
             return makeFakeDriver( reordering );
+        } );
+    }
+
+    {
+        /*
+         * Gate G6.3: a core without the debugger. Only the debug cases
+         * differ, but the whole suite runs, since a missing capability must
+         * not disturb anything else either.
+         */
+        FakeSession::Policy nodebug;
+        nodebug.seed = 20261203;
+        nodebug.debug = false;
+        registerContractSuite( registry, "fake-nodebug", [ nodebug ]() {
+            return makeFakeDriver( nodebug );
         } );
     }
 

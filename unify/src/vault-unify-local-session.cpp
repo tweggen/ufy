@@ -140,6 +140,30 @@ private:
     LocalSession* m_pOwner;
 };
 
+/**
+ * The TraceHook a query's job is given when the debugger is attached
+ * (doSolve()). It knows its query only by id, so a query that has gone
+ * costs a lookup and nothing else.
+ */
+class LocalSession::QueryHook
+    : public vault::unify::TraceHook
+{
+public:
+    QueryHook( LocalSession* pOwner, QueryId qid )
+        : m_pOwner( pOwner ), m_qid( qid ) {}
+
+    virtual bool onPort( vault::unify::SolveJob& job,
+                         const vault::unify::TracePort& port )
+    {
+        return m_pOwner->onTracePort( m_qid, job, port );
+    }
+
+private:
+    LocalSession* m_pOwner;
+    QueryId       m_qid;
+};
+
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -349,7 +373,12 @@ void LocalSession::emit( const EventBody& body )
 void LocalSession::emitForQuery( QueryId query, const EventBody& body )
 {
     Guard g( m_mutex );
+    emitForQueryLocked( query, body );
+}
 
+
+void LocalSession::emitForQueryLocked( QueryId query, const EventBody& body )
+{
     Event event;
     event.header.seq = ++m_seq;
     event.header.worldGeneration =
@@ -412,6 +441,20 @@ void LocalSession::waitUntilQuiet()
 }
 
 
+std::size_t LocalSession::stoppedJobs() const
+{
+    Guard g( m_mutex );
+    std::size_t n = 0;
+    for( std::map<QueryId, QueryState>::const_iterator it = m_queries.begin();
+         it != m_queries.end(); ++it ) {
+        if( it->second.debug.pausedJob ) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+
 void LocalSession::submitBarrier(
         const boost::function<void (boost::shared_ptr<vault::unify::Job>)>& onFinished )
 {
@@ -432,6 +475,9 @@ void LocalSession::submitBarrier(
 
 void LocalSession::close()
 {
+    // Stopped queries' jobs, freed once the lock is let go.
+    std::vector<boost::shared_ptr<vault::unify::Job> > stopped;
+
     Guard g( m_mutex );
     if( m_closed ) {
         return;
@@ -446,7 +492,15 @@ void LocalSession::close()
         it->second.retained = false;
         it->second.released = true;
         it->second.solutions.clear();
+        // A query stopped in the debugger goes no further: nobody is left
+        // to step it. One still running stops at its next step.
+        it->second.cancelled = true;
+        if( it->second.debug.pausedJob ) {
+            stopped.push_back( it->second.debug.pausedJob );
+            it->second.debug.pausedJob.reset();
+        }
     }
+    // `g` goes before `stopped`, which was declared first.
 }
 
 
@@ -485,7 +539,7 @@ Capabilities LocalSession::describe() const
     // these falses is an engine item the plan names, and a front end reads
     // them to decide what to promise the user. structuredSolutions is the
     // one that has been earned: see the note at the top of this file.
-    caps.debug = false;                 // xdebug not wired to this boundary
+    caps.debug = true;                  // G6: traced queries, breakpoints, steps
     caps.structuredSolutions = true;    // E7.3: bindings arrive as term trees
     caps.realDemand = false;            // E11: solutions materialise at once
     caps.realCancel = false;            // E8: no bounded slices, no stop
@@ -730,6 +784,8 @@ void LocalSession::onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob )
                 return;
             }
             initial = it->second.options.initialDemand;
+            const std::uint64_t owed = initial + it->second.demanded;
+            initial = owed > 0xffffffffu ? 0xffffffffu : (std::uint32_t) owed;
         }
         pump( captured, initial );
     } );
@@ -1157,18 +1213,45 @@ QueryId LocalSession::solve( std::string goalText, QueryOptions options )
 void LocalSession::doSolve( QueryId qid )
 {
     std::string strGoal;
+    bool attach = false;
     {
         Guard g( m_mutex );
-        std::map<QueryId, QueryState>::const_iterator it = m_queries.find( qid );
+        std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
         if( it == m_queries.end() ) {
             return;
         }
         strGoal = it->second.goalText;
         ++m_pendingJobs;
         m_running.push_back( qid );
+
+        /*
+         * Lens gate G6: the debugger is attached when the query starts or
+         * never, since a job's hook is set before it is queued. Asked for,
+         * or a breakpoint is set that the query might reach. Attached and
+         * not tracing, a query pays for a frame at every step but reports
+         * nothing unless it halts.
+         */
+        QueryState& q = it->second;
+        const bool tracing = q.options.trace || m_traceByDefault;
+        attach = tracing || !m_breakpoints.empty();
+        if( attach ) {
+            q.debug.attached = true;
+            q.debug.tracing = tracing;
+            q.debug.credit = q.options.initialTraceDemand;
+        }
     }
 
     const std::string strSegment = wrapGoal( strGoal );
+
+    if( attach ) {
+        m_rt.setQueryPreparer( [this, qid]( vault::unify::SolveJob& job ) {
+            job.setTraceHook( boost::shared_ptr<vault::unify::TraceHook>(
+                new QueryHook( this, qid ) ) );
+            job.onPaused( [this, qid]( boost::shared_ptr<vault::unify::Job> spJob ) {
+                onJobPaused( qid, spJob );
+            } );
+        } );
+    }
 
     const int errorCount = m_rt.parseExecuteSegment(
         strSegment.begin(), strSegment.end(),
@@ -1176,6 +1259,10 @@ void LocalSession::doSolve( QueryId qid )
             onJobFinished( qid, spJob );
         },
         m_pDefineFileDebugInfo, vault::unify::ClauseOrigin::TRANSCRIPT );
+
+    if( attach ) {
+        m_rt.setQueryPreparer( boost::function<void (vault::unify::SolveJob&)>() );
+    }
 
     if( 0 != errorCount ) {
         // The goal did not parse, so no job was ever queued and no callback
@@ -1228,7 +1315,11 @@ void LocalSession::pump( QueryId qid, std::uint32_t n )
         }
         if( !q.finished ) {
             // The job has not called back yet. Nothing to deliver and
-            // nothing to say -- the eventual callback will pump again.
+            // nothing to say -- the eventual callback will pump again, and
+            // owes what was asked meanwhile. (Before G6 a demand here was
+            // lost; a traced query, unfinished while its trace is read,
+            // made that easy to hit.)
+            q.demanded += n;
             return;
         }
 
@@ -1343,7 +1434,40 @@ void LocalSession::doDemand( RequestId req, QueryId qid, Stream stream,
     }
 
     if( Stream::Trace == stream ) {
-        emit( Failed{ req, "trace needs the xdebug backend (not wired)", false } );
+        /*
+         * Gate G6.4: trace credit. A query that spent its credit stopped
+         * before the step it could not report, and kept that step; it is
+         * sent now, and the query goes on.
+         */
+        bool resume = false;
+        {
+            Guard g( m_mutex );
+            QueryState& q = m_queries[ qid ];
+            if( !q.debug.attached ) {
+                g.unlock();
+                emit( Failed{ req, "the query was not started traced: "
+                                   "ask for it with QueryOptions::trace", false } );
+                return;
+            }
+            if( q.terminal || 0 == n ) {
+                return;
+            }
+            q.debug.credit += n;
+            if( q.debug.waitingCredit ) {
+                q.debug.waitingCredit = false;
+                if( q.debug.haveStash ) {
+                    q.debug.haveStash = false;
+                    --q.debug.credit;
+                    TraceEvent step = q.debug.stop;
+                    step.stack.clear();
+                    emitForQueryLocked( qid, step );
+                }
+                resume = true;
+            }
+        }
+        if( resume ) {
+            resumeQuery( qid );
+        }
         return;
     }
 
@@ -1368,6 +1492,9 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
 {
     QueryStatus status;
     bool found = false;
+    bool attached = false;
+    // A job stopped in the debugger, freed once the lock is let go.
+    boost::shared_ptr<vault::unify::Job> stopped;
 
     {
         Guard g( m_mutex );
@@ -1387,6 +1514,11 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
                 q.terminal = true;
                 q.cancelled = true;
                 q.retained = q.options.retain && q.finished;
+                attached = q.debug.attached;
+                stopped.swap( q.debug.pausedJob );
+                q.debug.halted = false;
+                q.debug.waitingCredit = false;
+                q.debug.haveStash = false;
             }
             status.retained = q.retained;
         }
@@ -1404,6 +1536,11 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
     // that lies (plan section 6); when ROADMAP Phase 3's bounded slices
     // land this becomes real with no change above this line.
     status.detail = "detached; the engine cannot stop a running goal yet";
+    if( attached ) {
+        // With the debugger attached it can: a stopped job is dropped here,
+        // and a running one stops at its next step (onTracePort()).
+        status.detail = "stopped";
+    }
     emitForQuery( qid, status );
 }
 
@@ -1690,6 +1827,7 @@ void LocalSession::doLoad( RequestId req, std::string path )
         emit( Failed{ req, "cannot load " + path + ": " + why, false } );
         return;
     }
+    abandonStoppedQueries( "the world it ran in was replaced by load" );
 
     // What this session parsed with belonged to the old world, and went
     // with it.
@@ -1946,6 +2084,7 @@ void LocalSession::doRecover( RequestId req, std::string path )
         emit( Failed{ req, "cannot recover " + path + ": " + why, false } );
         return;
     }
+    abandonStoppedQueries( "the world it ran in was replaced by a recovered journal" );
 
     m_pDefineFileDebugInfo = new vault::unify::FileDebugInfo( kSessionFileUri );
     m_rt.getWorld()->adoptFileDebugInfo( m_pDefineFileDebugInfo );
@@ -2251,7 +2390,7 @@ void LocalSession::doInsert( RequestId req, std::string path, OverwritePolicy po
 }
 
 
-RequestId LocalSession::debug( DebugCommand )
+RequestId LocalSession::debug( DebugCommand command )
 {
     RequestId req;
     {
@@ -2259,10 +2398,332 @@ RequestId LocalSession::debug( DebugCommand )
         req = m_nextRequest++;
     }
     emit( Started{ req } );
-    // describe() reports debug:false, and this is the other half of that
-    // promise: answer Failed, never crash.
-    emit( Failed{ req, "debug backend is not wired to this boundary", false } );
+    post( [this, req, command]() { doDebug( req, command ); } );
     return req;
+}
+
+// ---------------------------------------------------------------------------
+// The debugger -- lens gate G6
+// ---------------------------------------------------------------------------
+
+namespace {
+
+TraceEvent::Kind toTraceKind( vault::unify::TracePort::Kind kind )
+{
+    switch( kind ) {
+    case vault::unify::TracePort::CALL: return TraceEvent::Kind::Call;
+    case vault::unify::TracePort::EXIT: return TraceEvent::Kind::Exit;
+    case vault::unify::TracePort::REDO: return TraceEvent::Kind::Redo;
+    case vault::unify::TracePort::FAIL: return TraceEvent::Kind::Fail;
+    }
+    return TraceEvent::Kind::Call;
+}
+
+
+Value frameGoal( const vault::unify::TraceFrame& frame, const ValueBudget& budget )
+{
+    if( !frame.goal ) {
+        return Value();
+    }
+    return applyBudget( toSessionValue( frame.goal.get() ), budget );
+}
+
+} // namespace
+
+
+bool LocalSession::onTracePort( QueryId qid, vault::unify::SolveJob& job,
+                                const vault::unify::TracePort& port )
+{
+    /*
+     * In two goes under the lock, with the step made into an event between
+     * them, outside it. The first decides what this step is -- a halt, a
+     * step to report, one to wait at for credit, or nothing to say -- and
+     * the second, having made the event, commits to it. Nothing the session
+     * thread does in between can see the query as stopped, because it is
+     * marked stopped only in the second; the second looks again at what may
+     * have changed meanwhile: a cancel, a demand, a SetTrace.
+     */
+    enum { RunOn, Report, Halt, Wait } what = RunOn;
+    bool breakpoint = false;
+    ValueBudget budget;
+    {
+        Guard g( m_mutex );
+        std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+        if( it == m_queries.end() || it->second.cancelled ) {
+            return true;    // stop; onJobPaused() drops the job
+        }
+        DebugState& d = it->second.debug;
+        breakpoint = vault::unify::TracePort::CALL == port.kind
+            && 0 != m_breakpoints.count( std::make_pair(
+                   port.name, (std::uint32_t) port.arity ) );
+        if( breakpoint || DebugState::Into == d.stepping
+            || ( DebugState::Over == d.stepping && port.depth <= d.stepDepth ) ) {
+            d.stepping = DebugState::Run;
+            what = Halt;
+        } else if( d.tracing ) {
+            what = d.credit > 0 ? Report : Wait;
+            if( Report == what ) {
+                --d.credit;
+            }
+        }
+        budget = it->second.options.budget;
+    }
+    if( RunOn == what ) {
+        return false;
+    }
+
+    TraceEvent event;
+    event.kind = breakpoint ? TraceEvent::Kind::BreakpointHit
+                            : toTraceKind( port.kind );
+    event.depth = port.depth;
+    event.key.name = port.name;
+    event.key.arity = (std::uint32_t) port.arity;
+    event.goal = frameGoal( port, budget );
+    if( Report != what ) {
+        std::vector<vault::unify::TraceFrame> frames;
+        job.traceStack( frames );
+        for( size_t i = 0; i < frames.size(); ++i ) {
+            StackFrame frame;
+            frame.key.name = frames[i].name;
+            frame.key.arity = (std::uint32_t) frames[i].arity;
+            frame.depth = frames[i].depth;
+            frame.file = frames[i].file;
+            frame.line = frames[i].line;
+            frame.goal = frameGoal( frames[i], budget );
+            event.stack.push_back( frame );
+        }
+    }
+
+    Guard g( m_mutex );
+    std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+    if( it == m_queries.end() || it->second.cancelled ) {
+        return true;
+    }
+    DebugState& d = it->second.debug;
+    switch( what ) {
+    case Halt:
+        event.halted = true;
+        d.halted = true;
+        d.stepDepth = port.depth;
+        d.stop = event;
+        emitForQueryLocked( qid, event );
+        return true;
+    case Report:
+        emitForQueryLocked( qid, event );
+        return false;
+    case Wait:
+        if( !d.tracing ) {
+            return false;   // SetTrace turned it off meanwhile
+        }
+        if( d.credit > 0 ) {
+            // A demand came meanwhile.
+            --d.credit;
+            event.stack.clear();
+            emitForQueryLocked( qid, event );
+            return false;
+        }
+        d.waitingCredit = true;
+        d.haveStash = true;
+        d.stop = event;
+        return true;
+    case RunOn:
+        break;
+    }
+    return false;
+}
+
+
+void LocalSession::onJobPaused( QueryId qid, boost::shared_ptr<vault::unify::Job> spJob )
+{
+    bool resume = false;
+    {
+        Guard g( m_mutex );
+
+        // Off the engine's queue, so no longer what output is attributed to,
+        // and nothing waitUntilQuiet() should wait for.
+        std::deque<QueryId>::iterator itRunning =
+            std::find( m_running.begin(), m_running.end(), qid );
+        if( itRunning != m_running.end() ) {
+            m_running.erase( itRunning );
+        }
+        if( m_pendingJobs > 0 ) {
+            --m_pendingJobs;
+        }
+        m_cond.notify_all();
+
+        std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+        if( it == m_queries.end() || it->second.cancelled ) {
+            // Cancelled, or the session closed: the job ends here. The
+            // engine drops its last reference when this returns.
+            return;
+        }
+        DebugState& d = it->second.debug;
+        d.pausedJob = spJob;
+        if( d.resumeWanted ) {
+            d.resumeWanted = false;
+            resume = true;
+        }
+    }
+    if( resume ) {
+        // On the session thread, which is the only one that queues work:
+        // m_running stays in the engine's order.
+        post( [this, qid]() { resumeQuery( qid ); } );
+    }
+}
+
+
+void LocalSession::resumeQuery( QueryId qid )
+{
+    boost::shared_ptr<vault::unify::Job> spJob;
+    {
+        Guard g( m_mutex );
+        std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+        if( it == m_queries.end() || it->second.cancelled ) {
+            return;
+        }
+        DebugState& d = it->second.debug;
+        if( !d.pausedJob ) {
+            // Still stopping: onJobPaused() will see this and go on.
+            d.resumeWanted = true;
+            return;
+        }
+        spJob.swap( d.pausedJob );
+        ++m_pendingJobs;
+        m_running.push_back( qid );
+    }
+    m_rt.getEngine()->resumeJob( spJob );
+}
+
+
+void LocalSession::abandonStoppedQueries( const std::string& why )
+{
+    /*
+     * The maintainer's rule for `load`, 2026-12-03: a load waits for the
+     * queries that are running, but a query stopped in the debugger is
+     * waiting for its user, who cannot step it while the load holds every
+     * request -- so waiting would never end. It is ended instead, as the
+     * load's reason for being a synchronisation point says it must be:
+     * whatever it did next would land in a world nobody can see.
+     */
+    std::vector<std::pair<QueryId, QueryStatus> > ended;
+    std::vector<boost::shared_ptr<vault::unify::Job> > stopped;
+    {
+        Guard g( m_mutex );
+        for( std::map<QueryId, QueryState>::iterator it = m_queries.begin();
+             it != m_queries.end(); ++it ) {
+            QueryState& q = it->second;
+            if( !q.debug.pausedJob || q.terminal ) {
+                continue;
+            }
+            stopped.push_back( q.debug.pausedJob );
+            q.debug.pausedJob.reset();
+            q.debug.halted = false;
+            q.debug.waitingCredit = false;
+            q.debug.haveStash = false;
+            q.terminal = true;
+            q.cancelled = true;
+
+            QueryStatus status;
+            status.state = QueryStatus::State::Aborted;
+            status.produced = q.delivered;
+            status.retained = false;
+            status.detail = why;
+            ended.push_back( std::make_pair( it->first, status ) );
+        }
+    }
+    for( size_t i = 0; i < ended.size(); ++i ) {
+        emitForQuery( ended[i].first, ended[i].second );
+    }
+}
+
+
+void LocalSession::doDebug( RequestId req, DebugCommand command )
+{
+    std::string failure;
+    bool resume = false;
+    QueryId qid = kNoQuery;
+    {
+        Guard g( m_mutex );
+
+        if( const SetTrace* set = std::get_if<SetTrace>( &command ) ) {
+            if( kNoQuery == set->query ) {
+                m_traceByDefault = set->on;
+            } else {
+                std::map<QueryId, QueryState>::iterator it = m_queries.find( set->query );
+                if( it == m_queries.end() ) {
+                    failure = "no such query";
+                } else if( !it->second.debug.attached ) {
+                    failure = "the query was started without the debugger, and it "
+                              "cannot be attached to a running query: start it traced";
+                } else {
+                    DebugState& d = it->second.debug;
+                    d.tracing = set->on;
+                    if( !set->on && d.waitingCredit ) {
+                        // Nothing to wait for now: the step it kept goes
+                        // unreported, like every other from here.
+                        d.waitingCredit = false;
+                        d.haveStash = false;
+                        qid = set->query;
+                        resume = true;
+                    }
+                }
+            }
+        } else if( const AddBreakpoint* add = std::get_if<AddBreakpoint>( &command ) ) {
+            if( add->key.name.empty() ) {
+                failure = "a breakpoint needs a predicate name";
+            } else {
+                m_breakpoints.insert( std::make_pair( add->key.name, add->key.arity ) );
+            }
+        } else if( const RemoveBreakpoint* remove = std::get_if<RemoveBreakpoint>( &command ) ) {
+            if( 0 == m_breakpoints.erase( std::make_pair( remove->key.name,
+                                                          remove->key.arity ) ) ) {
+                failure = "there is no breakpoint on " + remove->key.name + "/"
+                          + std::to_string( remove->key.arity );
+            }
+        } else if( const StackAt* at = std::get_if<StackAt>( &command ) ) {
+            std::map<QueryId, QueryState>::iterator it = m_queries.find( at->query );
+            if( it == m_queries.end() ) {
+                failure = "no such query";
+            } else if( !it->second.debug.halted && !it->second.debug.waitingCredit ) {
+                failure = "the query is not stopped";
+            } else {
+                TraceEvent event = it->second.debug.stop;
+                event.halted = it->second.debug.halted;
+                emitForQueryLocked( at->query, event );
+            }
+        } else {
+            // Step, StepOver, Continue: from a halt.
+            DebugState::Stepping stepping = DebugState::Run;
+            if( const Step* step = std::get_if<Step>( &command ) ) {
+                qid = step->query;
+                stepping = DebugState::Into;
+            } else if( const StepOver* over = std::get_if<StepOver>( &command ) ) {
+                qid = over->query;
+                stepping = DebugState::Over;
+            } else if( const Continue* cont = std::get_if<Continue>( &command ) ) {
+                qid = cont->query;
+            }
+            std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+            if( it == m_queries.end() ) {
+                failure = "no such query";
+            } else if( !it->second.debug.halted ) {
+                failure = "the query is not halted";
+            } else {
+                DebugState& d = it->second.debug;
+                d.halted = false;
+                d.stepping = stepping;
+                // d.stepDepth is the halt's, which is what StepOver wants.
+                resume = true;
+            }
+        }
+    }
+
+    if( !failure.empty() ) {
+        emit( Failed{ req, failure, false } );
+    }
+    if( resume ) {
+        resumeQuery( qid );
+    }
 }
 
 } // namespace session

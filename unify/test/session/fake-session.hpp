@@ -46,6 +46,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -70,6 +71,13 @@ struct ScriptedGoal {
 
     /** If true, the goal never exhausts: demand always yields more. */
     bool infinite = false;
+
+    /**
+     * The steps a traced query reports (gate G6), in order. A traced query
+     * delivers them as trace credit allows, and its solutions only once
+     * they are all out -- it has not finished before then.
+     */
+    std::vector<us::TraceEvent> trace;
 };
 
 class FakeSession : public us::Session {
@@ -233,6 +241,13 @@ private:
         bool          released = false;
         /** Full, untruncated solutions, kept so inspect() can expand. */
         std::vector<std::vector<std::pair<std::string, us::Value>>> delivered;
+
+        /** Gate G6: started traced; the script's trace is delivered. */
+        bool          traced = false;
+        std::size_t   traceSent = 0;
+        std::uint64_t traceCredit = 0;
+        /** Solutions demanded while the trace was still out. */
+        std::uint64_t withheld = 0;
     };
 
     struct CatalogueRow {
@@ -249,6 +264,10 @@ private:
     void   emitStarted( us::RequestId req );
     void   pushSolutions( us::QueryId qid, std::uint32_t howMany );
     void   finishQuery( us::QueryId qid );
+    /** Deliver trace steps as credit allows, then any withheld solutions. */
+    void   pushTrace( us::QueryId qid );
+    /** The trace is out, or there never was one: solutions may flow. */
+    bool   traceDone( const QueryState& q ) const;
     std::size_t pumpLocked( std::size_t maxActions,
                             std::unique_lock<std::mutex>& lock );
 
@@ -276,6 +295,10 @@ private:
     std::map<std::string, ScriptedGoal>      m_goals;
     std::map<std::string, std::vector<us::Diagnostic>> m_defineErrors;
     std::map<us::QueryId, QueryState>        m_queries;
+
+    /** Gate G6: breakpoints by name and arity, and SetTrace's default. */
+    std::set<std::pair<std::string, std::uint32_t>> m_breakpoints;
+    bool m_traceByDefault = false;
 
     std::thread m_pumpThread;
     bool        m_pumpStop = false;

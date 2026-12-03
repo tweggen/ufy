@@ -13,6 +13,7 @@
 #include "vault-unify-session-value.hpp"
 
 #include <chrono>
+#include <set>
 #include <sstream>
 
 namespace unify_test {
@@ -960,39 +961,190 @@ void registerContractSuite( Registry& registry,
     registry.add(
         name( "G0.11 debug is closed over its events, present or absent" ),
         [ factory ]() {
+            /*
+             * G0.11, and gate G6.3's contract half: every debug command and
+             * a trace demand are answered, by a core with the debugger and
+             * by one without -- with Failed, never with silence and never
+             * with a crash -- and the session goes on working after them.
+             */
             SessionDriver d = factory();
             Recorder rec;
             d.session->subscribe( rec, 0 );
 
             const us::Capabilities caps = d.session->describe();
 
-            d.scriptCountingGoal( "traced.", 2 );
+            d.scriptCountingGoal( "untraced.", 2 );
             us::QueryOptions opt;
             opt.initialDemand = 2;
-            opt.trace = caps.debug;
-            const us::QueryId q = d.session->solve( "traced.", opt );
+            const us::QueryId q = d.session->solve( "untraced.", opt );
             d.settle();
+            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), std::size_t( 2 ) );
             rec.clear();
 
-            d.session->debug( us::SetTrace{ q, true } );
+            // Asked of a query that was not traced and is not halted, these
+            // fail everywhere; with no debugger, so do the rest.
+            std::vector<us::RequestId> mustFail;
+            mustFail.push_back( d.session->demand( q, us::Stream::Trace, 5 ) );
+            mustFail.push_back( d.session->debug( us::SetTrace{ q, true } ) );
+            mustFail.push_back( d.session->debug( us::Step{ q } ) );
+            mustFail.push_back( d.session->debug( us::StepOver{ q } ) );
+            mustFail.push_back( d.session->debug( us::Continue{ q } ) );
+            mustFail.push_back( d.session->debug( us::StackAt{ q } ) );
+            us::PredicateKey key;
+            key.name = "untraced";
+            const us::RequestId add = d.session->debug( us::AddBreakpoint{ key } );
+            const us::RequestId remove = d.session->debug( us::RemoveBreakpoint{ key } );
+            if ( !caps.debug ) {
+                mustFail.push_back( add );
+                mustFail.push_back( remove );
+            }
             d.settle();
             rec.checkInvariants();
 
-            if ( caps.debug ) {
-                UT_CHECK_MSG( rec.count<us::TraceEvent>() > 0,
-                              "a core reporting debug:true produced no "
-                              "TraceEvents for SetTrace" );
-                for ( const us::Event& e : rec.events() ) {
-                    if ( std::get_if<us::TraceEvent>( &e.body ) ) {
-                        UT_CHECK_MSG( e.header.query.has_value(),
-                                      "a TraceEvent must name its query" );
-                    }
-                }
-            } else {
-                UT_CHECK_MSG( rec.count<us::Failed>() >= 1,
-                              "a core reporting debug:false must answer Failed" );
-                UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
+            std::set<us::RequestId> failed;
+            for ( const us::Failed& f : rec.all<us::Failed>() ) {
+                failed.insert( f.req );
+                UT_CHECK_MSG( !f.fatal, "a debug refusal must not be fatal" );
+                UT_CHECK_MSG( !f.reason.empty(), "a debug refusal must say why" );
             }
+            for ( us::RequestId req : mustFail ) {
+                UT_CHECK_MSG( failed.count( req ) == 1,
+                              "a debug request that cannot be done must answer Failed" );
+            }
+            if ( caps.debug ) {
+                UT_CHECK_MSG( failed.count( add ) == 0 && failed.count( remove ) == 0,
+                              "a core with the debugger must take a breakpoint and give it back" );
+                // Given back, it is not there to give back again.
+                rec.clear();
+                const us::RequestId again = d.session->debug( us::RemoveBreakpoint{ key } );
+                d.settle();
+                UT_CHECK_EQ( rec.all<us::Failed>().size(), std::size_t( 1 ) );
+                UT_CHECK( !rec.all<us::Failed>().empty() && rec.all<us::Failed>()[ 0 ].req == again );
+            }
+            UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
+
+            // Without the debugger, a query asking for a trace is answered
+            // as though it had not: no steps, and its solutions.
+            if ( !caps.debug ) {
+                rec.clear();
+                us::QueryOptions traced = opt;
+                traced.trace = true;
+                traced.initialTraceDemand = 5;
+                const us::QueryId t = d.session->solve( "untraced.", traced );
+                d.settle();
+                UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
+                UT_CHECK_EQ( rec.allFor<us::Solution>( t ).size(), std::size_t( 2 ) );
+            }
+
+            // And the session is none the worse for it.
+            rec.clear();
+            d.scriptCountingGoal( "after.", 3 );
+            const us::QueryId after = d.session->solve( "after.", opt );
+            d.session->demand( after, us::Stream::Solutions, 1 );
+            d.settle();
+            UT_CHECK_EQ( rec.allFor<us::Solution>( after ).size(), std::size_t( 3 ) );
+        } );
+
+    registry.add(
+        name( "G6.4 a trace is read as it is demanded, never ahead" ),
+        [ factory ]() {
+            SessionDriver d = factory();
+            Recorder rec;
+            d.session->subscribe( rec, 0 );
+
+            const us::Capabilities caps = d.session->describe();
+            if ( !caps.debug ) {
+                UT_SKIP( "the subject reports debug: false; G0.11 covers it" );
+            }
+
+            /*
+             * Two facts: CALL, EXIT, REDO, EXIT, FAIL. Two steps of credit
+             * deliver exactly two, and the query, stopped where its credit
+             * ran out, has not finished: no solution, no terminal status.
+             */
+            d.scriptCountingGoal( "traced.", 2 );
+            us::QueryOptions opt;
+            opt.initialDemand = 2;
+            opt.trace = true;
+            opt.initialTraceDemand = 2;
+            const us::QueryId q = d.session->solve( "traced.", opt );
+            d.settle();
+            rec.checkInvariants();
+
+            std::vector<us::TraceEvent> steps = rec.allFor<us::TraceEvent>( q );
+            UT_CHECK_EQ( rec.count<us::TraceEvent>(), steps.size() );
+            UT_CHECK_EQ( steps.size(), std::size_t( 2 ) );
+            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), std::size_t( 0 ) );
+            for ( const us::QueryStatus& st : rec.allFor<us::QueryStatus>( q ) ) {
+                UT_CHECK_MSG( st.state == us::QueryStatus::State::Running,
+                              "a traced query ended before its trace was read" );
+            }
+            if ( steps.size() == 2 ) {
+                UT_CHECK_MSG( steps[ 0 ].kind == us::TraceEvent::Kind::Call,
+                              "a trace starts with a CALL" );
+                UT_CHECK_MSG( !steps[ 0 ].key.name.empty(), "a step names its predicate" );
+                UT_CHECK_MSG( !steps[ 0 ].halted, "a trace step is not a halt" );
+            }
+
+            // Stopped for credit, it has a stack to show.
+            rec.clear();
+            d.session->debug( us::StackAt{ q } );
+            d.settle();
+            UT_CHECK_EQ( rec.count<us::Failed>(), std::size_t( 0 ) );
+            UT_CHECK_EQ( rec.allFor<us::TraceEvent>( q ).size(), std::size_t( 1 ) );
+
+            // More credit than it needs: the rest, then the answers.
+            rec.clear();
+            d.session->demand( q, us::Stream::Trace, 1000 );
+            d.settle();
+            rec.checkInvariants();
+            steps = rec.allFor<us::TraceEvent>( q );
+            UT_CHECK_EQ( steps.size(), std::size_t( 3 ) );
+            if ( steps.size() == 3 ) {
+                UT_CHECK_MSG( steps[ 2 ].kind == us::TraceEvent::Kind::Fail,
+                              "the last REDO finds nothing: FAIL" );
+            }
+            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), std::size_t( 2 ) );
+            const std::vector<us::QueryStatus> statuses = rec.allFor<us::QueryStatus>( q );
+            UT_CHECK_MSG( !statuses.empty()
+                          && statuses.back().state == us::QueryStatus::State::Exhausted,
+                          "the traced query ends once its trace is read" );
+
+            // Nothing is left to stop at.
+            rec.clear();
+            d.session->debug( us::StackAt{ q } );
+            d.settle();
+            UT_CHECK_EQ( rec.count<us::Failed>(), std::size_t( 1 ) );
+            UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
+
+            // Not even when its trace is read and its answers not asked for.
+            d.scriptCountingGoal( "read.", 2 );
+            us::QueryOptions readOpt;
+            readOpt.trace = true;
+            readOpt.initialTraceDemand = 1000;
+            const us::QueryId read = d.session->solve( "read.", readOpt );
+            d.settle();
+            UT_CHECK_EQ( rec.allFor<us::TraceEvent>( read ).size(), std::size_t( 5 ) );
+            rec.clear();
+            d.session->debug( us::StackAt{ read } );
+            d.settle();
+            UT_CHECK_EQ( rec.count<us::Failed>(), std::size_t( 1 ) );
+            UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
+
+            // SetTrace off lets a query waiting for credit go on, unreported.
+            rec.clear();
+            d.scriptCountingGoal( "quiet.", 2 );
+            us::QueryOptions quietOpt;
+            quietOpt.trace = true;
+            quietOpt.initialDemand = 2;
+            const us::QueryId quiet = d.session->solve( "quiet.", quietOpt );
+            d.settle();
+            UT_CHECK_EQ( rec.allFor<us::Solution>( quiet ).size(), std::size_t( 0 ) );
+            d.session->debug( us::SetTrace{ quiet, false } );
+            d.settle();
+            UT_CHECK_EQ( rec.count<us::Failed>(), std::size_t( 0 ) );
+            UT_CHECK_EQ( rec.allFor<us::TraceEvent>( quiet ).size(), std::size_t( 0 ) );
+            UT_CHECK_EQ( rec.allFor<us::Solution>( quiet ).size(), std::size_t( 2 ) );
         } );
 
     // -- infrastructure failure --------------------------------------------

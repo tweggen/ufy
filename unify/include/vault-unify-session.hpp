@@ -261,12 +261,28 @@ struct QueryOptions {
      */
     std::uint32_t initialDemand = 0;
 
-    /** How many trace steps to deliver up front; only meaningful with trace. */
+    /**
+     * How many trace steps to deliver up front; only meaningful with trace.
+     * Zero means the query stops before its first step and waits for a
+     * `demand( q, Stream::Trace, n )` -- see `trace`.
+     */
     std::uint32_t initialTraceDemand = 0;
 
     ValueBudget budget;
 
-    /** Emit TraceEvents for this query. Requires Capabilities::debug. */
+    /**
+     * Emit TraceEvents for this query. Requires Capabilities::debug.
+     *
+     * Demand-driven (invariant 3, gate G6.4): each step reported spends one
+     * unit of the query's trace credit, and a query whose credit is spent
+     * stops where it is, producing nothing, until `demand` gives it more.
+     * A traced query therefore does not finish -- and its solutions do not
+     * arrive -- before its trace has been read.
+     *
+     * The debugger attaches to a query when it starts: one asked for here,
+     * or one started while a breakpoint is set (AddBreakpoint). Neither can
+     * be added to a query already running.
+     */
     bool trace = false;
 
     /**
@@ -343,22 +359,57 @@ enum class Severity {
     Error
 };
 
-/** One frame of a stack, reported on a breakpoint hit. */
+/** One frame of a goal stack, reported when a query halts (TraceEvent). */
 struct StackFrame {
     PredicateKey key;
     std::uint32_t depth = 0;
     std::string   file;
     std::uint32_t line = 0;
+    Value         goal;      //!< with what is bound at the halt (G6.1)
 };
 
 // -- debug commands: one variant, one verb ---------------------------------
+//
+// Lens gate G6. A query HALTS at a breakpoint or after a step: it waits,
+// alone, for Step, StepOver or Continue, while other queries and every
+// other request go on. Each halt is reported once, by a TraceEvent with
+// `halted` set and the goal stack filled in, whatever the trace credit.
+// A command that needs a halted query and is given another answers Failed.
 
+/**
+ * Report this query's steps (`on`) or stop reporting them. The query must
+ * have been started with the debugger attached (QueryOptions::trace).
+ * With `query` = kNoQuery it sets the default for queries started from now
+ * on, as though each asked for `trace`.
+ */
 struct SetTrace        { QueryId query = kNoQuery; bool on = false; };
+
+/**
+ * Halt every query the debugger is attached to when it calls a goal of
+ * this predicate -- the CALL port, not REDO. Matched by name and arity;
+ * `module` is not consulted. A query started while any breakpoint is set
+ * has the debugger attached, so it can be halted; one started before
+ * cannot, and runs as it would have.
+ */
 struct AddBreakpoint   { PredicateKey key; };
 struct RemoveBreakpoint{ PredicateKey key; };
+
+/** From a halt: go on to the next step, and halt there. */
 struct Step            { QueryId query = kNoQuery; };
+
+/**
+ * From a halt: go on and halt at the next step no deeper than this one --
+ * over the goals this one calls, to its own EXIT or FAIL when it is a CALL.
+ */
 struct StepOver        { QueryId query = kNoQuery; };
+
+/** From a halt: go on, halting again only at a breakpoint. */
 struct Continue        { QueryId query = kNoQuery; };
+
+/**
+ * The goal stack of a query that is stopped -- halted, or waiting for trace
+ * credit: answered by a TraceEvent restating its last step, with the stack.
+ */
 struct StackAt         { QueryId query = kNoQuery; };
 
 using DebugCommand = std::variant<
@@ -387,7 +438,7 @@ struct Capabilities {
     std::string location;      //!< "local", or "remote:<host>" -- used to
                                //!< label image paths (SESSION-API.md 7)
 
-    bool debug = false;            //!< xdebug backend present
+    bool debug = false;            //!< the `debug` verb and traced queries (G6)
     bool structuredSolutions = false; //!< E7 landed; false => Str leaves only
     bool realDemand = false;       //!< E11 landed; false => "buffered"
     bool realCancel = false;       //!< E8 landed; false => best-effort
@@ -522,6 +573,14 @@ struct Expanded {
 
 // -- debug -----------------------------------------------------------------
 
+/**
+ * One step of a traced query: a goal passing a port of its box (CALL, EXIT,
+ * REDO, FAIL), or the halt at a breakpoint. `depth` counts the goals it was
+ * called from, 0 for the query's own; `goal` is the goal with what is bound
+ * at that port. A halt is reported once, as BreakpointHit for a breakpoint
+ * (it stands for that CALL) and as its port's kind after a step, with
+ * `halted` set and `stack` filled in.
+ */
 struct TraceEvent {
     enum class Kind { Call, Exit, Redo, Fail, BreakpointHit };
 
@@ -529,7 +588,9 @@ struct TraceEvent {
     std::uint32_t depth = 0;
     PredicateKey  key;
     Value         goal;
-    std::vector<StackFrame> stack;   //!< populated on BreakpointHit only
+    /** The goal stack, innermost first: filled in on a halt and in answer
+     *  to StackAt, empty on the steps of a trace that runs on. */
+    std::vector<StackFrame> stack;
     bool          halted = false;    //!< execution is waiting for Step/Continue
 };
 
@@ -840,6 +901,7 @@ public:
     /**
      * One verb over a command variant rather than seven methods. A core
      * reporting `debug: false` must answer Failed here -- never crash.
+     * What each command does is at its declaration (section 4).
      */
     virtual RequestId debug( DebugCommand command ) = 0;
 };

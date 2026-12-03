@@ -87,6 +87,28 @@ void FakeSession::scriptCountingGoal( const std::string& goalText,
         v.i = static_cast<std::int64_t>( i );
         goal.solutions.push_back( { { "$n", v } } );
     }
+
+    /*
+     * The trace a real core reports for a goal over `count` facts: the
+     * CALL, an EXIT for each answer with a REDO between two of them, and
+     * the FAIL when the last REDO finds nothing more.
+     */
+    us::TraceEvent step;
+    step.key.name = "counting";
+    step.key.arity = 1;
+    step.kind = us::TraceEvent::Kind::Call;
+    goal.trace.push_back( step );
+    for ( std::uint32_t i = 0; i < count; ++i ) {
+        if ( i > 0 ) {
+            step.kind = us::TraceEvent::Kind::Redo;
+            goal.trace.push_back( step );
+        }
+        step.kind = us::TraceEvent::Kind::Exit;
+        goal.trace.push_back( step );
+    }
+    step.kind = us::TraceEvent::Kind::Fail;
+    goal.trace.push_back( step );
+
     scriptGoal( goalText, std::move( goal ) );
 }
 
@@ -138,10 +160,42 @@ bool FakeSession::maybeFailRequest( us::RequestId req )
     return true;
 }
 
+bool FakeSession::traceDone( const QueryState& q ) const
+{
+    return !q.traced || q.traceSent >= q.script.trace.size();
+}
+
+void FakeSession::pushTrace( us::QueryId qid )
+{
+    QueryState& q = m_queries[ qid ];
+    if ( q.terminal || !q.traced ) {
+        return;
+    }
+    while ( q.traceCredit > 0 && q.traceSent < q.script.trace.size() ) {
+        Action a;
+        a.streamKey = queryStream( qid );
+        a.query = qid;
+        a.body = q.script.trace[ q.traceSent ];
+        enqueue( std::move( a ) );
+        ++q.traceSent;
+        --q.traceCredit;
+    }
+    if ( traceDone( q ) && q.withheld > 0 ) {
+        const std::uint64_t n = q.withheld;
+        q.withheld = 0;
+        pushSolutions( qid, static_cast<std::uint32_t>( n ) );
+    }
+}
+
 void FakeSession::pushSolutions( us::QueryId qid, std::uint32_t howMany )
 {
     QueryState& q = m_queries[ qid ];
     if ( q.terminal ) {
+        return;
+    }
+    if ( !traceDone( q ) ) {
+        // A traced query has not finished until its trace is out.
+        q.withheld += howMany;
         return;
     }
 
@@ -748,7 +802,11 @@ us::QueryId FakeSession::solve( std::string goalText, us::QueryOptions options )
      * initialDemand == 0 that status is the only event until a demand
      * arrives, which is exactly the "nothing until demand" obligation.
      */
+    QueryState& started = m_queries[ qid ];
+    started.traced = m_policy.debug && ( options.trace || m_traceByDefault );
+    started.traceCredit = options.initialTraceDemand;
     pushSolutions( qid, options.initialDemand );
+    pushTrace( qid );
     return qid;
 }
 
@@ -770,11 +828,17 @@ us::RequestId FakeSession::demand( us::QueryId query, us::Stream stream,
     }
 
     if ( stream == us::Stream::Trace ) {
-        /* No trace scripted: answer honestly rather than silently. */
-        Action a;
-        a.streamKey = requestStream( req );
-        a.body = us::Failed{ req, "no trace for this query", false };
-        enqueue( std::move( a ) );
+        if ( !found->second.traced ) {
+            /* Not traced, or no debugger at all: answer honestly. */
+            Action a;
+            a.streamKey = requestStream( req );
+            a.body = us::Failed{ req, m_policy.debug ? "the query is not traced"
+                                                     : "debug unavailable", false };
+            enqueue( std::move( a ) );
+            return req;
+        }
+        found->second.traceCredit += n;
+        pushTrace( query );
         return req;
     }
 
@@ -1010,23 +1074,69 @@ us::RequestId FakeSession::debug( us::DebugCommand command )
         return req;
     }
 
-    if ( const us::SetTrace* setTrace = std::get_if<us::SetTrace>( &command ) ) {
-        if ( setTrace->on ) {
-            const us::QueryId qid = setTrace->query;
-            for ( int i = 0; i < 3; ++i ) {
-                us::TraceEvent te;
-                te.kind = ( i == 0 ) ? us::TraceEvent::Kind::Call
-                                     : us::TraceEvent::Kind::Exit;
-                te.depth = static_cast<std::uint32_t>( i );
-                te.key.name = "traced";
-                te.key.arity = 1;
+    std::string failure;
+    const auto queryOf = [ this, &failure ]( us::QueryId qid ) -> QueryState* {
+        const auto it = m_queries.find( qid );
+        if ( it == m_queries.end() ) {
+            failure = "no such query";
+            return nullptr;
+        }
+        return &it->second;
+    };
+
+    if ( const us::SetTrace* set = std::get_if<us::SetTrace>( &command ) ) {
+        if ( set->query == us::kNoQuery ) {
+            m_traceByDefault = set->on;
+        } else if ( QueryState* q = queryOf( set->query ) ) {
+            if ( !q->traced ) {
+                failure = "the query was started without the debugger";
+            } else if ( !set->on ) {
+                /* Nothing more to report: what was withheld may flow. */
+                q->traceSent = q->script.trace.size();
+                pushTrace( set->query );
+            }
+        }
+    } else if ( const us::AddBreakpoint* add = std::get_if<us::AddBreakpoint>( &command ) ) {
+        if ( add->key.name.empty() ) {
+            failure = "a breakpoint needs a predicate name";
+        } else {
+            m_breakpoints.insert( { add->key.name, add->key.arity } );
+        }
+    } else if ( const us::RemoveBreakpoint* rm = std::get_if<us::RemoveBreakpoint>( &command ) ) {
+        if ( m_breakpoints.erase( { rm->key.name, rm->key.arity } ) == 0 ) {
+            failure = "there is no breakpoint there";
+        }
+    } else if ( const us::StackAt* at = std::get_if<us::StackAt>( &command ) ) {
+        if ( QueryState* q = queryOf( at->query ) ) {
+            if ( q->terminal || traceDone( *q ) ) {
+                failure = "the query is not stopped";
+            } else {
+                /* Stopped for credit, before the step it has not sent. */
+                us::TraceEvent te = q->script.trace[ q->traceSent ];
+                te.halted = false;
                 Action a;
-                a.streamKey = queryStream( qid );
-                a.query = qid;
+                a.streamKey = queryStream( at->query );
+                a.query = at->query;
                 a.body = te;
                 enqueue( std::move( a ) );
             }
         }
+    } else {
+        /* Step, StepOver, Continue: the fake's scripts never halt. */
+        us::QueryId qid = us::kNoQuery;
+        if ( const us::Step* c = std::get_if<us::Step>( &command ) ) { qid = c->query; }
+        if ( const us::StepOver* c = std::get_if<us::StepOver>( &command ) ) { qid = c->query; }
+        if ( const us::Continue* c = std::get_if<us::Continue>( &command ) ) { qid = c->query; }
+        if ( queryOf( qid ) ) {
+            failure = "the query is not halted";
+        }
+    }
+
+    if ( !failure.empty() ) {
+        Action a;
+        a.streamKey = requestStream( req );
+        a.body = us::Failed{ req, failure, false };
+        enqueue( std::move( a ) );
     }
 
     return req;
