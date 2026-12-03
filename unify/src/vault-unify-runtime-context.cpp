@@ -390,6 +390,9 @@ int RuntimeContext::parseExecuteSegment(
                         lastStartLine,
                         pGoal->toString().c_str() );
                     jobSolve->startJob( m_pEngine );
+                    if( m_prepareQuery ) {
+                        m_prepareQuery( *jobSolve );
+                    }
                     ++m_nQueriesLaunched;
                     m_pEngine->addJob( boost::shared_ptr<vault::unify::Job>( jobSolve ) );
                     clauseContext.reset();

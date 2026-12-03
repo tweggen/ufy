@@ -15,7 +15,8 @@ caveat, because it still governs the parts nobody has reached yet.
 ## 0. Where this actually stands
 
 **Gates G0, G1, G2, G4 and G5 are CLOSED (G4 on 2026-12-02; see item 2
-below). G3 is done but for G3.7; G6–G9 are untouched.**
+below). G3 is done but for G3.7; G6 is in progress (step 1 of 3, see item
+3); G7–G9 are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -26,12 +27,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 38/38
+ctest --test-dir build/unify --output-on-failure        # 39/39
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 87/87 -- see below
+ctest --test-dir build/lens --output-on-failure         # 88/88 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -107,7 +108,21 @@ Bindings now cross the boundary as trees rather than as strings.
    log into the module text, `c` in the Image panel or `M-x
    image.compact`, and the world loads the same).
 
-Everything else — G6–G9, engine items E11, E15 — is
+3. **G6, the debugger** -- the maintainer's choice, 2026-12-02, with two
+   decisions: a query stopped at a breakpoint or a step waits alone (the
+   others, and `define`, `listing`, `save`, go on), and engine item E11
+   comes after G6 as its own step, built on the same pause. In steps,
+   each its own PR: the engine's trace and per-query pause (done,
+   2026-12-02: `SolveJob::setTraceHook()` reports CALL/EXIT/REDO/FAIL and
+   may pause the job, `Job::PAUSED` and `Engine::resumeJob()`, the goal
+   stack, `RuntimeContext::setQueryPreparer()`); the session's `debug`
+   verb, with trace steps sent as `demand(Trace)` asks and a query whose
+   credit runs out paused (G6.3, G6.4); and lens's Trace panel, F9, the
+   Source highlight and the help topic (G6.1, G6.2, H). Step 2 must decide
+   what `load` does with a paused query, since `load` waits for running
+   ones. xdebug's own engine-wide halt is left alone.
+
+Everything else — G7–G9, engine items E11, E15 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
 staged parse needed no new parse target, only a thread-local staging that
@@ -206,7 +221,7 @@ the last three was added *after* a bug got past the ones before it.
 | --- | --- |
 | `unify-golden-*` (23) | The engine's stdout, byte for byte. **Must stay byte-identical** through everything below. |
 | `unify-session-*` (3) | The boundary: compile isolation, header hygiene, and the contract suite over three subjects. |
-| `unify-engine-*` (12) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
+| `unify-engine-*` (13) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
 | `lens-layout`, `lens-modreg`, `lens-grid`, `lens-shell` (78 cases) | Model tests. Assert on the model, never on pixels. |
 | `lens-screen-*` (28) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
 | `lens-interaction` (10) | What happens *between* frames, including a seeded random walk. Written after a user reported that pressing Up after Down did nothing the first time — a bug no single-frame assertion can see. |

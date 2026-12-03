@@ -480,6 +480,7 @@ struct Goal
 
 class Engine;
 class Job;
+class SolveJob;
 class World;
 typedef boost::shared_ptr<World> WorldPtr;
 
@@ -2284,6 +2285,13 @@ public:
     int bindVarInstance(
             InstanceId iid,
             boost::shared_ptr<SingleVarInstance> spInstance );
+
+    /**
+     * The goal this context was made to unify with a clause -- where it is
+     * in its goal part. Lens gate G6: a GoalPart made from a clause's body
+     * is that goal's call, so this is how a trace finds who called whom.
+     */
+    const GoalPartCursor& getTermCursor() const { return m_csTermToUnify; }
     
     static UnifyResult genericUnifyVarWithKnown(
             Engine* pEngine,
@@ -3026,6 +3034,13 @@ public:
     JobId addJob( boost::shared_ptr<Job> spJob );
 
     /**
+     * Lens gate G6: put a job that paused (Job::PAUSED, handed out by
+     * Job::onPaused()) back on the ready queue, to go on where it stopped.
+     * Any thread. A job that is not paused is left alone; returns false.
+     */
+    bool resumeJob( boost::shared_ptr<Job> spJob );
+
+    /**
      * The job and all of its resources have been released.
      * The job object itselv now can be unreferenced, i.e.
      * deleted synchronously.
@@ -3166,7 +3181,15 @@ public:
         BLOCKED,
         FINISHED,
         DEBUGHALTED,
-        DONE
+        DONE,
+        /**
+         * Lens gate G6: the job stopped itself between two steps of its
+         * search, because its trace hook asked it to (SolveJob::
+         * setTraceHook()). It is on no queue: the engine hands it to
+         * onPaused(), and it runs again only when Engine::resumeJob() is
+         * given it. Only that job waits; every other one goes on.
+         */
+        PAUSED
     };
 
     Job();
@@ -3213,6 +3236,15 @@ public:
 
     Job& onFinished( boost::function<void (boost::shared_ptr<Job>)> onFinished );
 
+    /**
+     * Lens gate G6: called on the worker thread when the job has paused,
+     * with the only reference the engine kept. Whoever holds it decides
+     * when the job runs again (Engine::resumeJob()) -- or that it never
+     * does, by letting it go, which frees it without onFinished. A job
+     * that pauses with no callback set is simply run on, as if it had not.
+     */
+    Job& onPaused( boost::function<void (boost::shared_ptr<Job>)> onPaused );
+
 protected:
 
     /**
@@ -3229,6 +3261,7 @@ private:
     /// submits one and destroyed on the worker.
     static std::atomic<JobId> m_idNextJob;
     boost::function<void (boost::shared_ptr<Job>)> m_onFinished;
+    boost::function<void (boost::shared_ptr<Job>)> m_onPaused;
     DebugListener::ChangeReason m_debugTargetState;
 };
 
@@ -3317,6 +3350,16 @@ public:
      */
     uint64_t queriesLaunched() const { return m_nQueriesLaunched; }
 
+    /**
+     * Lens gate G6: called with every query parseExecuteSegment() is about
+     * to start, before the engine has it -- where a session sets the trace
+     * hook (SolveJob::setTraceHook()) and the pause callback that make it
+     * debuggable, and learns its job. Empty: queries start as they are.
+     * Same thread as parseExecuteSegment().
+     */
+    void setQueryPreparer( const boost::function<void (SolveJob&)>& prepare )
+        { m_prepareQuery = prepare; }
+
 private:
     /**
      * ROADMAP Phase 2 ("File imports / include", SPEC.md section 15):
@@ -3348,6 +3391,9 @@ private:
 
     /// See queriesLaunched(). Only the parsing thread writes it.
     uint64_t m_nQueriesLaunched = 0;
+
+    /// See setQueryPreparer().
+    boost::function<void (SolveJob&)> m_prepareQuery;
 
     vault::unify::WorldChangeSink* m_pWorldChangeSink;
 

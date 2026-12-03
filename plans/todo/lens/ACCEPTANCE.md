@@ -14,11 +14,12 @@ by gates whose criteria are executable.
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G6–G9** | not started | |
+> | **G6** Debug | **IN PROGRESS** | step 1 of 3 (the engine's trace and per-query pause) done 2026-12-02; the session's `debug` verb and lens's side to come |
+> | **G7–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
-> are done; **E11, E15** are not. `ctest` is 38/38 on `build/unify` and
-> 87/87 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> are done; **E11, E15** are not. `ctest` is 39/39 on `build/unify` and
+> 88/88 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -832,6 +833,53 @@ Three harnesses, all in the repo's established golden style
 | G6.3 | With a core reporting `debug: false` in `describe()`, the trace panel renders "unavailable" with a reason, and `setTrace` answering `Failed` is handled, not crashed (contract criterion, exercised via `FakeSession` too). |
 | G6.4 | Trace output is demand-driven — a runaway trace does not exhaust memory. |
 | **H** | Debugging help topic covering breakpoints, stepping and the capability limitation. |
+
+> **2026-12-02 — G6 step 1 of 3: the engine's trace and a per-query
+> pause.** The maintainer's decisions, taken when G6 was started: a query
+> stopped at a breakpoint or a step waits *alone* -- other queries,
+> `define`, `listing` and `save` go on (xdebug's engine-wide halt is left
+> as it is, for xdebug); and engine item E11 follows G6 as a step of its
+> own, on the same pause. The steps: (1) the engine, (2) the session's
+> `debug` verb and trace demand, (3) lens's Trace panel, Source highlight
+> and help topic.
+>
+> Step 1 is in the engine, beneath the session. A SolveJob given a
+> `TraceHook` reports each goal's four ports -- CALL, EXIT, REDO, FAIL --
+> with its depth, its predicate, the goal as bound at that port and where
+> it is written, and the hook may pause it at any of them: the job stops
+> between two steps of its search (`Job::PAUSED`), is handed to whoever
+> asked (`Job::onPaused`), sits on no queue, and goes on from the next
+> port when given to `Engine::resumeJob()`. `SolveJob::traceStack()` is
+> the goal stack at the last port. `RuntimeContext::setQueryPreparer()` is
+> where a session will attach both to each query before it starts.
+>
+> What the trace shows is what the program wrote. A goal is reported when
+> the parser recorded where it is written, which desugaring's goals never
+> are -- an `if`'s or a loop's rule, its cuts and its bindings, an
+> arithmetic evaluation -- while the user's own goals inside such a body
+> now keep their place when the desugaring clones them. The special forms
+> appear under their own names (`cut`, `findall`, `assert`, `retract`,
+> `not`). REDO is reported only for a goal that succeeded and still has a
+> clause of its own predicate to try, so the trace reads like a Byrd-box
+> tracer's, not like the linear clause scan underneath. Two limits, both
+> stated where they are declared: a `findall`'s subgoal is solved in one
+> step by a job of its own and is one goal in the trace; and a comparison
+> or arithmetic goal (`$x > 1`) is not reported, having no name the
+> program wrote.
+>
+> `unify-engine-trace`, 11 cases: exact traces for a rule and its facts,
+> desugared bodies, cut, a backtracking conjunction, a goal with no
+> clause, assert and retract, and when REDO is and is not reported; the
+> place and predicate of a port; a query paused at a CALL while another
+> query runs to its end, and resumed to the same trace and answers; the
+> goal stack at a pause; stepping -- a pause at every port -- giving the
+> same trace and answers as running, over six programs including
+> mediaplayer.ufy; a runaway recursion held at 1000 ports per read, the
+> engine not halted, and freed when let go; a pause with no one to tell
+> runs on, and a job not paused is not resumed. Green under ASan (the
+> trace test with leak detection on) and TSan; 39/39 and 88/88. Mutations:
+> 25, of which 23 caught and 2 were dead guards, now removed (an empty
+> rule body does not parse; every clause has a head).
 
 ## G7 — Remote
 

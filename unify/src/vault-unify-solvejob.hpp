@@ -5,8 +5,59 @@
 #include <string>
 #include <vector>
 
+#include <boost/shared_ptr.hpp>
+
 namespace vault {
 namespace unify {
+
+class SolveJob;
+
+/**
+ * Lens gate G6: one goal of a traced search, as the program wrote it.
+ *
+ * `name`/`arity` are what the program called -- a special form's surface
+ * name (`cut`, `findall`, `assert`, `retract`, `not`) rather than the
+ * `__builtin_` one it became; goals whose name begins `__` otherwise are
+ * desugaring (an `if`'s or a `foreach`'s rule, an arithmetic evaluation)
+ * and are never reported. `depth` counts the reported goals this one was
+ * called from: 0 for a goal the query wrote. `goal` is the goal with what
+ * is bound at the port it was taken at, as a grounded clone this frame
+ * owns. `file`/`line` are where it is written, when the parser recorded it.
+ */
+struct TraceFrame {
+    TraceFrame() : depth( 0 ), arity( 0 ), line( 0 ) {}
+    uint32_t    depth;
+    std::string name;
+    int         arity;
+    boost::shared_ptr<const AbstractTerm> goal;
+    std::string file;
+    uint32_t    line;
+};
+
+/**
+ * A goal passing one of the four ports of its box: CALL when it is first
+ * tried; EXIT each time it succeeds; REDO when the search comes back into
+ * it, after it succeeded, for another answer; FAIL when it has no more.
+ */
+struct TracePort : public TraceFrame {
+    enum Kind { CALL, EXIT, REDO, FAIL };
+    TracePort() : kind( CALL ) {}
+    Kind kind;
+};
+
+/**
+ * What a traced SolveJob reports its ports to, on the worker running it.
+ * Returning true pauses the job right after that port, before it does
+ * anything else (Job::PAUSED); it goes on, from the next port, when
+ * Engine::resumeJob() is given it. That is all a debugger needs to step,
+ * to stop at a breakpoint, and to keep a trace from outrunning whoever
+ * reads it: a job that is paused produces nothing.
+ */
+class TraceHook {
+public:
+    virtual ~TraceHook() {}
+    virtual bool onPort( SolveJob& job, const TracePort& port ) = 0;
+};
 
 /**
  * Each solve context contains the current state of iteration for one
@@ -72,6 +123,15 @@ public:
 
     //  Output from unification:
     int m_sliceCount;
+
+    // Lens gate G6, only kept while a trace hook is set: the ports of the
+    // goal at m_csCurrent still to be reported, and the goals the step that
+    // pushed this context finished, whose EXIT is reported first.
+    std::vector<GoalPartCursor> m_traceExits;
+    bool m_traceCalled;       //!< CALL reported
+    bool m_traceExited;       //!< it succeeded since CALL or the last REDO
+    bool m_traceBacktracked;  //!< a context it pushed was popped since
+    bool m_traceFailed;       //!< FAIL reported
 };
 
 
@@ -320,6 +380,25 @@ public:
     const std::vector<Diagnostic>& getDiagnostics() const
         { return m_lsDiagnostics; }
 
+    /**
+     * Lens gate G6: report this job's ports to `spHook` (TraceHook), which
+     * may pause it at any of them. Set before the job is added to the
+     * engine, and not changed after; a hook that should report nothing for
+     * a while says so itself. Without one, the search is as it always was.
+     *
+     * Only this job's own search is traced: a `findall` runs its subgoal to
+     * the end, in one step, as a job of its own, and is one goal here.
+     */
+    SolveJob& setTraceHook( const boost::shared_ptr<TraceHook>& spHook );
+
+    /**
+     * The goal of the last port reported and the goals it was called from,
+     * innermost first -- the goal stack, with what is bound at that port.
+     * Meaningful inside TraceHook::onPort() and while the job is paused;
+     * empty before any port.
+     */
+    void traceStack( std::vector<TraceFrame>& out_frames ) const;
+
 
 private:
     /**
@@ -434,6 +513,20 @@ private:
     /// See getDiagnostics() above (engine item E10).
     std::vector<Diagnostic> m_lsDiagnostics;
 
+    // Lens gate G6 -- see setTraceHook().
+    boost::shared_ptr<TraceHook> m_spTraceHook;
+    GoalPartCursor m_csTraceLast;        //!< the goal of the last port
+    UnifyContext*  m_pTraceLastBindings; //!< what was bound at it
+
+    bool traceName( const AbstractTerm* pGoal, std::string& out_name,
+                    int& out_arity ) const;
+    bool traceFrame( const GoalPartCursor& cs, UnifyContext* pBindings,
+                     TraceFrame& out_frame ) const;
+    bool tracePort( TracePort::Kind kind, const GoalPartCursor& cs,
+                    UnifyContext* pBindings );
+    bool tracePorts( SolveContext* sc );
+    bool traceMoreClauses( SolveContext* sc ) const;
+    void traceExits( SolveContext* sc, SolveContext* scChild, bool goalExits );
 };
 
 } // namespace unify
