@@ -53,6 +53,9 @@ BufferId seed( Model& model, const PanelSeed& panel )
     if( title == "Catalogue" ) {
         return model.addBuffer( panel.title, {}, PanelKind::Catalogue );
     }
+    if( title == "Trace" ) {
+        return model.addBuffer( panel.title, {}, PanelKind::Trace );
+    }
 
     std::vector<std::string> lines;
     lines.push_back( panel.line1 );
@@ -70,12 +73,9 @@ const PanelSeed kDiagnostics= { "Diagnostics", "(none)", "" };
 const PanelSeed kTranscript = { "Transcript",  "?- ", "" };
 const PanelSeed kSolutions  = { "Solutions",   "bindings, one row per solution",
                                 "awaiting solve (G5)" };
-const PanelSeed kTrace      = { "Trace",       "goal stack and breakpoints",
-                                "unavailable: core reports debug: false" };
+const PanelSeed kTrace      = { "Trace",       "", "" };
 const PanelSeed kInspector  = { "Inspector",   "the selected binding",
                                 "awaiting inspect (G5)" };
-const PanelSeed kQueries    = { "Queries",     "queries in flight or retained",
-                                "(none)" };
 
 } // namespace
 
@@ -137,22 +137,29 @@ bool applyStockLayout( Model& model, const std::string& name )
     }
 
     if( name == "debug" ) {
-        /* Why does it do that: trace and queries left, source and bindings right. */
+        /*
+         * Why does it do that: the trace on the left, the source with the
+         * current goal marked and the bindings on the right, and the
+         * transcript across the bottom -- G6 put it there, because a
+         * debugging stance with nowhere to type the goal was a picture of
+         * one. (The Queries panel it displaced is still to be built.)
+         */
         const BufferId trace = seed( model, kTrace );
-        const BufferId queries = seed( model, kQueries );
         const BufferId source = seed( model, kSource );
         const BufferId inspector = seed( model, kInspector );
+        const BufferId transcript = seed( model, kTranscript );
 
         LayoutTree tree( trace );
         const TileId traceTile = tree.focused();
 
-        tree.splitFocused( Split::Columns, source, 0.45 );
-        tree.splitFocused( Split::Rows, inspector, 0.60 );
+        tree.splitFocused( Split::Rows, transcript, 0.70 );
+        const TileId transcriptTile = tree.focused();
 
         tree.focus( traceTile );
-        tree.splitFocused( Split::Rows, queries, 0.65 );
+        tree.splitFocused( Split::Columns, source, 0.42 );
+        tree.splitFocused( Split::Rows, inspector, 0.62 );
 
-        tree.focus( traceTile );
+        tree.focus( transcriptTile );
         model.layout() = tree;
         return true;
     }

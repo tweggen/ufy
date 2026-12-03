@@ -1,0 +1,5 @@
+# M-d: the Debug drop-down, which G6 filled -- Trace, Step, Step over,
+# Continue and Breakpoint, the three step keys greyed with no query halted.
+# (This was the empty-heading screen while Debug had nothing under it; the
+# shell test now builds its own empty heading, as no stock one is left.)
+M-d

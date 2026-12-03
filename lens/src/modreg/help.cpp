@@ -23,38 +23,49 @@ const std::size_t kFunctionKeyCount =
 } // namespace
 
 std::vector<Hint> functionKeyHints( const CommandTable& table,
-                                    const Keymap& keymap )
+                                    const Keymap& keymap,
+                                    const Model* model )
 {
     std::vector<Hint> hints;
 
-    for( std::size_t i = 0; i < kFunctionKeyCount; ++i ) {
-        KeySeq seq;
-        seq.push_back( Key::named( kFunctionKeys[i] ) );
+    /* Twice: the keys of the moment first, then the ones always there. */
+    for( int pass = 0; pass < 2; ++pass ) {
+        for( std::size_t i = 0; i < kFunctionKeyCount; ++i ) {
+            KeySeq seq;
+            seq.push_back( Key::named( kFunctionKeys[i] ) );
 
-        const std::string commandId = keymap.lookup( seq );
-        if( commandId.empty() ) {
-            continue;
-        }
-        const Command* command = table.find( commandId );
-        if( !command ) {
-            /*
-             * A binding to a command nobody registered. Shown with the id
-             * rather than skipped, because a silently missing hint is how a
-             * typo in a config file becomes an hour of confusion.
-             */
+            const std::string commandId = keymap.lookup( seq );
+            if( commandId.empty() ) {
+                continue;
+            }
+            const Command* command = table.find( commandId );
+            const bool situational = command && command->hintsWhenEnabled();
+            if( situational != ( pass == 0 ) ) {
+                continue;
+            }
+            if( situational && !( model && command->enabled( *model ) ) ) {
+                continue;
+            }
+            if( !command ) {
+                /*
+                 * A binding to a command nobody registered. Shown with the id
+                 * rather than skipped, because a silently missing hint is how a
+                 * typo in a config file becomes an hour of confusion.
+                 */
+                Hint hint;
+                hint.key = toString( seq );
+                hint.title = commandId + " (not registered)";
+                hint.commandId = commandId;
+                hints.push_back( hint );
+                continue;
+            }
+
             Hint hint;
             hint.key = toString( seq );
-            hint.title = commandId + " (not registered)";
+            hint.title = command->title();
             hint.commandId = commandId;
             hints.push_back( hint );
-            continue;
         }
-
-        Hint hint;
-        hint.key = toString( seq );
-        hint.title = command->title();
-        hint.commandId = commandId;
-        hints.push_back( hint );
     }
 
     return hints;

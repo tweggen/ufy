@@ -15,8 +15,8 @@ caveat, because it still governs the parts nobody has reached yet.
 ## 0. Where this actually stands
 
 **Gates G0, G1, G2, G4 and G5 are CLOSED (G4 on 2026-12-02; see item 2
-below). G3 is done but for G3.7; G6 is in progress (steps 1 and 2 of 3, see item
-3); G7–G9 are untouched.**
+below). G3 is done but for G3.7; G6 is done, all three steps, and waits
+only for the maintainer's word to close (item 3); G7–G9 are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -32,7 +32,7 @@ ctest --test-dir build/unify --output-on-failure        # 40/40
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 89/89 -- see below
+ctest --test-dir build/lens --output-on-failure         # 93/93 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -42,7 +42,7 @@ If either is not green on your machine, stop and fix that first. Every gate
 below rests on the suites being the regression net.
 
 The two counts overlap: `lens/CMakeLists.txt` builds the engine as a
-subproject, so `build/lens` runs the engine's suite **plus** lens's own (28
+subproject, so `build/lens` runs the engine's suite **plus** lens's own (31
 golden screens and the rest). Building lens therefore runs both suites,
 which is what the `lens-linux` CI job relies on.
 
@@ -120,10 +120,14 @@ Bindings now cross the boundary as trees rather than as strings.
    credit runs out paused (done, 2026-12-03, G6.3 and G6.4: `LocalSession`
    reports `debug: true`; breakpoints, Step, StepOver, Continue, StackAt,
    SetTrace; `load` ends a stopped query rather than wait for it); and
-   lens's Trace panel, F9, the Source highlight and the help topic (G6.1,
-   G6.2, H). Step 3 has the session's whole debugger to build on, already
-   asserted end to end against the real core by `unify-engine-session-debug`
-   -- what is left is lens's. xdebug's own engine-wide halt is left alone.
+   lens's Trace panel, F9, the Source highlight and the help topic (done,
+   2026-12-03, G6.1, G6.2, H: the Trace panel shows one query's goal
+   stack, breakpoints and trace; F9 traces the line and Down past the end
+   reads the next 50 steps; F7/F8/F4 step, step over and continue, on the
+   hint line only while a query is halted; Source marks the halted goal's
+   line, for which `SourceText` gained `clauses`; the debug layout has a
+   Transcript; help topic `debugging`). xdebug's own engine-wide halt is
+   left alone. Next, as decided: engine item E11, on the same pause.
 
 Everything else — G7–G9, engine items E11, E15 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
@@ -226,12 +230,13 @@ the last three was added *after* a bug got past the ones before it.
 | `unify-session-*` (3) | The boundary: compile isolation, header hygiene, and the contract suite over three subjects. |
 | `unify-engine-*` (14) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
 | `lens-layout`, `lens-modreg`, `lens-grid`, `lens-shell` (78 cases) | Model tests. Assert on the model, never on pixels. |
-| `lens-screen-*` (28) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
+| `lens-screen-*` (31) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
 | `lens-interaction` (10) | What happens *between* frames, including a seeded random walk. Written after a user reported that pressing Up after Down did nothing the first time — a bug no single-frame assertion can see. |
 | `lens-browser` (19) | Gate G3 on the model: the catalogue's grouping by provenance, its stubs and pages, `source` for exactly the selected key, refresh on `WorldChanged` with coalescing and no polling, and the filter's 50 ms frame budget over 5,000 keys (optimised builds only). |
 | `lens-inspect` (17) | Gate G5 on the model: the Solutions table and its one demand, the Inspector's tree, cut marks and `inspect` grafting, Diagnostics to Source, and their help. Hand-built session events, because the interesting truncations are easiest to state as the tree they are. |
 | `lens-session` (16) | A Model and a SessionBridge over a **real** LocalSession, driven the way `--script` drives them and asserted on the model. For claims about the pair that no engine-free test can make: 10,000 solutions, cancel, that every builtin `describe()` reports has a help topic, an 11-deep term opened to the bottom through `inspect`, that the core holds at most one retained query, that each definition refreshes the catalogue while walking it asks for nothing, and edit-and-F3 replacing a definition (or, broken, changing nothing). |
 | `lens-image` (36) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
+| `lens-debug` (18) | Gate G6 from lens's side: the Trace panel "unavailable" and a refused debug command (G6.3), a halt's goal stack (G6.1), F7/F8/F4 with Source marking the goal (G6.2), F9 reading a runaway trace a batch at a time and keeping a bounded number (G6.4), and the help topic. Hand-built events for what is easiest to state as events, a real LocalSession for the rest. |
 | `lens-pty-interaction` (6) | The real binary on a real pseudo-terminal. The only thing that exercises `src/term/`. Written after two bugs lived there unseen. POSIX only. Two cases drive `unify-run -i` too, for the shared history file; they skip without readline. One SIGKILLs lens mid-session and restarts it, for G4.13. |
 | `lens-history`, `lens-transcript-write` | The shipped binary and a file on disk: a file is not on the screen, so it cannot be a golden screen. |
 | `lens-help-extract` (6 fixtures) | That the build-time help extractor still REFUSES a document it cannot read. The same discipline as `lens-spec-runner`. |

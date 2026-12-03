@@ -1,0 +1,40 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Trace ─────────────────────────────────────────┐┌ Source ────────────────────────────────────────────────────────────┐
+│query 1 · halted at break p( $x )               ││q/1 · 1 clause · halted at line 1                                   │
+│Stack                                           ││F3 redefines · policy: ◂ replace ▸                                  │
+│▶ 2 p( $x )  <session>:1                        ││▶ q( $x ) { p( $x ); }                                              │
+│  1 q( $x )  <session>:1                        ││                                                                    │
+│  0 r( $y )  <session>:2                        ││                                                                    │
+│Breakpoints                                     ││                                                                    │
+│● p/1                                           ││                                                                    │
+│Trace                                           ││                                                                    │
+│▶   break p( $x )                               ││                                                                    │
+│-- 1 step · halted                              ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                │└────────────────────────────────────────────────────────────────────┘
+│                                                │┌ Inspector ─────────────────────────────────────────────────────────┐
+│                                                ││nothing to inspect                                                  │
+│                                                ││solve a goal; its solutions open here                               │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+│                                                ││                                                                    │
+└────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│?- p( 2 );                                                                                                            │
+│-- defined p/1                                                                                                        │
+│?- q( $x ) { p( $x ); }                                                                                               │
+│-- defined q/1                                                                                                        │
+│?- r( $x ) { q( $x ); }                                                                                               │
+│-- defined r/1                                                                                                        │
+│?- r( $y )                                                                                                            │
+│-- halted at p( $x ) · F7 step · F8 over · F4 continue                                                                │
+│?-                                                                                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ gen 0 · halted · query 1 · buffered · cancel detaches only · local
+F4 Continue  F7 Step  F8 Step over  F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

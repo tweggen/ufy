@@ -32,6 +32,45 @@ namespace {
 const char* const kSessionFileUri = "<session>";
 
 /**
+ * How many lines of a clause's kept text come before its head -- lens G6.2.
+ *
+ * ClauseOrigin::line is the line the head is on, but the kept text starts
+ * with whatever comments were written above the clause (engine item E5),
+ * so the text's first line is that many lines earlier. What comes before
+ * the head is all blank space and comments, exactly as ufy_skipper
+ * (vault-unify-parser.hpp) reads them: a block comment, and a line comment
+ * to its end of line.
+ */
+std::uint32_t linesBeforeHead( const std::string& strText )
+{
+    std::uint32_t lines = 0;
+    std::string::size_type i = 0;
+    while( i < strText.size() ) {
+        const char c = strText[i];
+        if( c == '\n' ) {
+            ++lines;
+            ++i;
+        } else if( c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v' ) {
+            ++i;
+        } else if( 0 == strText.compare( i, 2, "/*" ) ) {
+            const std::string::size_type end = strText.find( "*/", i + 2 );
+            const std::string::size_type stop =
+                end == std::string::npos ? strText.size() : end + 2;
+            lines += (std::uint32_t) std::count( strText.begin() + (std::ptrdiff_t) i,
+                                                 strText.begin() + (std::ptrdiff_t) stop,
+                                                 '\n' );
+            i = stop;
+        } else if( 0 == strText.compare( i, 2, "//" ) ) {
+            const std::string::size_type end = strText.find( '\n', i );
+            i = end == std::string::npos ? strText.size() : end;
+        } else {
+            break;
+        }
+    }
+    return lines;
+}
+
+/**
  * Wrap a goal in a `query { ... }` block unless it already is one.
  *
  * `solve` takes a goal, but the only way into the engine is the parser, and
@@ -1166,6 +1205,8 @@ void LocalSession::doSource( RequestId req, PredicateKey key )
      * engine item E6 prints facts canonically.
      */
     std::string strText;
+    std::vector<ClauseSpan> spans;
+    std::uint32_t textLine = 0;
     vault::unify::ExecutionState* pRoot = m_rt.getWorld()->getRootState();
     vault::unify::ExecutionState::ClauseIterator it = pRoot->clauseIterator();
     for( ; it.isValid(); it.next() ) {
@@ -1177,9 +1218,31 @@ void LocalSession::doSource( RequestId req, PredicateKey key )
         }
         const vault::unify::ClauseOrigin& origin = pClause->getOrigin();
         if( origin.kind == vault::unify::ClauseOrigin::SYNTHESIZED ) { continue; }
-        strText += origin.sourceText.empty() ? pClause->toString()
-                                             : origin.sourceText;
+        const std::string strClause = origin.sourceText.empty() ? pClause->toString()
+                                                                : origin.sourceText;
+
+        /*
+         * Lens G6.2: where this clause's text was written, so a goal a
+         * halted query reports by file and line can be found in it. Only
+         * for a clause with text of its own -- a debug form was written
+         * nowhere -- and named as the trace names it, by the file it was
+         * parsed from (`<session>` for one typed at a prompt).
+         */
+        ClauseSpan span;
+        span.textLine = textLine;
+        if( !origin.sourceText.empty() && origin.line > 0 ) {
+            const std::uint32_t before = linesBeforeHead( origin.sourceText );
+            if( (std::uint64_t) before < origin.line ) {
+                span.file = origin.uriFile;
+                span.line = (std::uint32_t) origin.line - before;
+            }
+        }
+        spans.push_back( span );
+
+        strText += strClause;
         strText += "\n";
+        textLine += 1 + (std::uint32_t) std::count( strClause.begin(),
+                                                    strClause.end(), '\n' );
     }
 
     SourceText text;
@@ -1187,6 +1250,7 @@ void LocalSession::doSource( RequestId req, PredicateKey key )
     text.key = key;
     text.text = strText;
     text.origin = toCatalogueEntry( entry ).origin;
+    text.clauses = spans;
     emit( text );
 }
 

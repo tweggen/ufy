@@ -177,6 +177,7 @@ std::string Model::contextualTopicId() const
                ? "overwrite-policies" : "source";
     case PanelKind::Catalogue:   return "catalogue";
     case PanelKind::Image:       return "image";
+    case PanelKind::Trace:       return "debugging";
     /* G4 H: the dialog links to what a load does, which is its question. */
     case PanelKind::Confirm:
         return m_confirmKind == ConfirmKind::Recover ? "image.journal" : "image.load";
@@ -273,6 +274,7 @@ void Model::foldSession( const us::Event& event )
      */
     foldUndo( event );
     foldResults( event );
+    foldDebug( event );
     if( foldImage( event ) ) {
         return;
     }
@@ -515,13 +517,41 @@ void Model::refreshCatalogue()
 }
 
 
-us::QueryId Model::beginQuery( us::QueryId query )
+us::QueryId Model::beginQuery( us::QueryId query, std::uint32_t traceCredit )
 {
     const us::QueryId previous = m_results.query;
 
     m_results = ResultsState();
     m_results.query = query;
     syncInspector();
+
+    /*
+     * G6: the Trace panel follows the query on show. One it leaves stopped
+     * -- halted, or traced and so waiting to be read -- would wait for
+     * ever: nobody could step it or read it once the panel had moved on,
+     * and `release` frees its solutions, not its job. So it is cancelled,
+     * which the session makes a real stop for a query the debugger is
+     * attached to, and the status line says so.
+     */
+    if( m_debug.query != us::kNoQuery && m_debug.query != query
+        && !m_debug.finished && ( m_debug.halted || m_debug.traced ) ) {
+        CommandRequest cancel;
+        cancel.kind = "cancel";
+        cancel.handle = (std::uint64_t) m_debug.query;
+        m_outbox.push_back( cancel );
+        std::ostringstream os;
+        os << "query " << m_debug.query
+           << " was stopped in the debugger and is cancelled: Trace follows one query";
+        m_message = os.str();
+    }
+    DebugState next;
+    next.breakpoints = m_debug.breakpoints;
+    next.pending = m_debug.pending;
+    next.query = query;
+    next.traced = traceCredit > 0;
+    next.credit = traceCredit;
+    m_debug = next;
+    m_definition.highlight = -1;
 
     Buffer* buffer = transcript();
     if( buffer ) {
@@ -985,7 +1015,10 @@ void Model::foldResults( const us::Event& event )
         d.dirty = false;
         d.redefinePending = false;
         d.selectorFocused = false;
+        d.spans = text->clauses;
+        d.highlight = -1;
         m_sourceShows = SourceShows::Definition;
+        applyGoalPlace();
         return;
     }
 
@@ -1052,6 +1085,320 @@ void Model::foldResults( const us::Event& event )
 }
 
 
+// ---------------------------------------------------------------------------
+// The debugger (gate G6)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** A tile shows a `kind` panel. */
+bool kindOnScreen( const Model& model, PanelKind kind )
+{
+    const std::vector<TileId> tiles = model.layout().tiles();
+    for( std::size_t i = 0; i < tiles.size(); ++i ) {
+        const Buffer* shown = model.buffer( model.layout().bufferOf( tiles[i] ) );
+        if( shown && shown->kind == kind ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Put a `kind` panel on screen without taking the keyboard from where it is
+ * -- as the catalogue opens Source. A halt arrives while the user is typing
+ * somewhere, and the keys they go on typing must not land in another panel.
+ */
+void revealPanel( Model& model, PanelKind kind )
+{
+    if( kindOnScreen( model, kind ) ) {
+        return;
+    }
+    const TileId was = model.layout().focused();
+    const BufferId wasShowing = model.layout().bufferOf( was );
+    model.showPanel( kind );
+    const std::vector<TileId> tiles = model.layout().tiles();
+    for( std::size_t i = 0; i < tiles.size(); ++i ) {
+        if( model.layout().bufferOf( tiles[i] ) == wasShowing ) {
+            model.layout().focus( tiles[i] );
+            return;
+        }
+    }
+}
+
+/** Requests answered by nothing but a Failed are forgotten past this many. */
+constexpr std::size_t kPendingDebugKept = 64;
+
+std::string queryEnd( const us::QueryStatus& status )
+{
+    std::string out;
+    switch( status.state ) {
+    case us::QueryStatus::State::Exhausted: out = "no more solutions"; break;
+    case us::QueryStatus::State::Complete:  out = "complete"; break;
+    case us::QueryStatus::State::Failed:    out = "failed"; break;
+    case us::QueryStatus::State::Aborted:   out = "aborted"; break;
+    default:                                out = "done"; break;
+    }
+    if( !status.detail.empty() ) {
+        out += " (" + status.detail + ")";
+    }
+    return out;
+}
+
+} // namespace
+
+
+void Model::noteDebugRequest( us::RequestId req, const std::string& what,
+                              const us::PredicateKey& key )
+{
+    if( req == us::kNoRequest ) {
+        return;
+    }
+    PendingDebug pending;
+    pending.what = what;
+    pending.key = key;
+    m_debug.pending[ req ] = pending;
+    /* A command that worked is answered by what the query does next, not
+     * by an event of its own, so the oldest are let go. */
+    while( m_debug.pending.size() > kPendingDebugKept ) {
+        m_debug.pending.erase( m_debug.pending.begin() );
+    }
+}
+
+
+void Model::foldDebug( const us::Event& event )
+{
+    if( const us::Failed* failed = std::get_if<us::Failed>( &event.body ) ) {
+        /*
+         * G6.3: a debug command the core refused -- one that does not
+         * debug, a step at a query that is not halted, a breakpoint on
+         * nothing -- is said, and a breakpoint it did not take comes back
+         * off the list. Never a crash, and never a list that lies.
+         */
+        const std::map<us::RequestId, PendingDebug>::iterator it =
+            m_debug.pending.find( failed->req );
+        if( it == m_debug.pending.end() ) {
+            return;
+        }
+        const PendingDebug pending = it->second;
+        m_debug.pending.erase( it );
+        if( pending.what == "add" ) {
+            std::vector<us::PredicateKey>& b = m_debug.breakpoints;
+            for( std::size_t i = 0; i < b.size(); ++i ) {
+                if( b[i].name == pending.key.name && b[i].arity == pending.key.arity ) {
+                    b.erase( b.begin() + (std::ptrdiff_t) i );
+                    break;
+                }
+            }
+            m_message = "no breakpoint on " + predicateName( pending.key ) + ": "
+                      + failed->reason;
+        } else if( pending.what == "remove" ) {
+            m_message = "breakpoint on " + predicateName( pending.key ) + ": "
+                      + failed->reason;
+        } else {
+            m_message = pending.what + ": " + failed->reason;
+        }
+        return;
+    }
+
+    const us::QueryId query =
+        event.header.query ? *event.header.query : us::kNoQuery;
+    if( query == us::kNoQuery ) {
+        return;
+    }
+
+    if( const us::QueryStatus* status = std::get_if<us::QueryStatus>( &event.body ) ) {
+        const bool running = status->state == us::QueryStatus::State::Running
+                          || status->state == us::QueryStatus::State::Blocked;
+        if( query != m_debug.query || running ) {
+            return;
+        }
+        m_debug.finished = true;
+        m_debug.halted = false;
+        m_debug.credit = 0;
+        m_debug.ended = queryEnd( *status );
+        m_debug.place = GoalPlace();
+        m_definition.highlight = -1;
+        return;
+    }
+
+    const us::TraceEvent* trace = std::get_if<us::TraceEvent>( &event.body );
+    if( !trace ) {
+        return;
+    }
+
+    if( query != m_debug.query ) {
+        if( !trace->halted ) {
+            return;   /* the steps of a query not shown */
+        }
+        const bool busy = m_debug.query != us::kNoQuery && !m_debug.finished
+                       && ( m_debug.halted || traceWaiting( m_debug ) );
+        if( busy ) {
+            /*
+             * Another query halted -- one superseded while it ran, which
+             * a breakpoint then caught -- while the panel's own is stopped.
+             * Left halted nobody could see it, so it is let go on.
+             */
+            CommandRequest go;
+            go.kind = "debug";
+            go.text = "continue";
+            go.handle = (std::uint64_t) query;
+            m_outbox.push_back( go );
+            std::ostringstream os;
+            os << "query " << query << " reached " << predicateName( trace->key )
+               << " and was let go on: query " << m_debug.query << " is stopped here";
+            m_message = os.str();
+            return;
+        }
+        /* Nothing is stopped here: the panel takes the query that is. */
+        DebugState next;
+        next.breakpoints = m_debug.breakpoints;
+        next.pending = m_debug.pending;
+        next.query = query;
+        m_debug = next;
+    }
+
+    us::TraceEvent step = *trace;
+    step.stack.clear();   /* only the halt's is kept, in `stop` */
+    m_debug.steps.push_back( step );
+    while( m_debug.steps.size() > kTraceKept ) {
+        m_debug.steps.pop_front();
+        ++m_debug.dropped;
+    }
+
+    if( !trace->halted ) {
+        if( m_debug.credit > 0 ) {
+            --m_debug.credit;
+        }
+        return;
+    }
+
+    /*
+     * G6.1: a halt. The stack is shown with the current goal selected,
+     * Source is sent to where that goal is written (G6.2), and the Trace
+     * panel is put on screen if it was not -- a halt nobody can see is a
+     * query that looks hung.
+     */
+    m_debug.halted = true;
+    m_debug.stop = *trace;
+    const std::vector<TraceRow> rows = traceRows( m_debug );
+    for( std::size_t i = 0; i < rows.size(); ++i ) {
+        if( rows[i].kind == TraceRow::Kind::Frame ) {
+            m_debug.cursor = (int) i;
+            break;
+        }
+    }
+    revealPanel( *this, PanelKind::Trace );
+    m_definition.highlight = -1;
+    if( kindOnScreen( *this, PanelKind::Source ) && trace->stack.size() > 1 ) {
+        showFrameInSource( 0 );
+    }
+
+    if( trace->kind == us::TraceEvent::Kind::BreakpointHit ) {
+        Buffer* buffer = transcript();
+        if( buffer ) {
+            TranscriptEntry entry;
+            entry.kind = TranscriptEntry::Kind::Info;
+            entry.query = query;
+            entry.text = "-- halted at " + renderValue( trace->goal )
+                       + " \xc2\xb7 F7 step \xc2\xb7 F8 over \xc2\xb7 F4 continue";
+            buffer->transcript.entries.push_back( entry );
+        }
+    }
+}
+
+
+void Model::showFrameInSource( std::size_t frame )
+{
+    const std::vector<us::StackFrame>& stack = m_debug.stop.stack;
+    if( !m_debug.halted || frame >= stack.size() ) {
+        return;
+    }
+    if( frame + 1 >= stack.size() ) {
+        m_message = "the query's own goal: it is written in no definition";
+        return;
+    }
+    const us::StackFrame& goal = stack[frame];
+    const us::StackFrame& caller = stack[frame + 1];
+
+    /*
+     * The goal is written in a clause of its caller's predicate. A frame
+     * names it by name and arity, as the engine resolves it; `source`
+     * wants its module too, which the catalogue has.
+     */
+    us::PredicateKey key;
+    bool listed = false;
+    for( std::size_t i = 0; i < m_catalogue.entries.size(); ++i ) {
+        const us::PredicateKey& k = m_catalogue.entries[i].key;
+        if( k.name == caller.key.name && k.arity == caller.key.arity ) {
+            key = k;
+            listed = true;
+            if( m_catalogue.entries[i].clauseCount > 0 ) {
+                break;
+            }
+        }
+    }
+    if( !listed ) {
+        m_message = predicateName( caller.key ) + " is not in the catalogue";
+        return;
+    }
+
+    GoalPlace place;
+    place.set = true;
+    place.definition = key;
+    place.file = goal.file;
+    place.line = goal.line;
+    place.goalName = goal.key.name;
+
+    SourceDefinition& d = m_definition;
+    const bool shown = d.set && d.key == key && !d.pending;
+    if( d.dirty ) {
+        /* The user's unsent edit is kept: never thrown away for a halt. */
+        std::ostringstream os;
+        os << "Source holds an unsent edit; the goal is at " << goal.file << ":"
+           << goal.line << " in " << predicateName( key );
+        m_message = os.str();
+        m_debug.place = GoalPlace();
+        return;
+    }
+    m_debug.place = place;
+    if( shown ) {
+        m_sourceShows = SourceShows::Definition;
+        applyGoalPlace();
+        return;
+    }
+    d.pending = true;
+    d.pendingKey = key;
+    CommandRequest request;
+    request.kind = "source";
+    request.text = key.name;
+    request.index = key.arity;
+    request.handle = (std::uint64_t) key.module;
+    m_outbox.push_back( request );
+}
+
+
+void Model::applyGoalPlace()
+{
+    SourceDefinition& d = m_definition;
+    const GoalPlace& place = m_debug.place;
+    if( !place.set || !d.set || !( d.key == place.definition ) ) {
+        return;
+    }
+    d.highlight = locateSourceLine( d.spans, d.editor.lines(), place.file,
+                                    place.line, place.goalName );
+    if( d.highlight < 0 ) {
+        std::ostringstream os;
+        os << "the goal is at " << place.file << ":" << place.line
+           << ", which " << predicateName( d.key ) << "'s text does not place";
+        m_message = os.str();
+        return;
+    }
+    /* Scrolled to, and the editor's point put there, so the view follows. */
+    d.editor.setPoint( d.editor.lineStart( (std::size_t) d.highlight ) );
+}
+
+
 void Model::showPanel( PanelKind kind )
 {
     const std::vector<TileId> tiles = m_layout.tiles();
@@ -1079,6 +1426,7 @@ void Model::showPanel( PanelKind kind )
         case PanelKind::Source:      title = "Source"; break;
         case PanelKind::Catalogue:   title = "Catalogue"; break;
         case PanelKind::Image:       title = "Image"; break;
+        case PanelKind::Trace:       title = "Trace"; break;
         default: break;
         }
         id = addBuffer( title, {}, kind );
@@ -1537,7 +1885,12 @@ std::string Model::sessionStatus() const
     std::ostringstream os;
     os << "gen 0 \xc2\xb7 ";
 
-    if( buffer && !buffer->transcript.finished ) {
+    if( m_debug.halted && !m_debug.finished ) {
+        /* G6: a query waiting at a halt is not running, whatever it is. */
+        os << "halted \xc2\xb7 query " << m_debug.query;
+    } else if( traceWaiting( m_debug ) ) {
+        os << "tracing \xc2\xb7 waiting to be read";
+    } else if( buffer && !buffer->transcript.finished ) {
         os << "running \xc2\xb7 " << buffer->transcript.produced << " so far";
     } else {
         os << "idle";
@@ -1698,6 +2051,16 @@ ScrollView Model::observeFocusedScroll( bool& out_valid ) const
         view.totalLines = (int) m_definition.editor.lineCount();
         out_valid = view.viewportRows > 0;
         return view;
+    case PanelKind::Trace: {
+        const int total = (int) traceRows( m_debug ).size();
+        if( total == 0 ) { break; }
+        view.cursorLine = m_debug.cursor;
+        view.topLine = m_debug.top;
+        view.viewportRows = inner.h;
+        view.totalLines = total;
+        out_valid = true;
+        return view;
+    }
     case PanelKind::Image:      /* neither scrolls: each fits what it shows */
     case PanelKind::Confirm:
     case PanelKind::Placeholder:
@@ -2287,6 +2650,13 @@ void followCursor( Model& model, Buffer& buffer )
         SourceDefinition& d = model.sourceDefinition();
         d.top = ensureVisible( (int) d.editor.pointLine(), (int) d.editor.lineCount(),
                                sourceTextRows( inner.h ), d.top );
+        return;
+    }
+    case PanelKind::Trace: {
+        DebugState& d = model.debugger();
+        const int total = (int) traceRows( d ).size();
+        if( d.cursor >= total ) { d.cursor = total > 0 ? total - 1 : 0; }
+        d.top = ensureVisible( d.cursor, total, inner.h, d.top );
         return;
     }
     case PanelKind::Image:
@@ -3102,7 +3472,8 @@ std::vector<CommandRequest> foldSource( Model& model, const Key& key )
 } // namespace
 
 std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
-                                                  const std::string& line )
+                                                  const std::string& line,
+                                                  bool traced )
 {
     ( void ) model;   /* the transcript's own state is all this needs today */
 
@@ -3147,6 +3518,7 @@ std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
         }
         request.kind = "solve";
         request.text = goal;
+        request.index = traced ? 1 : 0;   /* G6: F9 -- with its steps reported */
         requests.push_back( request );
         t.finished = false;
         t.produced = 0;
@@ -3159,6 +3531,7 @@ std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
 
     request.kind = looksLikeDefinition ? "define" : "solve";
     request.text = line;
+    request.index = ( traced && !looksLikeDefinition ) ? 1 : 0;
     requests.push_back( request );
 
     if( !looksLikeDefinition ) {
@@ -3275,6 +3648,192 @@ void promptSave( Model& m, bool compact )
             model.setMessage( ( compact ? "saving compacted " : "saving " ) + path );
             return requests;
         } );
+}
+
+} // namespace
+
+
+namespace {
+
+// -- the Trace panel (gate G6) --------------------------------------------------
+
+/**
+ * Ask the shown traced query for its next batch of steps -- G6.4.
+ *
+ * Only when it is waiting: lens knows the credit it gave, so it never asks
+ * while steps are still owed, and holding Down at the end of the trace asks
+ * once, as it does at the end of the Solutions table.
+ */
+std::vector<CommandRequest> demandTrace( Model& model )
+{
+    std::vector<CommandRequest> requests;
+    DebugState& d = model.debugger();
+    if( !traceWaiting( d ) ) {
+        if( d.query == us::kNoQuery || !d.traced ) {
+            model.setMessage( "no query is traced \xc2\xb7 F9 traces the line" );
+        } else if( d.finished ) {
+            model.setMessage( "the trace has ended" );
+        } else if( d.halted ) {
+            model.setMessage( "halted \xc2\xb7 F7 steps, F4 continues" );
+        } else {
+            model.setMessage( "more steps are already on their way" );
+        }
+        return requests;
+    }
+    CommandRequest request;
+    request.kind = "demand-trace";
+    request.handle = (std::uint64_t) d.query;
+    requests.push_back( request );
+    d.credit += kTraceBatch;
+    return requests;
+}
+
+/** Step, StepOver or Continue from the halt -- `what` is the bridge's word. */
+std::vector<CommandRequest> resumeHalted( Model& model, const char* what )
+{
+    std::vector<CommandRequest> requests;
+    DebugState& d = model.debugger();
+    if( !d.halted || d.finished ) {
+        model.setMessage( "no query is halted" );
+        return requests;
+    }
+    CommandRequest request;
+    request.kind = "debug";
+    request.text = what;
+    request.handle = (std::uint64_t) d.query;
+    requests.push_back( request );
+
+    /* Running again until the core says otherwise: the next halt, or the end. */
+    d.halted = false;
+    d.place = GoalPlace();
+    model.sourceDefinition().highlight = -1;
+    return requests;
+}
+
+/** Set a breakpoint on `key`, or clear the one there is. */
+std::vector<CommandRequest> toggleBreakpoint( Model& model, const us::PredicateKey& key )
+{
+    std::vector<CommandRequest> requests;
+    std::vector<us::PredicateKey>& b = model.debugger().breakpoints;
+    bool had = false;
+    for( std::size_t i = 0; i < b.size(); ++i ) {
+        if( b[i].name == key.name && b[i].arity == key.arity ) {
+            b.erase( b.begin() + (std::ptrdiff_t) i );
+            had = true;
+            break;
+        }
+    }
+    us::PredicateKey bare;
+    bare.name = key.name;
+    bare.arity = key.arity;
+    if( !had ) {
+        b.push_back( bare );
+    }
+    CommandRequest request;
+    request.kind = "breakpoint";
+    request.text = key.name;
+    request.index = key.arity;
+    request.handle = had ? 0 : 1;
+    requests.push_back( request );
+    model.setMessage( std::string( had ? "breakpoint cleared on " : "breakpoint on " )
+                      + predicateName( bare )
+                      + ( had ? "" : " \xc2\xb7 a query halts when it calls it" ) );
+    return requests;
+}
+
+/**
+ * The predicate a breakpoint would be offered on: the one under the Trace
+ * panel's cursor, else the definition in Source, else the catalogue's
+ * selection.
+ */
+std::string breakpointOffer( const Model& model )
+{
+    const Buffer* focused = model.focusedBuffer();
+    const DebugState& d = model.debugger();
+    if( focused && focused->kind == PanelKind::Trace ) {
+        const std::vector<TraceRow> rows = traceRows( d );
+        if( d.cursor >= 0 && d.cursor < (int) rows.size() ) {
+            const TraceRow& row = rows[ (std::size_t) d.cursor ];
+            if( row.kind == TraceRow::Kind::Frame ) {
+                return predicateName( d.stop.stack[ (std::size_t) row.index ].key );
+            }
+            if( row.kind == TraceRow::Kind::Breakpoint ) {
+                return predicateName( d.breakpoints[ (std::size_t) row.index ] );
+            }
+            if( row.kind == TraceRow::Kind::Step ) {
+                return predicateName( d.steps[ (std::size_t) row.index ].key );
+            }
+        }
+    }
+    if( model.sourceDefinition().set ) {
+        return predicateName( model.sourceDefinition().key );
+    }
+    const std::vector<CatalogueRow> rows = model.catalogueRows();
+    const int selected = model.catalogue().selected;
+    if( selected >= 0 && selected < (int) rows.size()
+        && rows[ (std::size_t) selected ].entry >= 0 ) {
+        return predicateName(
+            model.catalogue().entries[ (std::size_t) rows[ (std::size_t) selected ].entry ].key );
+    }
+    return std::string();
+}
+
+void promptBreakpoint( Model& model )
+{
+    model.openPrompt( "Breakpoint on (name/arity): ", breakpointOffer( model ),
+                      []( Model& m, const std::string& text ) {
+                          us::PredicateKey key;
+                          if( !parsePredicateName( text, key ) ) {
+                              m.setMessage( "not name/arity: '" + text + "'" );
+                              return std::vector<CommandRequest>();
+                          }
+                          return toggleBreakpoint( m, key );
+                      } );
+}
+
+std::vector<CommandRequest> foldTrace( Model& model, const Key& key )
+{
+    DebugState& d = model.debugger();
+    const std::vector<TraceRow> rows = traceRows( d );
+    const int total = (int) rows.size();
+    const Rect inner = model.innerRectOf( model.layout().focused() );
+
+    /*
+     * G6.4: Down past the end of the trace reads the next batch -- or says
+     * why there is none, demandTrace() being the one place that decides
+     * whether a query is waiting to be read.
+     */
+    if( key.code == Key::Code::Down && ( total == 0 || d.cursor >= total - 1 ) ) {
+        return demandTrace( model );
+    }
+
+    const int next = moveListCursor( key, d.cursor, total, inner.h );
+    if( next >= 0 ) {
+        d.cursor = next;
+        return std::vector<CommandRequest>();
+    }
+
+    const bool plain = key.code == Key::Code::Char && !key.ctrl && !key.alt;
+    if( plain && key.ch == U'b' ) {
+        promptBreakpoint( model );
+        return std::vector<CommandRequest>();
+    }
+    if( d.cursor < 0 || d.cursor >= total ) {
+        return std::vector<CommandRequest>();
+    }
+    const TraceRow& row = rows[ (std::size_t) d.cursor ];
+
+    if( key.code == Key::Code::Enter && row.kind == TraceRow::Kind::Frame ) {
+        /* G6.2: where this goal is written, in Source -- opened if need be. */
+        revealPanel( model, PanelKind::Source );
+        model.showFrameInSource( (std::size_t) row.index );
+        return model.takeRequests();
+    }
+    if( ( key.code == Key::Code::Delete || ( plain && key.ch == U'd' ) )
+        && row.kind == TraceRow::Kind::Breakpoint ) {
+        return toggleBreakpoint( model, d.breakpoints[ (std::size_t) row.index ] );
+    }
+    return std::vector<CommandRequest>();
 }
 
 } // namespace
@@ -3403,6 +3962,9 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
     if( focused && focused->kind == PanelKind::Image ) {
         return foldImagePanel( model, event.key );
     }
+    if( focused && focused->kind == PanelKind::Trace ) {
+        return foldTrace( model, event.key );
+    }
     if( focused && focused->kind == PanelKind::Confirm ) {
         model.setMessage( "y loads " + model.image().confirmPath
                           + ", n keeps this world, F1 explains" );
@@ -3508,7 +4070,7 @@ std::vector<CommandRequest> cancelLiveQuery( Model& model )
  * Enter uses, so the request is identical by construction rather than by a
  * reconstruction that happens to agree today.
  */
-std::vector<CommandRequest> rerunTranscriptLine( Model& model )
+std::vector<CommandRequest> rerunTranscriptLine( Model& model, bool traced = false )
 {
     std::vector<CommandRequest> requests;
     Buffer* buffer = model.transcript();
@@ -3530,7 +4092,7 @@ std::vector<CommandRequest> rerunTranscriptLine( Model& model )
          */
         const std::string keptInput = t.input;
         const std::size_t keptCursor = t.cursor;
-        requests = submitTranscriptLine( model, *buffer, source );
+        requests = submitTranscriptLine( model, *buffer, source, traced );
         t.input = keptInput;
         t.cursor = keptCursor;
         t.selected = -1;
@@ -3543,7 +4105,7 @@ std::vector<CommandRequest> rerunTranscriptLine( Model& model )
         return requests;
     }
     const std::string line = t.input;
-    return submitTranscriptLine( model, *buffer, line );
+    return submitTranscriptLine( model, *buffer, line, traced );
 }
 
 } // namespace
@@ -3991,6 +4553,81 @@ void registerShellCommands( Model& model )
                    .helpTopic( "diagnostics" )
                    .onRun( []( Model& m ) {
                        m.showPanel( PanelKind::Diagnostics );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    /*
+     * Gate G6: the debugger. F9 traces the line, as UI.md's hint line has
+     * always promised; F7, F8 and F4 step, step over and continue from a
+     * halt, as the Borland IDEs had them -- and appear on the hint line only
+     * while a query is halted, which is the only time they mean anything.
+     */
+    const auto canDebug = []( const Model& m ) { return m.capabilities().debug; };
+    const auto isHalted = []( const Model& m ) {
+        return m.debugger().halted && !m.debugger().finished;
+    };
+
+    table.add( Command( "debug.trace", "Trace",
+                        "Run the line at the prompt -- or the earlier line "
+                        "PageUp chose -- with its steps reported in the Trace "
+                        "panel, a batch at a time: Down past the end of the "
+                        "trace reads the next. Its solutions come once its "
+                        "trace has been read." )
+                   .helpTopic( "debugging" )
+                   .enabledWhen( []( const Model& m ) {
+                       return m.capabilities().debug && m.transcript() != NULL;
+                   } )
+                   .onRun( []( Model& m ) {
+                       std::vector<CommandRequest> requests = rerunTranscriptLine( m, true );
+                       if( !requests.empty() ) {
+                           revealPanel( m, PanelKind::Trace );
+                       }
+                       return requests;
+                   } ) );
+
+    table.add( Command( "debug.step", "Step",
+                        "From a halt, go on one step -- into the goal being "
+                        "called -- and halt again." )
+                   .helpTopic( "debugging" )
+                   .enabledWhen( isHalted )
+                   .hintWhenEnabled()
+                   .onRun( []( Model& m ) { return resumeHalted( m, "step" ); } ) );
+
+    table.add( Command( "debug.step-over", "Step over",
+                        "From a halt, go on to the next step no deeper than "
+                        "this one: over everything the goal calls." )
+                   .helpTopic( "debugging" )
+                   .enabledWhen( isHalted )
+                   .hintWhenEnabled()
+                   .onRun( []( Model& m ) { return resumeHalted( m, "over" ); } ) );
+
+    table.add( Command( "debug.continue", "Continue",
+                        "From a halt, let the query run on. It halts again "
+                        "only at a breakpoint." )
+                   .helpTopic( "debugging" )
+                   .enabledWhen( isHalted )
+                   .hintWhenEnabled()
+                   .onRun( []( Model& m ) { return resumeHalted( m, "continue" ); } ) );
+
+    table.add( Command( "debug.breakpoint", "Breakpoint\xe2\x80\xa6",
+                        "Set a breakpoint on a predicate, by name/arity, or "
+                        "clear the one there is: a query halts when it calls "
+                        "it. Offers the predicate under the cursor in Trace, "
+                        "the one in Source, or the catalogue's choice." )
+                   .helpTopic( "debugging" )
+                   .enabledWhen( canDebug )
+                   .onRun( []( Model& m ) {
+                       promptBreakpoint( m );
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "view.trace", "Trace panel",
+                        "Show the Trace panel: the goal stack where a query "
+                        "halted, the breakpoints, and the trace F9 reads." )
+                   .category( "Window" )
+                   .helpTopic( "debugging" )
+                   .onRun( []( Model& m ) {
+                       m.showPanel( PanelKind::Trace );
                        return std::vector<CommandRequest>();
                    } ) );
 

@@ -1,0 +1,13 @@
+# G6.4 on the screen: F9 runs the line traced. Its thirteen steps are read
+# in one batch, indented by depth as a tracer prints them, and then its two
+# solutions come.
+type p( 1 );
+Enter
+type p( 2 );
+Enter
+type q( $x ) { p( $x ); }
+Enter
+type r( $x ) { q( $x ); }
+Enter
+type r( $y )
+F9

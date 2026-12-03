@@ -428,8 +428,17 @@ int main()
     } );
 
     registry.add( "G5.2 the inspector fills in a layout with no transcript", []() {
-        /* The debug layout: Inspector, Source, Trace, Queries -- no REPL. */
-        Model model = makeModel( "debug", 120, 40 );
+        /*
+         * A layout of an Inspector alone. The debug layout was this case's
+         * subject until G6 gave it a transcript; the trap -- a fold that
+         * returned early for want of one -- waits for any layout without.
+         */
+        Model model;
+        model.setGeometry( 120, 40 );
+        registerShellCommands( model );
+        model.keymap() = defaultKeymap();
+        model.layout() = LayoutTree( model.addBuffer( "Inspector", {}, PanelKind::Inspector ) );
+        model.rebuildHelp();
         UT_CHECK( model.transcript() == NULL );
         model.beginQuery( 7 );
         deliver( model, 7, 0, { { "$x", vAtom( "red" ) } } );

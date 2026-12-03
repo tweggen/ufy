@@ -1,0 +1,21 @@
+# G6.1 and G6.2 on the screen, against a real engine: a breakpoint on p/1,
+# and r( $y ) halted where q calls p. The Trace panel shows the goal stack,
+# innermost first; Source shows q's definition with the goal's line marked;
+# the transcript says where it halted; and the hint line leads with the
+# step keys, which mean something only now.
+type p( 1 );
+Enter
+type p( 2 );
+Enter
+type q( $x ) { p( $x ); }
+Enter
+type r( $x ) { q( $x ); }
+Enter
+M-x
+type debug.breakpoint
+Enter
+C-u
+type p/1
+Enter
+type r( $y )
+Enter

@@ -1,11 +1,11 @@
  File  Edit  World  Query  Image  Debug  Window  Help
-┌ Catalogue ─────────┐┌ Source ──┌────────────────────┐────────────────────────┐
-│no listing yet      ││the select│ (nothing here yet) │                        │
-│the catalogue fills ││awaiting s└────────────────────┘                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
-│                    ││                                                        │
+┌ Catalogue ─────────┐┌ Source ──┌────────────────┐────────────────────────────┐
+│no listing yet      ││the select│ Trace       F9 │                            │
+│the catalogue fills ││awaiting s│ Step        F7 │                            │
+│                    ││          │ Step over   F8 │                            │
+│                    ││          │ Continue    F4 │                            │
+│                    ││          │ Breakpoint…    │                            │
+│                    ││          └────────────────┘                            │
 │                    ││                                                        │
 │                    ││                                                        │
 │                    │└────────────────────────────────────────────────────────┘
@@ -20,5 +20,5 @@
 │                                                                              │
 │?-                                                                            │
 └──────────────────────────────────────────────────────────────────────────────┘
- gen 0 · 0 clauses · idle · no session · browse
+ Run the line at the prompt -- or the earlier line PageUp chose -- with its ste
 Up/Down Choose  Left/Right Next menu  Enter Run  Esc Back

@@ -99,6 +99,7 @@ void Driver::record( const std::string& key )
         case PanelKind::Catalogue:
         case PanelKind::Image:
         case PanelKind::Confirm:
+        case PanelKind::Trace:
         case PanelKind::Placeholder: step.focusedPanel = focused->title; break;
         }
     }

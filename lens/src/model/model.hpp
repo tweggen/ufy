@@ -30,6 +30,7 @@
 #include "cell-grid.hpp"
 #include "scroll.hpp"
 #include "catalogue.hpp"
+#include "debugger.hpp"
 #include "help-content.hpp"
 #include "image.hpp"
 #include "results.hpp"
@@ -62,7 +63,8 @@ enum class PanelKind {
     Source,        //!< G5.3's target, and G3.2's definition view
     Catalogue,     //!< G3.1
     Image,         //!< G4: the image, its startup goal, save/load/insert
-    Confirm        //!< G4.12: "load over unsaved changes?" -- a dialog tile
+    Confirm,       //!< G4.12: "load over unsaved changes?" -- a dialog tile
+    Trace          //!< G6: goal stack, breakpoints, the trace
 };
 
 /** The Help panel's own state (UI.md section 5.3). */
@@ -370,7 +372,27 @@ public:
      *     model issues nothing; without it every query run would leak its
      *     solutions in the core for the life of the session (G0.10).
      */
-    us::QueryId beginQuery( us::QueryId query );
+    us::QueryId beginQuery( us::QueryId query, std::uint32_t traceCredit = 0 );
+
+    // -- the debugger (gate G6) ----------------------------------------------
+
+    const DebugState& debugger() const { return m_debug; }
+    DebugState&       debugger()       { return m_debug; }
+
+    /** The bridge says which request id a debug command got, so a Failed
+     *  can be put down to it -- and a breakpoint the core refused taken
+     *  back off the list. */
+    void noteDebugRequest( us::RequestId req, const std::string& what,
+                           const us::PredicateKey& key = us::PredicateKey() );
+
+    /**
+     * Send the Source panel to the goal of stack frame `frame` of the halt:
+     * the definition it is written in -- its caller's -- with its line
+     * marked (G6.2). Says why not, in the status line, when it cannot: the
+     * query's own goal is in no definition, and an unsent edit in Source is
+     * not thrown away for it.
+     */
+    void showFrameInSource( std::size_t frame );
 
     const ResultsState&     results() const     { return m_results; }
     const InspectorState&   inspector() const   { return m_inspector; }
@@ -560,6 +582,12 @@ private:
     /** G3.8: the undo stack's half -- attribution and invalidation. */
     void foldUndo( const us::Event& event );
 
+    /** G6: trace steps, halts, debug answers, and the query's end. */
+    void foldDebug( const us::Event& event );
+
+    /** G6.2: mark the place's line, if the definition shown is its. */
+    void applyGoalPlace();
+
     /**
      * G4: answers to save, load and insert. Returns true when it wrote the
      * transcript's line for the event itself, so the generic rendering
@@ -626,6 +654,8 @@ private:
     DiagnosticsState m_diagnostics;
     SourceLocation   m_source;
 
+    DebugState       m_debug;
+
     ImageState       m_image;
     TileId           m_confirmTile = kNoTile;
     ConfirmKind      m_confirmKind = ConfirmKind::Load;
@@ -649,7 +679,8 @@ std::vector<CommandRequest> fold( Model& model, const Event& event );
  * to be sure of that, rather than the only way that is convenient.
  */
 std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
-                                                  const std::string& line );
+                                                  const std::string& line,
+                                                  bool traced = false );
 
 /** Register the shell's own commands. Called once, by the composition root. */
 void registerShellCommands( Model& model );

@@ -14,12 +14,12 @@ by gates whose criteria are executable.
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G6** Debug | **IN PROGRESS** | steps 1 and 2 of 3 done: the engine's trace and per-query pause (2026-12-02), the session's `debug` verb and trace demand (2026-12-03, G6.3 and G6.4's contract half); lens's side to come |
+> | **G6** Debug | **DONE** 2026-12-03, to be closed | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G7–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
 > are done; **E11, E15** are not. `ctest` is 40/40 on `build/unify` and
-> 89/89 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 93/93 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -828,11 +828,11 @@ Three harnesses, all in the repo's established golden style
 
 | # | Criterion |
 | --- | --- |
-| G6.1 | With a debug-capable core, a breakpoint on a predicate halts and the goal stack renders. |
-| G6.2 | Stepping advances one goal; the source panel highlights the current goal. |
-| G6.3 | With a core reporting `debug: false` in `describe()`, the trace panel renders "unavailable" with a reason, and `setTrace` answering `Failed` is handled, not crashed (contract criterion, exercised via `FakeSession` too). |
-| G6.4 | Trace output is demand-driven — a runaway trace does not exhaust memory. |
-| **H** | Debugging help topic covering breakpoints, stepping and the capability limitation. |
+| G6.1 **[done]** | With a debug-capable core, a breakpoint on a predicate halts and the goal stack renders. *(2026-12-03: `M-x debug.breakpoint` or `b` in the Trace panel; the halted query's stack, innermost first, each goal as bound and where it is written, with the current one marked U+25B6. `lens-debug`, against a real engine, and the `debug-halt` goldens at 80x24 and 120x40.)* |
+| G6.2 **[done]** | Stepping advances one goal; the source panel highlights the current goal. *(2026-12-03: F7 Step, F8 Step over, F4 Continue. Each F7 adds exactly one step, and Source follows: the definition the goal is written in, its caller's, with the goal's line marked U+25B6 in a gutter and named in the header. To place a goal's line in a definition the session's `SourceText` now says where each clause was written, `clauses`.)* |
+| G6.3 **[done]** | With a core reporting `debug: false` in `describe()`, the trace panel renders "unavailable" with a reason, and `setTrace` answering `Failed` is handled, not crashed (contract criterion, exercised via `FakeSession` too). *(Contract half 2026-12-03, step 2; lens's half step 3: "unavailable" and why, F9 and the breakpoint command greyed, and a debug command a core refuses answered in the status line, a refused breakpoint taken off the list.)* |
+| G6.4 **[done]** | Trace output is demand-driven — a runaway trace does not exhaust memory. *(Session half step 2. Lens's: F9 asks for 50 steps, and each Down past the end of the trace for 50 more -- one at a time, however Down is held -- and the query waits between; lens keeps the newest 2000 and counts the rest.)* |
+| **H** **[done]** | Debugging help topic covering breakpoints, stepping and the capability limitation. *(2026-12-03: topic `debugging`, F1 from the Trace panel: breakpoints, a halt, the step keys, tracing and what a trace does not show, one query at a time, and what "unavailable" means.)* |
 
 > **2026-12-02 — G6 step 1 of 3: the engine's trace and a per-query
 > pause.** The maintainer's decisions, taken when G6 was started: a query
@@ -947,6 +947,86 @@ Three harnesses, all in the repo's established golden style
 > query adds back (S18), which waitUntilQuiet()'s barrier covers as well.
 > `LocalSession::stoppedJobs()`, a harness hook, was added so that a
 > cancelled or loaded-over query is seen to have its job freed then.
+
+> **2026-12-03 — G6 step 3 of 3: lens's debugger.** The Trace panel is
+> built (`PanelKind::Trace`). It shows one query -- the one the Solutions
+> and Inspector panels show -- in three parts: the goal stack where it
+> halted, innermost first, each goal as bound and where it is written, the
+> current one marked U+25B6; the breakpoints; and the trace, a step a line,
+> indented by depth as a tracer prints it. A core whose `describe()`
+> reports `debug: false` gets "unavailable" and the reason, and lens with
+> no engine says that instead (G6.3).
+>
+> **Keys.** F9 traces the line at the prompt, as F5 runs it -- UI.md's hint
+> line has always shown "F9 Trace" -- asking for its first 50 steps as it
+> starts. Down past the end of the trace asks for 50 more: lens counts the
+> credit it gave, so it asks only when the query is waiting, and holding
+> Down asks once (G6.4). It keeps the newest 2000 steps and says how many
+> it let go. From a halt, F7 Steps, F8 Steps over and F4 Continues, as the
+> Borland IDEs had them, and those three are on the hint line only while a
+> query is halted -- and first on it, so at 80 columns it is they that
+> show, not F9 and F10. That is a new rule of the hint line,
+> `Command::hintWhenEnabled()`: a key of the moment, shown at its moment.
+> `M-x debug.breakpoint`, or `b` in the Trace panel, sets or clears a
+> breakpoint by name/arity, offering the predicate under the cursor; `d`
+> or Delete clears the one under it. The Debug menu, empty until now, has
+> them all; the shell test now builds its own empty heading, and the
+> `menu-empty` golden became `menu-debug`.
+>
+> **A halt** puts the Trace panel on screen if it is not, keeping the
+> keyboard where it was, says in the transcript where it halted, and sends
+> Source to the goal (G6.2): the definition it is written in -- its
+> caller's, the frame below it -- with its line marked in a gutter and
+> named in the header, "halted at line N". Enter on another frame shows
+> where that one is. To find a file's line in a definition's text the
+> session's `SourceText` now carries `clauses`, where each clause was
+> written: its first line of text, which is the line above the head by as
+> many lines as the comments kept with it (E5) take. A definition typed at
+> the prompt is numbered from 1, so two can claim one line, and then the
+> line that calls the goal is taken. An edit in Source not yet sent is
+> never thrown away for a halt: the status line says where the goal is
+> instead.
+>
+> **One query at a time.** Running another line moves the panel to it, and
+> a query left halted or half-read there is cancelled, and said to be:
+> nobody could step it or read it once the panel had moved on, and
+> `release` frees a query's solutions, not its job. A halt from a query the
+> panel is not showing -- one superseded while it ran, then caught by a
+> breakpoint -- is let go on, and said to be, when the panel's own is
+> stopped; otherwise the panel takes it.
+>
+> **The debug layout** has a Transcript across the bottom now, in place of
+> the Queries placeholder: a stance for finding out why a goal does what
+> it does had nowhere to type the goal. The Queries panel is still to be
+> built.
+>
+> Tests. `lens-debug`, 18 cases: from events, "unavailable" with its
+> reason, the debug commands greyed and asking nothing with `debug:
+> false`, and a refused command said and a refused breakpoint taken back
+> (G6.3); a halt's stack rendered and the step keys first on the hint line
+> (G6.1); one trace demand however Down is held, and 2000 steps kept
+> (G6.4); a halt from another query; an unsent edit kept; a goal's line
+> found among clauses that claim the same line. Against a real engine: a
+> breakpoint halting `r( $y )` with its stack, F4 to the end and the
+> breakpoint cleared (G6.1); F7 one step at a time with Source following
+> from q's definition to r's and back (G6.2); F8 over q's call; F9 reading
+> a short trace whole and a runaway 50 steps a Down, then C-c stopping it
+> (G6.4); a halted query cancelled when the next line runs; and F1 in the
+> Trace panel (H). The session's own test has a 13th case, the clause
+> spans, with comments above a clause and a clause apart from the first.
+> Goldens `debug-halt` at 80x24 and 120x40 and `debug-trace-120x40`; the
+> rest re-recorded for F9 on the hint line, the debug layout and the menus.
+> ASan and UBSan with leak detection clean over `lens-debug`,
+> `lens-session`, `lens-inspect` and `lens-shell`; the session test under
+> TSan and ASan; 40/40 and 93/93. Mutations: 48, of which 41 caught at
+> first. Six of the seven that survived were untested paths, and have
+> cases now: a traced query's first batch counted as credit, the Trace
+> panel opened by a halt in a layout without one, Source's mark cleared
+> when C-c stops a halted query, not put on a definition that is not the
+> halted goal's, and not drawn over an unsent edit, and the bridge
+> noting a breakpoint's request id. The seventh was a guard that only
+> chose which message Down at the end of the trace gave; it is gone, and
+> demandTrace() says why there is nothing to read. 47 caught.
 
 ## G7 — Remote
 

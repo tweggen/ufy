@@ -161,6 +161,25 @@ struct Debugger : Core {
         return out;
     }
 
+    /**
+     * The key the catalogue lists for name/arity -- with its module, which
+     * `source` needs and a stack frame does not carry (a goal is resolved
+     * by name and arity), so a front end looks it up as lens does.
+     */
+    us::PredicateKey listed( const std::string& name, std::uint32_t arity )
+    {
+        us::ListingFilter filter;
+        filter.limit = 100000;
+        const us::RequestId req = session.listing( filter );
+        session.waitUntilQuiet();
+        for( const us::Listing& l : rec.forRequest<us::Listing>( req ) ) {
+            for( const us::CatalogueEntry& e : l.entries ) {
+                if( e.key.name == name && e.key.arity == arity ) { return e.key; }
+            }
+        }
+        return key( name, arity );
+    }
+
     /** Step from halt to halt until the query is done; every step's line. */
     std::string stepToTheEnd( us::QueryId qid )
     {
@@ -497,6 +516,86 @@ int main()
         UT_CHECK_EQ( d.status( kept ), std::string() );
         d.command( us::Continue{ kept } );
         UT_CHECK_EQ( d.answersOf( kept ), std::string( kAnswers ) );
+    } );
+
+    registry.add( "G6.2 a definition says where its clauses were written, so a halted goal is found in it", []() {
+        Debugger d;
+        /* Comments above a clause are kept with it (E5), so its text starts
+         * before its head; the second clause is apart from the first. */
+        const char* const lib =
+            "// leads with\n"           // 1
+            "// two comment lines\n"    // 2
+            "t( $x ) {\n"               // 3
+            "    /* a block\n"          // 4
+            "       comment */\n"       // 5
+            "    p( $x );\n"            // 6
+            "}\n"                       // 7
+            "\n"                        // 8
+            "u( 1 );\n"                 // 9
+            "t( $x ) { s( $x ); }\n";   // 10
+        d.module( lib, "lib.ufy" );
+
+        d.command( us::AddBreakpoint{ key( "p", 1 ) } );
+        const us::QueryId qid = d.start( "t( $y )" );
+        const std::vector<us::TraceEvent> halts = d.events( qid );
+        UT_CHECK_EQ( halts.size(), (size_t) 1 );
+        if( halts.size() != 1 || halts[0].stack.size() < 2 ) { return; }
+        const us::StackFrame& at = halts[0].stack[0];
+        UT_CHECK_EQ( at.file + ":" + std::to_string( at.line ), std::string( "lib.ufy:6" ) );
+
+        // The definition the halted goal is written in: the caller's.
+        d.session.source( d.listed( halts[0].stack[1].key.name,
+                                   halts[0].stack[1].key.arity ) );
+        d.session.waitUntilQuiet();
+        const std::vector<us::SourceText> texts = d.rec.all<us::SourceText>();
+        UT_CHECK_EQ( texts.size(), (size_t) 1 );
+        if( texts.size() != 1 ) { return; }
+        const us::SourceText& t = texts[0];
+        std::string spans;
+        for( const us::ClauseSpan& s : t.clauses ) {
+            spans += std::to_string( s.textLine ) + "=" + s.file + ":"
+                   + std::to_string( s.line ) + " ";
+        }
+        UT_CHECK_EQ( spans, std::string( "0=lib.ufy:1 7=lib.ufy:10 " ) );
+
+        // So the goal's line is the text's line 5, and that is the goal.
+        std::vector<std::string> lines;
+        std::istringstream in( t.text );
+        for( std::string line; std::getline( in, line ); ) { lines.push_back( line ); }
+        UT_CHECK_EQ( lines.size(), (size_t) 8 );
+        if( lines.size() == 8 ) {
+            UT_CHECK_EQ( lines[ at.line - t.clauses[0].line + t.clauses[0].textLine ],
+                         std::string( "    p( $x );" ) );
+        }
+        d.command( us::Continue{ qid } );
+
+        // A predicate typed at the prompt is named as the trace names it.
+        d.session.source( d.listed( "q", 1 ) );
+        d.session.waitUntilQuiet();
+        const std::vector<us::SourceText> typed = d.rec.all<us::SourceText>();
+        UT_CHECK_EQ( typed.size(), (size_t) 2 );
+        if( typed.size() == 2 ) {
+            UT_CHECK_EQ( typed[1].clauses.size(), (size_t) 1 );
+            if( typed[1].clauses.size() == 1 ) {
+                UT_CHECK_EQ( typed[1].clauses[0].file + ":"
+                                 + std::to_string( typed[1].clauses[0].line ),
+                             std::string( "<session>:3" ) );
+            }
+        }
+
+        // A fact a query asserted was written nowhere: line 0, no file.
+        d.start( "assert( w( 5 ) )" );
+        d.session.source( d.listed( "w", 1 ) );
+        d.session.waitUntilQuiet();
+        const std::vector<us::SourceText> asserted = d.rec.all<us::SourceText>();
+        UT_CHECK_EQ( asserted.size(), (size_t) 3 );
+        if( asserted.size() == 3 ) {
+            UT_CHECK_EQ( asserted[2].clauses.size(), (size_t) 1 );
+            if( asserted[2].clauses.size() == 1 ) {
+                UT_CHECK_EQ( asserted[2].clauses[0].line, 0u );
+                UT_CHECK_EQ( asserted[2].clauses[0].file, std::string() );
+            }
+        }
     } );
 
     return registry.run( "the session's debugger (G6 step 2)" ) == 0 ? 0 : 1;
