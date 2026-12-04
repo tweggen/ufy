@@ -150,6 +150,13 @@ E12).
 
 ### Loose ends, none of them blocking
 
+- **`unify-engine-insert` leaks 72 bytes under LeakSanitizer**
+  (2026-12-04, found while checking E11; on `main` too). Three
+  `TermDebugInfo`s from the case that parses into a second world while
+  the first is staging. CI does not see it: its ctest step runs with
+  `detect_leaks=0`, and only the sample and conformance programs are
+  leak-gated.
+
 - **Quitting lens with unsaved changes keeps the journal** (2026-12-01).
   C-x C-c does not ask, so the next start offers to recover what the
   session left. That is safe, but it will surprise someone who meant to

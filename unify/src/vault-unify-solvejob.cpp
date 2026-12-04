@@ -2103,6 +2103,11 @@ SolveJob::~SolveJob()
         }
         std::set<const AbstractTerm*>::const_iterator itV, itVEnd = visitedTerms.end();
         for( itV = visitedTerms.begin(); itV != itVEnd; ++itV ) {
+            // A query's goals have their places recorded; a term allocated
+            // later at the same address must not inherit one.
+            if( m_spWorld ) {
+                m_spWorld->forgetTermDebugInfo( *itV );
+            }
             delete *itV;
         }
         delete pGoal;

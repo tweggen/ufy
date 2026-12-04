@@ -1108,6 +1108,25 @@ Three harnesses, all in the repo's established golden style
 > and each has a case now. With one more, all 35 that still apply are
 > caught.
 
+> **2026-12-04 — a place left behind by a freed term (found by E11's CI).**
+> One Windows run of PR #25 failed G6.2's engine case: stepped, the trace
+> of a `foreach` showed `cut` steps the plain run did not. The cause was
+> G6 step 1's, not E11's. The world records where a goal was written by
+> the term's address, and the trace takes a recorded place to mean "the
+> program wrote this goal" -- but a term freed left its entry behind, and
+> a term the allocator later put at that address inherited it: on
+> Windows, now and then, a `cut` the desugaring made, at the address of a
+> scratch `print` the parser had freed. The parser's own comment called
+> such a key "harmless"; it stopped being so when G6 began reading it.
+> `World::forgetTermDebugInfo()` now drops the entry as the term goes:
+> for the scratch trees of `if`, `foreach` and `for` bodies, the wrapper
+> nodes of `findall`, `concat` and `strlen`, a range's literal bounds,
+> and a finished query's goal (`~SolveJob`). glibc never lined the
+> addresses up, so the test, in `unify-engine-trace`, counts the entries
+> rather than waiting for a collision -- a query leaves none behind, and
+> an `if` body only its clones' -- and fails with either half of the fix
+> taken out.
+
 ## G7 — Remote
 
 *The proof that requirement (c) was met rather than intended.*

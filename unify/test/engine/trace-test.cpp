@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -589,6 +590,44 @@ int main()
         UT_CHECK_EQ( g.finished, 1 );
         UT_CHECK( !g.rt.getEngine()->resumeJob( spJob ) );
         UT_CHECK( !g.rt.getEngine()->resumeJob( boost::shared_ptr<Job>() ) );
+    } );
+
+    registry.add( "a term freed takes its recorded place with it", []() {
+        /*
+         * Places are recorded by the term's address, and G6's trace reads
+         * a recorded place as "the program wrote this goal". An entry left
+         * behind by a freed term was inherited by whatever the allocator
+         * put there next -- on Windows, now and then, a `cut` the `foreach`
+         * desugaring made, which then showed in the trace. glibc's reuse
+         * never happened to line them up, so this counts the entries
+         * rather than waiting for a collision.
+         */
+        Fixture f;
+        f.load( kDesugar );
+        vault::unify::World& world = *f.rt.getWorld();
+        const size_t kept = world.termDebugInfoCount();
+
+        // A query's goal is freed with its job, and its places with it.
+        f.load( "query { n( $x ); print( $x ); }" );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept );
+
+        // The scratch tree of an `if` body is freed once it is cloned into
+        // the clause it becomes: the clones keep their places, and the
+        // scratch nodes' go with them. Three places are what this
+        // definition keeps; with the scratch nodes' left behind, it was
+        // more.
+        f.load( "w( $a ) {\n    if( $a == 1 ) { print( 1 ); }\n}\n" );
+        UT_CHECK_EQ( f.errors, 0 );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept + 3 );
+
+        // And the World's own: an entry forgotten is gone.
+        vault::unify::ConsTerm* pTerm = new vault::unify::ConsTerm( "t" );
+        world.setTermDebugInfo( pTerm, new vault::unify::TermDebugInfo( pTerm, NULL, 1 ) );
+        UT_CHECK( world.getTermDebugInfo( pTerm ) != NULL );
+        world.forgetTermDebugInfo( pTerm );
+        UT_CHECK( world.getTermDebugInfo( pTerm ) == NULL );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept + 3 );
+        delete pTerm;
     } );
 
     // -- engine item E11: solutions told as they are found -------------------
