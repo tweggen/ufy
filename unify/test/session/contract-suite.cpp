@@ -1060,7 +1060,10 @@ void registerContractSuite( Registry& registry,
             /*
              * Two facts: CALL, EXIT, REDO, EXIT, FAIL. Two steps of credit
              * deliver exactly two, and the query, stopped where its credit
-             * ran out, has not finished: no solution, no terminal status.
+             * ran out, has not finished: no terminal status. With real
+             * demand (E11) a solution is sent when it is found, and the
+             * first was found at that EXIT; buffered, none is sent before
+             * the end.
              */
             d.scriptCountingGoal( "traced.", 2 );
             us::QueryOptions opt;
@@ -1074,7 +1077,8 @@ void registerContractSuite( Registry& registry,
             std::vector<us::TraceEvent> steps = rec.allFor<us::TraceEvent>( q );
             UT_CHECK_EQ( rec.count<us::TraceEvent>(), steps.size() );
             UT_CHECK_EQ( steps.size(), std::size_t( 2 ) );
-            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), std::size_t( 0 ) );
+            const std::size_t early = caps.realDemand ? 1 : 0;
+            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), early );
             for ( const us::QueryStatus& st : rec.allFor<us::QueryStatus>( q ) ) {
                 UT_CHECK_MSG( st.state == us::QueryStatus::State::Running,
                               "a traced query ended before its trace was read" );
@@ -1104,7 +1108,7 @@ void registerContractSuite( Registry& registry,
                 UT_CHECK_MSG( steps[ 2 ].kind == us::TraceEvent::Kind::Fail,
                               "the last REDO finds nothing: FAIL" );
             }
-            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), std::size_t( 2 ) );
+            UT_CHECK_EQ( rec.allFor<us::Solution>( q ).size(), 2 - early );
             const std::vector<us::QueryStatus> statuses = rec.allFor<us::QueryStatus>( q );
             UT_CHECK_MSG( !statuses.empty()
                           && statuses.back().state == us::QueryStatus::State::Exhausted,
@@ -1117,14 +1121,18 @@ void registerContractSuite( Registry& registry,
             UT_CHECK_EQ( rec.count<us::Failed>(), std::size_t( 1 ) );
             UT_CHECK_EQ( rec.count<us::TraceEvent>(), std::size_t( 0 ) );
 
-            // Not even when its trace is read and its answers not asked for.
+            // Not even when its trace is read and its answers not asked for:
+            // buffered, it runs to its end; with real demand (E11) it stops
+            // at the first answer nobody asked for -- after CALL and EXIT --
+            // waiting for a demand, not in the debugger.
             d.scriptCountingGoal( "read.", 2 );
             us::QueryOptions readOpt;
             readOpt.trace = true;
             readOpt.initialTraceDemand = 1000;
             const us::QueryId read = d.session->solve( "read.", readOpt );
             d.settle();
-            UT_CHECK_EQ( rec.allFor<us::TraceEvent>( read ).size(), std::size_t( 5 ) );
+            UT_CHECK_EQ( rec.allFor<us::TraceEvent>( read ).size(),
+                         std::size_t( caps.realDemand ? 2 : 5 ) );
             rec.clear();
             d.session->debug( us::StackAt{ read } );
             d.settle();

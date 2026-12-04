@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -94,6 +95,45 @@ struct Recorder : public vault::unify::TraceHook {
     }
 };
 
+/**
+ * Engine item E11: records each solution a job tells -- its index and the
+ * solution read out with getGroundedSolutions() then and there -- and
+ * pauses after those `pauseAfter` says.
+ */
+struct Answers : public vault::unify::SolutionHook {
+    std::mutex                   mutex;
+    std::vector<std::string>     lines;   //!< `0 $x=1`, `1 $x=2`
+    std::function<bool (std::size_t)> pauseAfter;
+    bool                         pastEndEmpty = true;
+
+    bool onSolution( SolveJob& job, std::size_t index ) override
+    {
+        std::string line = std::to_string( index );
+        SolveJob::GroundedSolutions one = job.getGroundedSolutions( index );
+        if( one.size() == 1 ) {
+            for( const auto& b : one.at( 0 ) ) {
+                line += " " + b.first + "=" + b.second->toString();
+            }
+        } else {
+            line += " (" + std::to_string( one.size() ) + " read)";
+        }
+        std::lock_guard<std::mutex> lock( mutex );
+        pastEndEmpty = pastEndEmpty && job.getGroundedSolutions( index + 100 ).empty();
+        lines.push_back( line );
+        return pauseAfter && pauseAfter( index );
+    }
+
+    std::string taken()
+    {
+        std::lock_guard<std::mutex> lock( mutex );
+        std::string text;
+        for( size_t i = 0; i < lines.size(); ++i ) {
+            text += lines[i] + "\n";
+        }
+        return text;
+    }
+};
+
 struct Fixture {
     vault::unify::RuntimeContext rt;
     vault::unify::FileDebugInfo* pInfo;
@@ -101,6 +141,7 @@ struct Fixture {
     std::mutex                       mutex;
     boost::shared_ptr<Recorder>      recorder;   //!< the last traced load's
     bool                             traceNext;  //!< trace the queries parsed now
+    boost::shared_ptr<Answers>       answers;    //!< told solutions, when set
     std::vector<boost::shared_ptr<Job> > paused;  //!< as onPaused gave them
     std::vector<std::string>         rows;       //!< solutions, as finished
     int                              finished;
@@ -114,6 +155,11 @@ struct Fixture {
         rt.setQueryPreparer( [this]( SolveJob& job ) {
             if( traceNext ) {
                 job.setTraceHook( recorder );
+            }
+            if( answers ) {
+                job.setSolutionHook( answers );
+            }
+            if( traceNext || answers ) {
                 job.onPaused( [this]( boost::shared_ptr<Job> spJob ) {
                     std::lock_guard<std::mutex> lock( mutex );
                     paused.push_back( spJob );
@@ -544,6 +590,84 @@ int main()
         UT_CHECK_EQ( g.finished, 1 );
         UT_CHECK( !g.rt.getEngine()->resumeJob( spJob ) );
         UT_CHECK( !g.rt.getEngine()->resumeJob( boost::shared_ptr<Job>() ) );
+    } );
+
+    registry.add( "a term freed takes its recorded place with it", []() {
+        /*
+         * Places are recorded by the term's address, and G6's trace reads
+         * a recorded place as "the program wrote this goal". An entry left
+         * behind by a freed term was inherited by whatever the allocator
+         * put there next -- on Windows, now and then, a `cut` the `foreach`
+         * desugaring made, which then showed in the trace. glibc's reuse
+         * never happened to line them up, so this counts the entries
+         * rather than waiting for a collision.
+         */
+        Fixture f;
+        f.load( kDesugar );
+        vault::unify::World& world = *f.rt.getWorld();
+        const size_t kept = world.termDebugInfoCount();
+
+        // A query's goal is freed with its job, and its places with it.
+        f.load( "query { n( $x ); print( $x ); }" );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept );
+
+        // The scratch tree of an `if` body is freed once it is cloned into
+        // the clause it becomes: the clones keep their places, and the
+        // scratch nodes' go with them. Three places are what this
+        // definition keeps; with the scratch nodes' left behind, it was
+        // more.
+        f.load( "w( $a ) {\n    if( $a == 1 ) { print( 1 ); }\n}\n" );
+        UT_CHECK_EQ( f.errors, 0 );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept + 3 );
+
+        // And the World's own: an entry forgotten is gone.
+        vault::unify::ConsTerm* pTerm = new vault::unify::ConsTerm( "t" );
+        world.setTermDebugInfo( pTerm, new vault::unify::TermDebugInfo( pTerm, NULL, 1 ) );
+        UT_CHECK( world.getTermDebugInfo( pTerm ) != NULL );
+        world.forgetTermDebugInfo( pTerm );
+        UT_CHECK( world.getTermDebugInfo( pTerm ) == NULL );
+        UT_CHECK_EQ( world.termDebugInfoCount(), kept + 3 );
+        delete pTerm;
+    } );
+
+    // -- engine item E11: solutions told as they are found -------------------
+
+    registry.add( "E11 a solution hook is told each solution as it is found, and can read it", []() {
+        Fixture f;
+        f.load( kTwo );
+        f.answers.reset( new Answers );
+        f.load( "query { p( $x ); }" );
+        f.load( "query { $y = 7; }" );
+        f.load( "query { p( 3 ); }" );
+        UT_CHECK_EQ( f.answers->taken(), std::string( "0 $x=1\n1 $x=2\n0 $y=7\n" ) );
+        UT_CHECK( f.answers->pastEndEmpty );
+        UT_CHECK_EQ( f.finished, 3 );
+        UT_CHECK_EQ( f.pausedCount(), (size_t) 0 );
+        // And they are all still there at the end, as they always were.
+        UT_CHECK_EQ( f.solutions().size(), (size_t) 3 );
+    } );
+
+    registry.add( "E11 a job paused after a solution goes on when resumed, and ends after its last", []() {
+        Fixture f;
+        f.load( kTwo );
+        f.answers.reset( new Answers );
+        f.answers->pauseAfter = []( std::size_t ) { return true; };
+        f.load( "query { q( $x ); }" );
+        UT_CHECK_EQ( f.answers->taken(), std::string( "0 $x=1\n" ) );
+        UT_CHECK_EQ( f.pausedCount(), (size_t) 1 );
+        UT_CHECK_EQ( f.finished, 0 );
+
+        UT_CHECK( f.resume() );
+        UT_CHECK_EQ( f.answers->taken(), std::string( "0 $x=1\n1 $x=2\n" ) );
+        UT_CHECK_EQ( f.pausedCount(), (size_t) 1 );
+        UT_CHECK_EQ( f.finished, 0 );
+
+        // Paused after its last, it finds no other when it goes on.
+        UT_CHECK( f.resume() );
+        UT_CHECK_EQ( f.answers->taken(), std::string( "0 $x=1\n1 $x=2\n" ) );
+        UT_CHECK_EQ( f.pausedCount(), (size_t) 0 );
+        UT_CHECK_EQ( f.finished, 1 );
+        UT_CHECK_EQ( f.solutions().size(), (size_t) 2 );
     } );
 
     return registry.run( "lens gate G6, step 1: trace and pause" ) == 0 ? 0 : 1;

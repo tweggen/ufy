@@ -296,3 +296,23 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-session-debug COMMAND unify-engine-session-debug)
 set_tests_properties(unify-engine-session-debug PROPERTIES TIMEOUT 300)
+
+# Engine item E11 -- real demand over a real core: an endless generator
+# answered as asked, the engine one answer ahead at most, and a query
+# waiting to be asked ended by cancel, release, load or close.
+add_executable(unify-engine-session-demand
+    "${CMAKE_CURRENT_SOURCE_DIR}/session-demand-test.cpp"
+)
+set_target_properties(unify-engine-session-demand PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-engine-session-demand PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-engine-session-demand PRIVATE vault-unify-core)
+if(NOT MSVC)
+    target_compile_options(unify-engine-session-demand PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-engine-session-demand COMMAND unify-engine-session-demand)
+set_tests_properties(unify-engine-session-demand PROPERTIES TIMEOUT 300)

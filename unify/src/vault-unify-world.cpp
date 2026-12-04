@@ -182,6 +182,38 @@ void World::setTermDebugInfo( const AbstractTerm* pTerm, TermDebugInfo* pTermDeb
 }
 
 
+void World::forgetTermDebugInfo( const AbstractTerm* pTerm )
+{
+    if( Staging* pStaging = staging() ) {
+        std::map<const AbstractTerm*, TermDebugInfo*>::iterator itStaged
+            = pStaging->debugInfos.find( pTerm );
+        if( itStaged != pStaging->debugInfos.end() ) {
+            Guard g( m_mutexDebugInfos );
+            if( itStaged->second ) {
+                m_lsRetiredDebugInfos.push_back( itStaged->second );
+            }
+            pStaging->debugInfos.erase( itStaged );
+        }
+    }
+
+    Guard g( m_mutexDebugInfos );
+    TermDebugMap::iterator it = m_mapDebugInfos.find( pTerm );
+    if( it != m_mapDebugInfos.end() ) {
+        if( it->second ) {
+            m_lsRetiredDebugInfos.push_back( it->second );
+        }
+        m_mapDebugInfos.erase( it );
+    }
+}
+
+
+size_t World::termDebugInfoCount()
+{
+    Guard g( m_mutexDebugInfos );
+    return m_mapDebugInfos.size();
+}
+
+
 TermDebugInfo* World::getTermDebugInfo( const AbstractTerm* pTerm )
 {
     // Engine item E14. The reader needs the lock as much as the writer:

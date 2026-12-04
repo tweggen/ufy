@@ -134,6 +134,7 @@ void collectVarTermsOrdered(
  * deleting them here would leave the call site holding a dangling pointer.
  */
 void deleteScratchTermTree(
+        const vault::unify::WorldPtr& spWorld,
         const vault::unify::AbstractTerm* pTerm,
         std::set<const vault::unify::AbstractTerm*>& out_visited )
 {
@@ -154,12 +155,17 @@ void deleteScratchTermTree(
                 const vault::unify::AbstractTerm* pChildTerm =
                     dynamic_cast<const vault::unify::AbstractTerm*>( pChildTraversable );
                 if( pChildTerm ) {
-                    deleteScratchTermTree( pChildTerm, out_visited );
+                    deleteScratchTermTree( spWorld, pChildTerm, out_visited );
                 }
             }
             pIt->next();
         }
         delete pIt;
+    }
+    // The user's goals in a scratch body have their places recorded, and
+    // their clones carry them on; the originals' entries must go with them.
+    if( spWorld ) {
+        spWorld->forgetTermDebugInfo( pTerm );
     }
     delete pTerm;
 }
@@ -526,14 +532,14 @@ public:
                      * pTmpl/pSubgoal. Mirrors deleteScratchTermTree()'s
                      * established pattern (this file, the `if` desugaring
                      * above) of discarding an orphaned structural scratch
-                     * node: its TermDebugInfo map entry, if any, is left as
-                     * a harmless dangling key -- World::~World()'s cleanup
-                     * sweep only ever dereferences the map's VALUES, never
-                     * compares through a stale key beyond ordinary pointer
-                     * ordering (ConsTermInput's factory above registers a
-                     * TermDebugInfo for every ConsTerm it builds, including
-                     * this now-discarded wrapper).
+                     * node. ConsTermInput's factory above registered a
+                     * TermDebugInfo for it, as for every ConsTerm it
+                     * builds, and that entry goes with it: a stale key is
+                     * not harmless since lens gate G6, whose trace reads an
+                     * entry as "the program wrote this goal", and a term
+                     * allocated later at this address would inherit it.
                      */
+                    spWorld->forgetTermDebugInfo( pFindallCons );
                     delete pFindallCons;
                 } else {
                     /*
@@ -621,6 +627,7 @@ public:
                         // directly above (inside the new ArrayTerm). Same
                         // trivial-destructor, no-double-free reasoning as
                         // findall's own `delete pFindallCons` above.
+                        spWorld->forgetTermDebugInfo( pConcatCons );
                         delete pConcatCons;
                     } else if( pStrlenCons ) {
                         atomName = "__builtin_strlen";
@@ -631,6 +638,7 @@ public:
                         if( pTermDebugInfo ) {
                             spWorld->setTermDebugInfo( out_pAbstractTerm, pTermDebugInfo );
                         }
+                        spWorld->forgetTermDebugInfo( pStrlenCons );
                         delete pStrlenCons;
                     } else {
                         atomName = "unify";
@@ -846,7 +854,7 @@ public:
             std::set<const vault::unify::AbstractTerm*> visited;
             std::vector<const vault::unify::AbstractTerm*>::const_iterator it, itEnd = auxRuleRoots.end();
             for( it = auxRuleRoots.begin(); it != itEnd; ++it ) {
-                deleteScratchTermTree( *it, visited );
+                deleteScratchTermTree( m_clauseContext.m_context.getWorld(), *it, visited );
             }
         }
 
@@ -923,6 +931,8 @@ public:
             && parseRangeLiteralInt64( pRhsCons->getName().value(), b );
 
         if( lhsLiteral && rhsLiteral ) {
+            m_clauseContext.m_context.getWorld()->forgetTermDebugInfo( lhs );
+            m_clauseContext.m_context.getWorld()->forgetTermDebugInfo( rhs );
             delete lhs;
             delete rhs;
 
@@ -1379,7 +1389,7 @@ public:
             std::set<const vault::unify::AbstractTerm*> visited;
             std::list<vault::unify::AbstractTerm*>::const_iterator it, itEnd = lsBodyTerms.end();
             for( it = lsBodyTerms.begin(); it != itEnd; ++it ) {
-                deleteScratchTermTree( *it, visited );
+                deleteScratchTermTree( m_clauseContext.m_context.getWorld(), *it, visited );
             }
         }
 
@@ -1743,13 +1753,13 @@ public:
             std::set<const vault::unify::AbstractTerm*> visited;
             std::vector<const vault::unify::AbstractTerm*>::const_iterator it, itEnd = auxRuleRoots.end();
             for( it = auxRuleRoots.begin(); it != itEnd; ++it ) {
-                deleteScratchTermTree( *it, visited );
+                deleteScratchTermTree( m_clauseContext.m_context.getWorld(), *it, visited );
             }
             std::list<vault::unify::AbstractTerm*>::const_iterator it2, it2End;
             for( it2 = lsStepPreGoals.begin(), it2End = lsStepPreGoals.end(); it2 != it2End; ++it2 ) {
-                deleteScratchTermTree( *it2, visited );
+                deleteScratchTermTree( m_clauseContext.m_context.getWorld(), *it2, visited );
             }
-            deleteScratchTermTree( pStepValueTerm, visited );
+            deleteScratchTermTree( m_clauseContext.m_context.getWorld(), pStepValueTerm, visited );
         }
 
         // h. Call site: __for__N( origFreeVars... ) -- freeVars[0] is

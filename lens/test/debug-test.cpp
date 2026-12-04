@@ -436,6 +436,54 @@ int main()
         UT_CHECK_EQ( countKind( model.takeRequests(), "debug" ), std::size_t( 0 ) );
     } );
 
+    registry.add( "E11 a query stopped for its answers waits for them, not for its trace to be read", []() {
+        Model model = makeModel();
+        model.setCapabilities( caps( true ) );
+        model.beginQuery( 7, 2 );
+        us::QueryStatus running;
+        running.state = us::QueryStatus::State::Running;
+        const DebugState& d = model.debugger();
+
+        /* Its two steps of credit spent, and then stopped for its answers:
+         * it waits for those, and Down past the end of the trace knows it. */
+        model.foldSession( queryEvent( 7, step( us::TraceEvent::Kind::Call, 0, "p",
+                                                vCons( "p", { vVar( "$x" ) } ) ) ) );
+        model.foldSession( queryEvent( 7, step( us::TraceEvent::Kind::Exit, 0, "p",
+                                                vCons( "p", { vInt( 1 ) } ) ) ) );
+        UT_CHECK( traceWaiting( d ) );
+        model.foldSession( queryEvent( 7, running ) );
+        UT_CHECK( d.waitingAnswers );
+        UT_CHECK( !traceWaiting( d ) );
+        UT_CHECK( model.sessionStatus().find( "waiting to be read" ) == std::string::npos );
+        focusPanel( model, PanelKind::Trace );
+        keys( model, "End" );
+        keys( model, "Down" );
+        UT_CHECK_EQ( countKind( model.takeRequests(), "demand-trace" ), std::size_t( 0 ) );
+
+        /* While it waits, a halt from another query is let go on. */
+        model.foldSession( queryEvent( 9, haltAtP() ) );
+        UT_CHECK_EQ( countKind( model.takeRequests(), "debug" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( model.debugger().query, us::QueryId( 7 ) );
+
+        /* An answer arriving says it goes on; so does a step. */
+        us::Solution answer;
+        model.foldSession( queryEvent( 7, answer ) );
+        UT_CHECK( !d.waitingAnswers );
+        model.foldSession( queryEvent( 7, running ) );
+        UT_CHECK( d.waitingAnswers );
+        model.foldSession( queryEvent( 7, step( us::TraceEvent::Kind::Redo, 0, "p",
+                                                vCons( "p", { vVar( "$x" ) } ) ) ) );
+        UT_CHECK( !d.waitingAnswers );
+
+        /* And its end ends the wait. */
+        model.foldSession( queryEvent( 7, running ) );
+        us::QueryStatus done;
+        done.state = us::QueryStatus::State::Exhausted;
+        model.foldSession( queryEvent( 7, done ) );
+        UT_CHECK( !d.waitingAnswers );
+        UT_CHECK( d.finished );
+    } );
+
     registry.add( "a halt does not throw away an edit in Source", []() {
         Model model = makeModel();
         model.setCapabilities( caps( true ) );
@@ -674,6 +722,108 @@ int main()
         UT_CHECK( rig.model().debugger().query != first );
         UT_CHECK( !rig.model().debugger().halted );
         UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 1 ) );
+    } );
+
+    // -- E11: real demand, as lens shows it --------------------------------------
+
+    registry.add( "E11 an endless generator answers a batch and waits, and the next line lets it go", []() {
+        Rig rig( "run" );
+        rig.bridge().session().define(
+            "nat( 0 );\nnat( $n ) { nat( $m ); $n = $m + 1; }\n",
+            us::Origin(), us::OverwritePolicy::Append );
+        rig.settle();
+
+        rig.submit( "nat( $n )" );
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 20 ) );
+        UT_CHECK( rig.model().results().more );
+        UT_CHECK( rig.model().sessionStatus().find( "waiting \xc2\xb7 20 so far \xc2\xb7 demand" )
+                  != std::string::npos );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 1 ) );
+
+        rig.press( "M-x" );
+        rig.type( "query.more" );
+        rig.press( "Enter" );
+        rig.settle();
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 40 ) );
+        UT_CHECK( rig.model().sessionStatus().find( "waiting \xc2\xb7 40 so far" )
+                  != std::string::npos );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 1 ) );
+
+        /* The panels move on, and the core lets the old query go. (Not
+         * to `nat( 3 )`: after its one answer it searches for ever and
+         * finds none, and a goal that finds nothing cannot be stopped --
+         * E8, still to do.) */
+        rig.submit( "s( $z )" );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 0 ) );
+        UT_CHECK( rig.model().sessionStatus().find( "idle" ) != std::string::npos );
+    } );
+
+    registry.add( "E11 C-c stops a query waiting to be asked, for real", []() {
+        Rig rig( "run" );
+        rig.bridge().session().define(
+            "nat( 0 );\nnat( $n ) { nat( $m ); $n = $m + 1; }\n",
+            us::Origin(), us::OverwritePolicy::Append );
+        rig.settle();
+        rig.submit( "nat( $n )" );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 1 ) );
+        rig.press( "C-c" );
+        rig.settle();
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 0 ) );
+        UT_CHECK( !rig.model().results().more );
+        UT_CHECK( rig.model().sessionStatus().find( "idle" ) != std::string::npos );
+    } );
+
+    registry.add( "E11 a traced query stopped for its answers says so, and Down does not pretend", []() {
+        Rig rig( "debug" );
+        std::string facts;
+        for ( int i = 1; i <= 30; ++i ) {
+            facts += "f( " + std::to_string( i ) + " );\n";
+        }
+        rig.bridge().session().define( facts, us::Origin(), us::OverwritePolicy::Append );
+        rig.settle();
+
+        /* Two steps an answer: the 21st, not asked for, is found within the
+         * first batch of steps, and stops the query with credit to spare. */
+        rig.type( "f( $x )" );
+        rig.press( "F9" );
+        const DebugState& d = rig.model().debugger();
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 20 ) );
+        UT_CHECK( d.waitingAnswers );
+        UT_CHECK( d.credit > 0 );
+        UT_CHECK( !traceWaiting( d ) );
+        UT_CHECK( !d.finished );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 1 ) );
+        UT_CHECK( rowsOf( rig.model(), TraceRow::Kind::Note )
+                      .find( "waiting for its answers to be asked for" ) != std::string::npos );
+        UT_CHECK( rowsOf( rig.model(), TraceRow::Kind::Note )
+                      .find( "M-x query.more for its next answers" ) != std::string::npos );
+
+        rig.focus( PanelKind::Trace );
+        rig.press( "End" );
+        rig.press( "Down" );
+        UT_CHECK_EQ( rig.asked( "demand-trace" ), std::size_t( 0 ) );
+        UT_CHECK( rig.model().message().find( "waits for its answers" ) != std::string::npos );
+
+        /* Asked for its answers, it goes on -- and its trace with it. */
+        const std::size_t before = d.steps.size();
+        rig.press( "M-x" );
+        rig.type( "query.more" );
+        rig.press( "Enter" );
+        rig.settle();
+        UT_CHECK( !d.waitingAnswers );
+        UT_CHECK_EQ( d.steps.size(), std::size_t( kTraceBatch ) );
+        UT_CHECK( d.steps.size() > before );
+        /* ... until the steps asked for are spent, a few answers on. */
+        UT_CHECK( traceWaiting( d ) );
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 25 ) );
+
+        rig.press( "End" );
+        rig.press( "Down" );
+        rig.settle();
+        UT_CHECK_EQ( rig.asked( "demand-trace" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 30 ) );
+        UT_CHECK( d.finished );
+        UT_CHECK_EQ( stoppedJobs( rig ), std::size_t( 0 ) );
     } );
 
     // -- H ------------------------------------------------------------------------

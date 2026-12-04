@@ -2425,6 +2425,21 @@ public:
     TermDebugInfo* getTermDebugInfo( const AbstractTerm* );
 
     /**
+     * The term is about to be freed: drop its entry, so a term allocated
+     * later at the same address does not inherit it. The map is keyed by
+     * address, and lens gate G6's trace reads an entry's presence as
+     * "the program wrote this goal" -- a stale one made a desugared `cut`
+     * show up in a trace whenever the allocator handed it a freed goal's
+     * address. The value may be shared with other keys, so it is retired
+     * to ~World()'s sweep rather than deleted.
+     */
+    void forgetTermDebugInfo( const AbstractTerm* );
+
+    /** How many terms have a place recorded. A HARNESS hook: it lets a
+     *  test see that a freed term's entry went with it. */
+    size_t termDebugInfoCount();
+
+    /**
      * ROADMAP Phase 2 ("File imports / include", SPEC.md section 15):
      * registers exclusive ownership of a `FileDebugInfo` created for a
      * "current file" that `RuntimeContext::parseExecuteSegment()` is about

@@ -16,7 +16,7 @@ caveat, because it still governs the parts nobody has reached yet.
 
 **Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
 2026-12-04; see items 2 and 3 below). G3 is done but for G3.7; G7–G9
-are untouched.**
+are untouched. Engine item E11, real demand, is done (item 4).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -27,12 +27,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 40/40
+ctest --test-dir build/unify --output-on-failure        # 41/41
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 93/93 -- see below
+ctest --test-dir build/lens --output-on-failure         # 95/95 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -127,10 +127,21 @@ Bindings now cross the boundary as trees rather than as strings.
    hint line only while a query is halted; Source marks the halted goal's
    line, for which `SourceText` gained `clauses`; the debug layout has a
    Transcript; help topic `debugging`). xdebug's own engine-wide halt is
-   left alone. The maintainer closed G6 on 2026-12-04. Next, as decided:
-   engine item E11, on the same pause.
+   left alone. The maintainer closed G6 on 2026-12-04.
 
-Everything else — G7–G9, engine items E11, E15 — is
+4. **E11, real demand** -- done 2026-12-04, as decided, on G6's pause.
+   A `SolveJob` tells each solution to a `SolutionHook` as it finds it,
+   and may be paused right after it; `LocalSession` sends a solution if
+   it is owed and stops the job at the first that is not. The core is
+   at most one solution ahead of what was asked for, `describe()` says
+   `realDemand`, and lens's status line says `demand`, and `waiting` for
+   a query stopped until asked. An endless generator answers twenty and
+   waits, where before it never answered. `cancel`, `release` and `load`
+   free a job waiting for a demand. E8 is what is left of honest cancel:
+   a goal that runs on without finding a solution still cannot be
+   stopped.
+
+Everything else — G7–G9, engine item E15 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
 staged parse needed no new parse target, only a thread-local staging that
@@ -138,6 +149,13 @@ the World's few writing methods record into (`unify/ROADMAP.md`, E9 and
 E12).
 
 ### Loose ends, none of them blocking
+
+- **`unify-engine-insert` leaks 72 bytes under LeakSanitizer**
+  (2026-12-04, found while checking E11; on `main` too). Three
+  `TermDebugInfo`s from the case that parses into a second world while
+  the first is staging. CI does not see it: its ctest step runs with
+  `detect_leaks=0`, and only the sample and conformance programs are
+  leak-gated.
 
 - **Quitting lens with unsaved changes keeps the journal** (2026-12-01).
   C-x C-c does not ask, so the next start offers to recover what the
@@ -229,15 +247,15 @@ the last three was added *after* a bug got past the ones before it.
 | --- | --- |
 | `unify-golden-*` (23) | The engine's stdout, byte for byte. **Must stay byte-identical** through everything below. |
 | `unify-session-*` (3) | The boundary: compile isolation, header hygiene, and the contract suite over three subjects. |
-| `unify-engine-*` (14) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
+| `unify-engine-*` (15) | Engine items asserted *at* the engine, where they are implemented, so a regression names the engine rather than the adapter. |
 | `lens-layout`, `lens-modreg`, `lens-grid`, `lens-shell` (78 cases) | Model tests. Assert on the model, never on pixels. |
-| `lens-screen-*` (31) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
+| `lens-screen-*` (32) | Golden screens. Layout and degradation only — deliberately *not* the oracle for behaviour, so a cosmetic change does not re-record a dozen files. |
 | `lens-interaction` (10) | What happens *between* frames, including a seeded random walk. Written after a user reported that pressing Up after Down did nothing the first time — a bug no single-frame assertion can see. |
 | `lens-browser` (19) | Gate G3 on the model: the catalogue's grouping by provenance, its stubs and pages, `source` for exactly the selected key, refresh on `WorldChanged` with coalescing and no polling, and the filter's 50 ms frame budget over 5,000 keys (optimised builds only). |
 | `lens-inspect` (17) | Gate G5 on the model: the Solutions table and its one demand, the Inspector's tree, cut marks and `inspect` grafting, Diagnostics to Source, and their help. Hand-built session events, because the interesting truncations are easiest to state as the tree they are. |
 | `lens-session` (16) | A Model and a SessionBridge over a **real** LocalSession, driven the way `--script` drives them and asserted on the model. For claims about the pair that no engine-free test can make: 10,000 solutions, cancel, that every builtin `describe()` reports has a help topic, an 11-deep term opened to the bottom through `inspect`, that the core holds at most one retained query, that each definition refreshes the catalogue while walking it asks for nothing, and edit-and-F3 replacing a definition (or, broken, changing nothing). |
 | `lens-image` (36) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
-| `lens-debug` (18) | Gate G6 from lens's side: the Trace panel "unavailable" and a refused debug command (G6.3), a halt's goal stack (G6.1), F7/F8/F4 with Source marking the goal (G6.2), F9 reading a runaway trace a batch at a time and keeping a bounded number (G6.4), and the help topic. Hand-built events for what is easiest to state as events, a real LocalSession for the rest. |
+| `lens-debug` (22) | Gate G6 from lens's side: the Trace panel "unavailable" and a refused debug command (G6.3), a halt's goal stack (G6.1), F7/F8/F4 with Source marking the goal (G6.2), F9 reading a runaway trace a batch at a time and keeping a bounded number (G6.4), and the help topic. And E11 as lens shows it: an endless generator answering a batch and `waiting`, C-c and the next line letting it go, a traced query stopped for its answers rather than its steps. Hand-built events for what is easiest to state as events, a real LocalSession for the rest. |
 | `lens-pty-interaction` (6) | The real binary on a real pseudo-terminal. The only thing that exercises `src/term/`. Written after two bugs lived there unseen. POSIX only. Two cases drive `unify-run -i` too, for the shared history file; they skip without readline. One SIGKILLs lens mid-session and restarts it, for G4.13. |
 | `lens-history`, `lens-transcript-write` | The shipped binary and a file on disk: a file is not on the screen, so it cannot be a golden screen. |
 | `lens-help-extract` (6 fixtures) | That the build-time help extractor still REFUSES a document it cannot read. The same discipline as `lens-spec-runner`. |
@@ -297,7 +315,7 @@ the claims, in [ACCEPTANCE.md](ACCEPTANCE.md)'s dated notes and in
 [E7-STRUCTURED-VALUES.md](E7-STRUCTURED-VALUES.md)'s per-phase findings.
 
 **The caveat still applies to everything nobody has reached.** G3–G9 and
-engine items E9, E11, E12, E13 and E15 are still described by
+engine item E15 are still described by
 documents written from reading. Treat those claims the way the first
 handoff asked: as hypotheses with a `file:line`, not as facts.
 

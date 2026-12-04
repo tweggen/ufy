@@ -28,6 +28,8 @@ std::string stateLine( const DebugState& d )
            << renderValue( d.stop.goal );
     } else if( d.finished ) {
         os << "ended" << ( d.ended.empty() ? std::string() : ": " + d.ended );
+    } else if( d.waitingAnswers ) {
+        os << "waiting for its answers to be asked for";
     } else if( traceWaiting( d ) ) {
         os << "waiting to be read";
     } else {
@@ -149,6 +151,8 @@ std::vector<TraceRow> traceRows( const DebugState& d )
         os << "-- " << total << ( total == 1 ? " step" : " steps" );
         if( traceWaiting( d ) ) {
             os << " \xc2\xb7 Down past the end for more";
+        } else if( d.waitingAnswers ) {
+            os << " \xc2\xb7 M-x query.more for its next answers";
         } else if( d.halted ) {
             os << " \xc2\xb7 halted";
         } else if( !d.finished ) {

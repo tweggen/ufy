@@ -599,7 +599,21 @@ not be filed under Phase 4 tooling.
       whole definition. Smaller than the lens plan feared: the parse
       target needed no parameter, only the World's few writing methods a
       check for a staging begun on this thread.
-- [ ] **E11, E15** — not started. (E6, E9, E12 and E13 are above.) (E7 is above,
+- [x] **E11** — real demand: a solution per hook, not a buffer at the
+      end (2026-12-04, lens's plan). `SolveJob::setSolutionHook()` tells a
+      `SolutionHook` each solution as the search finds it, and the hook
+      may pause the job right after it (`Job::PAUSED`, the pause lens G6
+      added for the debugger); `Engine::resumeJob()` goes on.
+      `SolveJob::getGroundedSolutions( first )` reads out just the new
+      one, while the job runs. `LocalSession` sends a solution if it is
+      owed and stops the job at the first that is not, so it is never
+      more than one solution ahead of what was asked for; `cancel`,
+      `release` and `load` free a job waiting for a demand, and a running
+      one stops at its next solution. Phase 3's bounded slices were not
+      needed for it. They are still what E8 needs, for a goal that runs on
+      without finding a solution. Tested by
+      `unify-engine-session-demand`, an endless generator among it.
+- [ ] **E15** — not started. (E6, E9, E12 and E13 are above.) (E7 is above,
       with a plan.) E15's effect -- solutions retained until `release`,
       and `inspect` working against them -- is already in place through
       E7's grounded clones (lens G5.2 runs on it); whether anything is

@@ -36,5 +36,5 @@
 │-- halted at p( $x ) · F7 step · F8 over · F4 continue                                                                │
 │?-                                                                                                                    │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- gen 0 · halted · query 1 · buffered · cancel detaches only · local
+ gen 0 · halted · query 1 · demand · cancel detaches only · local
 F4 Continue  F7 Step  F8 Step over  F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

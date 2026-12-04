@@ -1210,11 +1210,19 @@ void Model::foldDebug( const us::Event& event )
     if( const us::QueryStatus* status = std::get_if<us::QueryStatus>( &event.body ) ) {
         const bool running = status->state == us::QueryStatus::State::Running
                           || status->state == us::QueryStatus::State::Blocked;
-        if( query != m_debug.query || running ) {
+        if( query != m_debug.query ) {
+            return;
+        }
+        if( running ) {
+            /* E11: the core says Running when it has stopped the query
+             * after an answer nobody asked for. Its trace goes on when
+             * its answers are asked for, and not before. */
+            m_debug.waitingAnswers = status->state == us::QueryStatus::State::Running;
             return;
         }
         m_debug.finished = true;
         m_debug.halted = false;
+        m_debug.waitingAnswers = false;
         m_debug.credit = 0;
         m_debug.ended = queryEnd( *status );
         m_debug.place = GoalPlace();
@@ -1224,7 +1232,13 @@ void Model::foldDebug( const us::Event& event )
 
     const us::TraceEvent* trace = std::get_if<us::TraceEvent>( &event.body );
     if( !trace ) {
+        if( query == m_debug.query && std::get_if<us::Solution>( &event.body ) ) {
+            m_debug.waitingAnswers = false;   /* asked for, and going on */
+        }
         return;
+    }
+    if( query == m_debug.query ) {
+        m_debug.waitingAnswers = false;
     }
 
     if( query != m_debug.query ) {
@@ -1232,7 +1246,8 @@ void Model::foldDebug( const us::Event& event )
             return;   /* the steps of a query not shown */
         }
         const bool busy = m_debug.query != us::kNoQuery && !m_debug.finished
-                       && ( m_debug.halted || traceWaiting( m_debug ) );
+                       && ( m_debug.halted || traceWaiting( m_debug )
+                            || m_debug.waitingAnswers );
         if( busy ) {
             /*
              * Another query halted -- one superseded while it ran, which
@@ -1891,16 +1906,19 @@ std::string Model::sessionStatus() const
     } else if( traceWaiting( m_debug ) ) {
         os << "tracing \xc2\xb7 waiting to be read";
     } else if( buffer && !buffer->transcript.finished ) {
-        os << "running \xc2\xb7 " << buffer->transcript.produced << " so far";
+        /* E11: a query whose answers have outrun what was asked for is
+         * stopped until asked, not running. */
+        os << ( m_results.more ? "waiting \xc2\xb7 " : "running \xc2\xb7 " )
+           << buffer->transcript.produced << " so far";
     } else {
         os << "idle";
     }
 
     /*
-     * G2.7: say "buffered" while engine item E11 is outstanding, rather than
+     * G2.7: say "buffered" for a core without real demand, rather than
      * implying flow control that does not exist. The core reports this
-     * itself through describe(), so the day E11 lands the status line stops
-     * saying it without anyone editing this line.
+     * itself through describe(); LocalSession has said `demand` since
+     * engine item E11 landed, and nobody edited this line for it.
      */
     os << " \xc2\xb7 " << ( m_caps.realDemand ? "demand" : "buffered" );
     if( !m_caps.realCancel ) {
@@ -3675,6 +3693,9 @@ std::vector<CommandRequest> demandTrace( Model& model )
             model.setMessage( "the trace has ended" );
         } else if( d.halted ) {
             model.setMessage( "halted \xc2\xb7 F7 steps, F4 continues" );
+        } else if( d.waitingAnswers ) {
+            model.setMessage( "the query waits for its answers to be asked for "
+                              "\xc2\xb7 M-x query.more" );
         } else {
             model.setMessage( "more steps are already on their way" );
         }
