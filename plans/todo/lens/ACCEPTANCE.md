@@ -18,7 +18,7 @@ by gates whose criteria are executable.
 > | **G7–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
-> E16** are done; **E15** is not. `ctest` is 41/41 on `build/unify` and
+> E15, E16** are done; **E8** is not. `ctest` is 41/41 on `build/unify` and
 > 95/95 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
