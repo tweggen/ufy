@@ -161,7 +161,16 @@ void World::setTermDebugInfo( const AbstractTerm* pTerm, TermDebugInfo* pTermDeb
     // and must never be held while taking the clause-db lock.
     // Engine item E12: a staged parse's debug info waits with its clauses.
     if( Staging* pStaging = staging() ) {
-        pStaging->debugInfos[pTerm] = pTermDebugInfo;
+        // A value replaced while staging is retired, as below. A variable
+        // met twice in a clause is one VarTerm given a value each time, so
+        // dropping the old value leaked one TermDebugInfo per repeat on
+        // every insert.
+        TermDebugInfo*& rSlot = pStaging->debugInfos[pTerm];
+        if( rSlot && rSlot != pTermDebugInfo ) {
+            Guard g( m_mutexDebugInfos );
+            m_lsRetiredDebugInfos.push_back( rSlot );
+        }
+        rSlot = pTermDebugInfo;
         return;
     }
 

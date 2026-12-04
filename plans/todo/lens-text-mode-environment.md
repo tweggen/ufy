@@ -184,7 +184,7 @@ mis-sized as adapter work (E10, E12). The corrected list:
 | E12 | **Staged parse and commit** — parse to a target other than `m_esRoot`, install on commit | `insert` atomicity. `parseExecuteSegment` is an interleaved parse-and-execute loop that appends clauses and *launches queries* mid-parse (`vault-unify-runtime-context.cpp:158-222`), and `ExecutionState::fork()` is documented dead code (`vault-unify.hpp:414,444`). **The first draft called this "implementable on the current engine"; it is not.** |
 | E13 | **Import suppression + origin-keyed once-registry** | Images must not re-follow imports on load, and the current registry keys on `boost::filesystem::canonical()` — uncomputable on a machine lacking the files, which is the case images exist for. |
 | E7 | **Structured solutions** | `SolveJob::SolutionMap` is `map<string,string>` (`vault-unify-solvejob.hpp:92`). **Already ROADMAP Phase 1, open.** Lens does not block on it — see §6. |
-| E15 | **Solution retention until release** | `inspect` expands a truncated term. Solution term trees are freed with the job today, so expansion requires retaining them past completion, released by the `release` request. |
+| E15 | **Solution retention until release** — **done 2026-12-04** | `inspect` expands a truncated term. Solution term trees are freed with the job today, so expansion requires retaining them past completion, released by the `release` request. *(Closed as already done: E7's grounded clones outlive the job, `LocalSession` keeps them until `release`, and the contract suite's G0.10 cases hold it. See `unify/ROADMAP.md`, E15.)* |
 
 ### 5.3 Deferred, with the front end told the truth meanwhile
 

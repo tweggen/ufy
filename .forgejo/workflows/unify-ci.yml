@@ -147,13 +147,15 @@ jobs:
         run: |
           cmake --build build/unify-asan --parallel
 
-      # Gates the job: memory errors (use-after-free, overflow, UB) must not
-      # happen. Leak detection is off here (ASAN_OPTIONS=detect_leaks=0) --
-      # the engine is known to leak (ROADMAP.md Phase 1) and that is tracked
-      # separately by the informational step below, not by this gate.
-      - name: Memory errors (must pass)
+      # Gates the job: memory errors (use-after-free, overflow, UB) and,
+      # since 2026-12-04, leaks must not happen anywhere in the suite. It ran
+      # with detect_leaks=0 while the engine still leaked (ROADMAP.md Phase
+      # 1); the last leak, one TermDebugInfo per repeated variable in an
+      # insert, is fixed, and the whole suite is leak-free.
+      - name: Memory errors and leaks (must pass)
         env:
-          ASAN_OPTIONS: detect_leaks=0
+          ASAN_OPTIONS: detect_leaks=1
+          LSAN_OPTIONS: report_objects=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           ctest --output-on-failure

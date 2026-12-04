@@ -300,8 +300,10 @@ int main()
         boost::weak_ptr<vault::unify::World> wpOld( f.rt.getWorld() );
         vault::unify::WorldPtr spOld = f.rt.getWorld();
 
-        // Queued, possibly running, and not waited for.
-        f.parse( "query { foreach ( $i : 1..2000 ) { $j = $i * 2; } assert( late( done ) ); }\n" );
+        // Queued, possibly running, and not waited for. 500 rounds, not
+        // more: a foreach costs more than linearly in its rounds, and 2000
+        // took 4-7 s here and over the 60 s wait under ASan.
+        f.parse( "query { foreach ( $i : 1..500 ) { $j = $i * 2; } assert( late( done ) ); }\n" );
         UT_CHECK_EQ( f.rt.resetWorld(), 0 );
         UT_CHECK( f.jobs.waitFor( f.queries ) );
 

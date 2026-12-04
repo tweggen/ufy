@@ -16,7 +16,8 @@ caveat, because it still governs the parts nobody has reached yet.
 
 **Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
 2026-12-04; see items 2 and 3 below). G3 is done but for G3.7; G7–G9
-are untouched. Engine item E11, real demand, is done (item 4).**
+are untouched. Engine item E11, real demand, is done (item 4), and E15
+is closed as already done (item 5).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -141,7 +142,18 @@ Bindings now cross the boundary as trees rather than as strings.
    a goal that runs on without finding a solution still cannot be
    stopped.
 
-Everything else — G7–G9, engine item E15 — is
+5. **A cleanup, before the next gate** -- the maintainer's choice,
+   2026-12-04. E15 is closed: what it asked for came with E7, and the
+   contract suite's G0.10 cases hold it (`unify/ROADMAP.md`, E15). The
+   insert leak is fixed -- a staged parse dropped a variable's earlier
+   `TermDebugInfo` when the variable came round again, one per repeat on
+   every `insert` -- and with it gone the whole engine suite is
+   leak-free, so CI's sanitize job now runs it with `detect_leaks=1`.
+   `unify-engine-world-reset` had a case that ran a 2000-round `foreach`;
+   that took 4–7 s, over a minute now and then under ASan, past the
+   test's 60 s wait, and it fails no more at 500 rounds.
+
+Everything else — G7–G9, engine item E8 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
 staged parse needed no new parse target, only a thread-local staging that
@@ -150,12 +162,18 @@ E12).
 
 ### Loose ends, none of them blocking
 
-- **`unify-engine-insert` leaks 72 bytes under LeakSanitizer**
-  (2026-12-04, found while checking E11; on `main` too). Three
-  `TermDebugInfo`s from the case that parses into a second world while
-  the first is staging. CI does not see it: its ctest step runs with
-  `detect_leaks=0`, and only the sample and conformance programs are
-  leak-gated.
+- **A `foreach` costs more than linearly in its rounds** (2026-12-04,
+  found by the world-reset flake). `foreach ( $i : 1..N ) { $j = $i * 2; }`
+  took about 0.1 s at N=200, 0.23 s at 500, 1–2.7 s at 1000 and 4–7 s at
+  2000, in a release build, in `UnifyContext::findVarBinding`. This is
+  the engine as it is, like G3.7's lookups, and the same answer applies:
+  do not optimise it for its own sake without asking.
+
+- **A released query still leaves about 0.8 KB resident**
+  (`unify-growth-bench`). About 0.2 KB of it is four retired
+  `TermDebugInfo`s per query, kept until the world is destroyed; the rest
+  is not yet accounted for. LeakSanitizer finds nothing. See
+  `unify/ROADMAP.md`, E15's note.
 
 - **Quitting lens with unsaved changes keeps the journal** (2026-12-01).
   C-x C-c does not ask, so the next start offers to recover what the
@@ -170,13 +188,6 @@ E12).
   both need a request the session API does not have yet. `insert` is `i`
   in the panel, the menu and `M-x`, not `F3`, which stays Redefine.
 
-- **E15 is listed as not started, but its effect is already in place.**
-  `LocalSession` reports `retention: true`, keeps every solution's value
-  (E7's clones outlive the job), and `inspect` works against it — which is
-  what G5.2 runs on. `unify/ROADMAP.md` and SESSION-API.md still describe
-  E15 as the item that makes this possible. Someone should decide whether
-  E15 is done, or whether it names something more (bounded retention,
-  say) and rewrite it to say what.
 - **The Source panel shows one line.** G5.3 sends it to a diagnostic's
   file, line and column, and all a `Diagnostic` carries is that one line;
   the panel says so. Whole definitions are G3's `source` request.
@@ -315,7 +326,7 @@ the claims, in [ACCEPTANCE.md](ACCEPTANCE.md)'s dated notes and in
 [E7-STRUCTURED-VALUES.md](E7-STRUCTURED-VALUES.md)'s per-phase findings.
 
 **The caveat still applies to everything nobody has reached.** G3–G9 and
-engine item E15 are still described by
+engine item E8 are still described by
 documents written from reading. Treat those claims the way the first
 handoff asked: as hypotheses with a `file:line`, not as facts.
 

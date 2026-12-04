@@ -613,17 +613,27 @@ not be filed under Phase 4 tooling.
       needed for it. They are still what E8 needs, for a goal that runs on
       without finding a solution. Tested by
       `unify-engine-session-demand`, an endless generator among it.
-- [ ] **E15** — not started. (E6, E9, E12 and E13 are above.) (E7 is above,
-      with a plan.) E15's effect -- solutions retained until `release`,
-      and `inspect` working against them -- is already in place through
-      E7's grounded clones (lens G5.2 runs on it); whether anything is
-      left of E15 is a decision still to take.
+- [x] **E15** — solutions retained until `release` (2026-12-04, closed
+      as already done). (E6, E9, E12 and E13 are above; E7 is above, with
+      a plan.) What E15 asked for came with E7: a solution's value is a
+      grounded clone that outlives the job, `LocalSession` keeps it until
+      `release` or `close` (`retention: true`), and `inspect` reads it.
+      Nothing was left to build. The contract suite's G0.10 cases hold it:
+      a retained query inspected, `inspect` after `release` answering
+      `Failed`, and many queries released leaving the retained count at
+      zero. Bounded retention -- a cap on what a session keeps for queries
+      never released -- was not part of E15 and nothing asks for it yet.
       *(2026-11-28, found by lens G3.7's bench: a query run and released
-      through `LocalSession` leaves about 0.3–0.5 KB resident that is never
-      given back, with no definition changed. Not the session's query map
-      -- erasing released entries was tried and changed nothing -- so it is
-      engine-side. `unify-growth-bench` prints the figure; it is a leak in a
-      long session today, independently of `load`.)*
+      through `LocalSession` leaves memory resident that is never given
+      back, with no definition changed; `unify-growth-bench` prints the
+      figure, 0.8 KB on 2026-12-04. It is not E15's -- the solutions ARE
+      freed -- and LeakSanitizer finds nothing, so it is held, not lost.
+      Part of it is known (2026-12-04): each query retires four
+      `TermDebugInfo`s, which `World` keeps on `m_lsRetiredDebugInfos`
+      until it is destroyed, about 0.2 KB. They are retired rather than
+      freed because one can be shared by several terms and a reader may
+      hold it; freeing them sooner needs a different ownership. The rest
+      is not yet accounted for.)*
 
 ---
 
