@@ -115,9 +115,9 @@ rather than a proxy-private trick (§5).
 | `listing` | browser | Catalogue *metadata* only. The browser shows thousands of keys and the source of none of them |
 | `source` | source panel | One definition's text is a rarer, larger payload than `listing`. Splitting them is the difference between a browser that opens instantly over a socket and one that does not. Since engine item E5 (2026-11-28) the text is what the user typed, per clause, and parses back. *(2026-12-03, lens G6 step 3: `clauses` says where each clause of the text was written -- its first line, which is the head's less the comment lines kept above it -- so a front end can mark the line a halted goal reports by file and line. One for the whole text would not do: a predicate's clauses need not be next to each other, nor in one file. A core that cannot say leaves it empty. Additive: no request changed.)* |
 | `solve` | queries | `QueryOptions` carries `initialDemand` (first screen in one round trip), the value `budget`, and `trace` |
-| `demand` | invariant 3 | Takes a `Stream` so solutions and trace steps share one back-pressure mechanism instead of needing two verbs |
-| `cancel` | partial failure | Best-effort in v1 — plan §6 |
-| `release` | **added in revision** | Demand-driven delivery means the core retains undelivered solutions and (for `inspect`) their term trees. Without an explicit release, a session leaks one retained query per query run. `close` releases all. Engine item **E15** |
+| `demand` | invariant 3 | Takes a `Stream` so solutions and trace steps share one back-pressure mechanism instead of needing two verbs. *(2026-12-04, E11: real for solutions too -- a query is never more than one solution ahead of what was asked for; §3.1.)* |
+| `cancel` | partial failure | Best-effort in v1 — plan §6. *(2026-12-04, E11: real for a query waiting for a demand, and a running one stops at its next solution; a goal that finds none still runs on.)* |
+| `release` | **added in revision** | Demand-driven delivery means the core retains undelivered solutions and (for `inspect`) their term trees. Without an explicit release, a session leaks one retained query per query run. `close` releases all. Engine item **E15**. *(2026-12-04, E11: a query released before it ended is ended too, without a status -- its job freed if it was waiting for a demand or stopped in the debugger.)* |
 | `inspect` | **added in revision** | Expands a `truncated` value node by path. Re-running the query to see a term is wrong: queries are nondeterministic and may have side effects. Needs the solution term trees retained past job completion — engine item **E15**, since `~SolveJob` frees them today |
 | `save`/`load`/`insert` | requirement (b) | Paths resolve **core-side** (§7) |
 | `journal` | G4.13, **added 2026-12-01** | Only the core sees every change, a query's asserts among them, so only the core can keep the world's journal ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §8). The front end says where, and what to do about a journal a session left there. The file, like an image, is on the core's filesystem (§7) |
@@ -178,6 +178,24 @@ right; the back-pressure is not yet real. This is the same class of
 half-truth as `cancel`, and it gets the same treatment: the status line
 says "buffered" rather than implying flow control, and G0.6 asserts the
 observable contract without claiming the producer was throttled.
+
+> **Landed (2026-12-04, engine item E11).** The demand is real now, and it
+> did not need bounded slices: the per-query pause G6 built does it. A
+> `SolveJob` tells each solution to a `SolutionHook` as it finds it, and
+> the hook may pause the job there, between two solutions. `LocalSession`
+> sends a solution at once if it is owed (`initialDemand` plus every
+> `demand` so far) and otherwise stops the job until a `demand`: so the
+> core is at most **one** solution ahead of what was asked for. That one
+> is what lets `Running` mean "there is more" -- a goal with exactly as
+> many solutions as were asked for still ends with `Exhausted` at once,
+> as it did when buffered. `describe()` reports `realDemand: true`, and
+> lens's status line says `demand`. An endless generator now answers what
+> it is asked and waits; before, it never answered at all, since its
+> solutions were held for an end it never reached. A query waiting for a
+> demand is stopped for real by `cancel`, `release` (quietly) and `load`
+> (`Aborted`, as for a query stopped in the debugger). One that is
+> running stops at its next solution -- which leaves E8 only the goal that
+> runs on without finding any.
 
 ## 4. Events
 

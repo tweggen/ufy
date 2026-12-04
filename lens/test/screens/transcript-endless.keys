@@ -1,0 +1,8 @@
+# E11: an endless generator answers the twenty asked for, and waits to be
+# asked for more -- "waiting", not "running", and the core says "demand".
+type nat( 0 );
+Enter
+type nat( $n ) { nat( $m ); $n = $m + 1; }
+Enter
+type nat( $n )
+Enter

@@ -191,7 +191,7 @@ mis-sized as adapter work (E10, E12). The corrected list:
 | # | Item | Status |
 | --- | --- | --- |
 | E8 | **Query cancellation** | Needs ROADMAP 5.1 + Phase 3 bounded slices. See §6. |
-| E11 | **Per-solution emission hook** | `performSlice()` runs to completion and solutions materialise at `onFinished`, so `demand` drains a fully computed buffer rather than throttling a producer. See §6. |
+| E11 | **Per-solution emission hook** — **done 2026-12-04** | `performSlice()` runs to completion and solutions materialise at `onFinished`, so `demand` drains a fully computed buffer rather than throttling a producer. See §6. *(Done on G6's per-query pause rather than bounded slices: `SolutionHook`, a job paused after any solution; the core is at most one solution ahead of what was asked for.)* |
 
 ## 6. Three honest dependencies on unfinished ROADMAP work
 
@@ -206,8 +206,10 @@ inspector renders a leaf instead of a tree. The API does not change when the
 engine catches up — only the adapter and the inspector's richness do. Gate
 G5 states this explicitly as its floor.
 
-**Demand (E11 / ROADMAP Phase 3).** `demand(n)` is the right API and, in
-v1, not yet real back-pressure: `performSlice()` computes every solution
+**Demand (E11 / ROADMAP Phase 3).** *(Real since 2026-12-04: E11 was
+built on G6's per-query pause, without waiting for bounded slices -- see
+[SESSION-API.md](lens/SESSION-API.md) §3.1.)* `demand(n)` is the right API
+and, in v1, not yet real back-pressure: `performSlice()` computes every solution
 before `onFinished` fires, so the core buffers and `demand` drains. The
 front end says `buffered` in the status line rather than implying flow
 control (gate G2.7). The first draft applied the honesty rule below to

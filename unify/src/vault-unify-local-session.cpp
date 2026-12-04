@@ -203,6 +203,25 @@ private:
 };
 
 
+/** Engine item E11: a query's solutions, told as its job finds them. */
+class LocalSession::QueryDemand
+    : public vault::unify::SolutionHook
+{
+public:
+    QueryDemand( LocalSession* pOwner, QueryId qid )
+        : m_pOwner( pOwner ), m_qid( qid ) {}
+
+    virtual bool onSolution( vault::unify::SolveJob& job, std::size_t index )
+    {
+        return m_pOwner->onSolution( m_qid, job, index );
+    }
+
+private:
+    LocalSession* m_pOwner;
+    QueryId       m_qid;
+};
+
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -486,7 +505,7 @@ std::size_t LocalSession::stoppedJobs() const
     std::size_t n = 0;
     for( std::map<QueryId, QueryState>::const_iterator it = m_queries.begin();
          it != m_queries.end(); ++it ) {
-        if( it->second.debug.pausedJob ) {
+        if( it->second.pausedJob ) {
             ++n;
         }
     }
@@ -534,9 +553,9 @@ void LocalSession::close()
         // A query stopped in the debugger goes no further: nobody is left
         // to step it. One still running stops at its next step.
         it->second.cancelled = true;
-        if( it->second.debug.pausedJob ) {
-            stopped.push_back( it->second.debug.pausedJob );
-            it->second.debug.pausedJob.reset();
+        if( it->second.pausedJob ) {
+            stopped.push_back( it->second.pausedJob );
+            it->second.pausedJob.reset();
         }
     }
     // `g` goes before `stopped`, which was declared first.
@@ -580,8 +599,8 @@ Capabilities LocalSession::describe() const
     // one that has been earned: see the note at the top of this file.
     caps.debug = true;                  // G6: traced queries, breakpoints, steps
     caps.structuredSolutions = true;    // E7.3: bindings arrive as term trees
-    caps.realDemand = false;            // E11: solutions materialise at once
-    caps.realCancel = false;            // E8: no bounded slices, no stop
+    caps.realDemand = true;             // E11: a query waits to be asked
+    caps.realCancel = false;            // E8: a goal finding nothing runs on
     caps.images = true;                 // save, load and insert (lens G4)
     caps.journal = true;                // IMAGE-FORMAT.md section 8
     caps.compact = true;                // SaveOptions::compact, gate G4.14
@@ -740,52 +759,16 @@ void LocalSession::onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob )
     vault::unify::SolveJob* pSolveJob =
         dynamic_cast<vault::unify::SolveJob*>( spJob.get() );
 
-    std::vector<Bindings> solutions;
+    /*
+     * Engine item E11: the solutions are not read here. Each was copied
+     * out of the job's arena as the job found it (onSolution()), which is
+     * the only safe time to: Engine::executionLoop() drops the last
+     * reference to the job as soon as this callback returns, and ~SolveJob
+     * frees the arena with it. What is left to take is the error count.
+     */
     std::uint32_t errorCount = 0;
-
     if( pSolveJob ) {
-        // EVERYTHING must be copied here. Engine::executionLoop() drops the
-        // last reference to the job immediately after this callback returns
-        // and ~SolveJob then frees the whole arena, including the term
-        // trees the solutions were rendered from. Stashing the job and
-        // reading it later is use-after-free.
         errorCount = (std::uint32_t) pSolveJob->getErrorCount();
-
-        /*
-         * getGroundedSolutions() rather than getSolutionList(): the latter
-         * renders every binding with toString() and hands back text, which
-         * is exactly the loss engine item E7 exists to undo. The grounded
-         * form clones each bound term with resolveTermGrounded(), so the
-         * pointers below do NOT aim into the arena that is about to die --
-         * they aim into `grounded`, which owns them.
-         *
-         * `grounded` is move-only and it frees what it holds, so it is a
-         * local and it dies at the closing brace of this block, after every
-         * term has been copied into a Value. Do not stash it in
-         * QueryState, do not put it in the lambda below: the values are the
-         * durable form, the terms are not.
-         */
-        vault::unify::SolveJob::GroundedSolutions grounded =
-            pSolveJob->getGroundedSolutions();
-
-        solutions.reserve( grounded.size() );
-        for( size_t idx = 0; idx < grounded.size(); ++idx ) {
-            const vault::unify::SolveJob::GroundedSolutions::BindingMap&
-                mapBindings = grounded.at( idx );
-
-            Bindings bindings;
-            vault::unify::SolveJob::GroundedSolutions::BindingMap::const_iterator
-                itVar;
-            for( itVar = mapBindings.begin(); itVar != mapBindings.end();
-                 ++itVar ) {
-                if( isInternalVarName( itVar->first ) ) {
-                    continue;
-                }
-                bindings.push_back( std::make_pair(
-                    itVar->first, toSessionValue( itVar->second ) ) );
-            }
-            solutions.push_back( bindings );
-        }
     }
 
     {
@@ -799,8 +782,6 @@ void LocalSession::onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob )
 
         std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
         if( it != m_queries.end() ) {
-            it->second.solutions = solutions;
-            it->second.produced = solutions.size();
             it->second.errorCount = errorCount;
             it->second.finished = true;
         }
@@ -811,23 +792,50 @@ void LocalSession::onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob )
         m_cond.notify_all();
     }
 
-    // Deliver the first batch, if one was asked for.
+    // Deliver what is owed, and say how the query ended.
     QueryId captured = qid;
-    post( [this, captured]() {
-        std::uint32_t initial = 0;
-        {
-            Guard g( m_mutex );
-            std::map<QueryId, QueryState>::const_iterator it =
-                m_queries.find( captured );
-            if( it == m_queries.end() ) {
-                return;
+    post( [this, captured]() { pump( captured ); } );
+}
+
+
+void LocalSession::copySolutions( const vault::unify::SolveJob& job,
+                                  std::size_t first,
+                                  std::vector<Bindings>& out_solutions ) const
+{
+    /*
+     * getGroundedSolutions() rather than getSolutionList(): the latter
+     * renders every binding with toString() and hands back text, which is
+     * exactly the loss engine item E7 exists to undo. The grounded form
+     * clones each bound term with resolveTermGrounded(), so the pointers
+     * below do NOT aim into the job's arena -- they aim into `grounded`,
+     * which owns them.
+     *
+     * `grounded` is move-only and it frees what it holds, so it is a local
+     * and it dies at the closing brace, after every term has been copied
+     * into a Value. Do not stash it: the values are the durable form, the
+     * terms are not.
+     */
+    vault::unify::SolveJob::GroundedSolutions grounded =
+        job.getGroundedSolutions( first );
+
+    out_solutions.reserve( out_solutions.size() + grounded.size() );
+    for( size_t idx = 0; idx < grounded.size(); ++idx ) {
+        const vault::unify::SolveJob::GroundedSolutions::BindingMap&
+            mapBindings = grounded.at( idx );
+
+        Bindings bindings;
+        vault::unify::SolveJob::GroundedSolutions::BindingMap::const_iterator
+            itVar;
+        for( itVar = mapBindings.begin(); itVar != mapBindings.end();
+             ++itVar ) {
+            if( isInternalVarName( itVar->first ) ) {
+                continue;
             }
-            initial = it->second.options.initialDemand;
-            const std::uint64_t owed = initial + it->second.demanded;
-            initial = owed > 0xffffffffu ? 0xffffffffu : (std::uint32_t) owed;
+            bindings.push_back( std::make_pair(
+                itVar->first, toSessionValue( itVar->second ) ) );
         }
-        pump( captured, initial );
-    } );
+        out_solutions.push_back( bindings );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1307,15 +1315,22 @@ void LocalSession::doSolve( QueryId qid )
 
     const std::string strSegment = wrapGoal( strGoal );
 
-    if( attach ) {
-        m_rt.setQueryPreparer( [this, qid]( vault::unify::SolveJob& job ) {
+    /*
+     * Engine item E11: every query's job tells its solutions as it finds
+     * them, and stops when more are found than were asked for, until a
+     * demand. Set, like the debugger, before the job is queued.
+     */
+    m_rt.setQueryPreparer( [this, qid, attach]( vault::unify::SolveJob& job ) {
+        job.setSolutionHook( boost::shared_ptr<vault::unify::SolutionHook>(
+            new QueryDemand( this, qid ) ) );
+        if( attach ) {
             job.setTraceHook( boost::shared_ptr<vault::unify::TraceHook>(
                 new QueryHook( this, qid ) ) );
-            job.onPaused( [this, qid]( boost::shared_ptr<vault::unify::Job> spJob ) {
-                onJobPaused( qid, spJob );
-            } );
+        }
+        job.onPaused( [this, qid]( boost::shared_ptr<vault::unify::Job> spJob ) {
+            onJobPaused( qid, spJob );
         } );
-    }
+    } );
 
     const int errorCount = m_rt.parseExecuteSegment(
         strSegment.begin(), strSegment.end(),
@@ -1324,9 +1339,7 @@ void LocalSession::doSolve( QueryId qid )
         },
         m_pDefineFileDebugInfo, vault::unify::ClauseOrigin::TRANSCRIPT );
 
-    if( attach ) {
-        m_rt.setQueryPreparer( boost::function<void (vault::unify::SolveJob&)>() );
-    }
+    m_rt.setQueryPreparer( boost::function<void (vault::unify::SolveJob&)>() );
 
     if( 0 != errorCount ) {
         // The goal did not parse, so no job was ever queued and no callback
@@ -1359,11 +1372,12 @@ void LocalSession::doSolve( QueryId qid )
 }
 
 
-void LocalSession::pump( QueryId qid, std::uint32_t n )
+void LocalSession::pump( QueryId qid )
 {
     std::vector<Bindings> toEmit;
     QueryStatus status;
     bool emitStatus = false;
+    bool resume = false;
     std::uint64_t firstIndex = 0;
     ValueBudget budget;
 
@@ -1377,18 +1391,16 @@ void LocalSession::pump( QueryId qid, std::uint32_t n )
         if( q.terminal ) {
             return;
         }
-        if( !q.finished ) {
-            // The job has not called back yet. Nothing to deliver and
-            // nothing to say -- the eventual callback will pump again, and
-            // owes what was asked meanwhile. (Before G6 a demand here was
-            // lost; a traced query, unfinished while its trace is read,
-            // made that easy to hit.)
-            q.demanded += n;
+        if( !q.finished && !q.waitingDemand ) {
+            // The job is running. It sends what is owed as it finds it
+            // (onSolution()), and its end pumps again.
             return;
         }
 
+        const std::uint64_t owed = q.owed();
         const std::uint64_t available = q.solutions.size() - q.delivered;
-        const std::uint64_t take = std::min<std::uint64_t>( n, available );
+        const std::uint64_t take = owed > q.delivered
+            ? std::min<std::uint64_t>( owed - q.delivered, available ) : 0;
         firstIndex = q.delivered;
         budget = q.options.budget;
         for( std::uint64_t i = 0; i < take; ++i ) {
@@ -1397,7 +1409,11 @@ void LocalSession::pump( QueryId qid, std::uint32_t n )
         q.delivered += take;
 
         status.produced = q.delivered;
-        if( q.delivered >= q.solutions.size() ) {
+        if( q.delivered < q.solutions.size() ) {
+            // More found than asked for: say so, and wait to be asked.
+            status.state = QueryStatus::State::Running;
+            emitStatus = true;
+        } else if( q.finished ) {
             q.terminal = true;
             q.retained = q.options.retain;
             status.state = q.errorCount > 0
@@ -1406,11 +1422,14 @@ void LocalSession::pump( QueryId qid, std::uint32_t n )
             if( q.errorCount > 0 ) {
                 status.detail = "the goal reported errors while solving";
             }
+            emitStatus = true;
         } else {
-            status.state = QueryStatus::State::Running;
+            // E11: everything found is sent. The job goes on to find the
+            // next -- or that there is none -- and says which.
+            q.waitingDemand = false;
+            resume = true;
         }
         status.retained = q.retained;
-        emitStatus = true;
     }
 
     /*
@@ -1468,6 +1487,57 @@ void LocalSession::pump( QueryId qid, std::uint32_t n )
     if( emitStatus ) {
         emitForQuery( qid, status );
     }
+    if( resume ) {
+        resumeQuery( qid );
+    }
+}
+
+
+bool LocalSession::onSolution( QueryId qid, vault::unify::SolveJob& job,
+                               std::size_t index )
+{
+    /*
+     * Engine item E11, on the engine worker, as the job finds solution
+     * `index`. Copied out of the arena first, outside the lock; then, under
+     * it, sent if it is owed, or kept and the job stopped if it is not.
+     * A demand that arrives meanwhile is seen there, under the same lock
+     * doDemand() takes, so it is never missed and never spent twice. A
+     * query cancelled or released is stopped, and onJobPaused() drops it.
+     */
+    std::vector<Bindings> found;
+    copySolutions( job, index, found );
+    if( found.empty() ) {
+        return false;
+    }
+
+    Guard g( m_mutex );
+    std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+    if( it == m_queries.end() || it->second.cancelled ) {
+        return true;
+    }
+    QueryState& q = it->second;
+    q.solutions.push_back( found.front() );
+
+    if( q.delivered < q.owed() ) {
+        Solution solution;
+        solution.index = q.delivered;
+        for( size_t b = 0; b < found.front().size(); ++b ) {
+            solution.bindings.push_back( std::make_pair(
+                found.front()[b].first,
+                applyBudget( found.front()[b].second, q.options.budget ) ) );
+        }
+        ++q.delivered;
+        emitForQueryLocked( qid, solution );
+        return false;
+    }
+
+    q.waitingDemand = true;
+    QueryStatus status;
+    status.state = QueryStatus::State::Running;
+    status.produced = q.delivered;
+    status.retained = q.retained;
+    emitForQueryLocked( qid, status );
+    return true;
 }
 
 
@@ -1535,7 +1605,11 @@ void LocalSession::doDemand( RequestId req, QueryId qid, Stream stream,
         return;
     }
 
-    pump( qid, n );
+    {
+        Guard g( m_mutex );
+        m_queries[ qid ].demanded += n;
+    }
+    pump( qid );   // which says nothing of a query that has ended
 }
 
 
@@ -1557,7 +1631,8 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
     QueryStatus status;
     bool found = false;
     bool attached = false;
-    // A job stopped in the debugger, freed once the lock is let go.
+    bool wasStopped = false;
+    // A job stopped, freed once the lock is let go.
     boost::shared_ptr<vault::unify::Job> stopped;
 
     {
@@ -1577,9 +1652,14 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
                 status.state = QueryStatus::State::Aborted;
                 q.terminal = true;
                 q.cancelled = true;
-                q.retained = q.options.retain && q.finished;
+                // Solutions are kept as they come (E11), so what a query
+                // sent can be inspected, finished or not.
+                q.retained = q.options.retain;
                 attached = q.debug.attached;
-                stopped.swap( q.debug.pausedJob );
+                // Stopped, or stopping: onJobPaused() drops it on arrival.
+                wasStopped = q.pausedJob || q.waitingDemand || q.debug.halted
+                    || q.debug.waitingCredit;
+                stopped.swap( q.pausedJob );
                 q.debug.halted = false;
                 q.debug.waitingCredit = false;
                 q.debug.haveStash = false;
@@ -1594,15 +1674,18 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
     }
 
     // Best effort, and the front end is told so in as many words. The
-    // engine has one worker, no shutdown path, and performSlice() runs a
-    // query to completion in a single call, so a running goal keeps running
-    // until the process exits. Saying otherwise would be shipping a control
-    // that lies (plan section 6); when ROADMAP Phase 3's bounded slices
-    // land this becomes real with no change above this line.
-    status.detail = "detached; the engine cannot stop a running goal yet";
-    if( attached ) {
-        // With the debugger attached it can: a stopped job is dropped here,
-        // and a running one stops at its next step (onTracePort()).
+    // engine has one worker and no way into a search but the hooks a job
+    // calls out of: a running goal stops at its next solution (E11,
+    // onSolution()) and, with the debugger attached, at its next step
+    // (onTracePort()) -- so one that finds no solution and is not traced
+    // runs on until the process exits. Saying otherwise would be shipping
+    // a control that lies (plan section 6); when ROADMAP Phase 3's bounded
+    // slices land this becomes real with no change above this line.
+    status.detail = "detached; a running goal stops at its next solution, "
+                    "if it finds one";
+    if( attached || wasStopped ) {
+        // A stopped job is dropped here, and a traced one stops at its
+        // next step.
         status.detail = "stopped";
     }
     emitForQuery( qid, status );
@@ -1624,13 +1707,34 @@ RequestId LocalSession::release( QueryId query )
 
 void LocalSession::doRelease( RequestId, QueryId qid )
 {
+    // A job stopped, freed once the lock is let go.
+    boost::shared_ptr<vault::unify::Job> stopped;
+
     Guard g( m_mutex );
     std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
     if( it != m_queries.end() ) {
-        it->second.retained = false;
-        it->second.released = true;
-        it->second.solutions.clear();
+        QueryState& q = it->second;
+        q.retained = false;
+        q.released = true;
+        q.solutions.clear();
+        /*
+         * Engine item E11: a query released before it ended is one nobody
+         * will ask more of -- the front end has said it is done with it --
+         * and with real demand that is most queries that had more to give.
+         * It ends here, quietly: no status, since its user has stopped
+         * listening. A job stopped for demand or in the debugger is freed;
+         * a running one stops at its next solution or step.
+         */
+        if( !q.terminal ) {
+            q.terminal = true;
+            q.cancelled = true;
+            q.debug.halted = false;
+            q.debug.waitingCredit = false;
+            q.debug.haveStash = false;
+            stopped.swap( q.pausedJob );
+        }
     }
+    // `g` goes before `stopped`, which was declared first.
 }
 
 
@@ -2621,10 +2725,10 @@ void LocalSession::onJobPaused( QueryId qid, boost::shared_ptr<vault::unify::Job
             // engine drops its last reference when this returns.
             return;
         }
-        DebugState& d = it->second.debug;
-        d.pausedJob = spJob;
-        if( d.resumeWanted ) {
-            d.resumeWanted = false;
+        QueryState& q = it->second;
+        q.pausedJob = spJob;
+        if( q.resumeWanted ) {
+            q.resumeWanted = false;
             resume = true;
         }
     }
@@ -2645,13 +2749,13 @@ void LocalSession::resumeQuery( QueryId qid )
         if( it == m_queries.end() || it->second.cancelled ) {
             return;
         }
-        DebugState& d = it->second.debug;
-        if( !d.pausedJob ) {
+        QueryState& q = it->second;
+        if( !q.pausedJob ) {
             // Still stopping: onJobPaused() will see this and go on.
-            d.resumeWanted = true;
+            q.resumeWanted = true;
             return;
         }
-        spJob.swap( d.pausedJob );
+        spJob.swap( q.pausedJob );
         ++m_pendingJobs;
         m_running.push_back( qid );
     }
@@ -2665,7 +2769,8 @@ void LocalSession::abandonStoppedQueries( const std::string& why )
      * The maintainer's rule for `load`, 2026-12-03: a load waits for the
      * queries that are running, but a query stopped in the debugger is
      * waiting for its user, who cannot step it while the load holds every
-     * request -- so waiting would never end. It is ended instead, as the
+     * request -- so waiting would never end. A query stopped for want of
+     * a demand (E11) is the same: the demand cannot arrive either. It is ended instead, as the
      * load's reason for being a synchronisation point says it must be:
      * whatever it did next would land in a world nobody can see.
      */
@@ -2676,11 +2781,11 @@ void LocalSession::abandonStoppedQueries( const std::string& why )
         for( std::map<QueryId, QueryState>::iterator it = m_queries.begin();
              it != m_queries.end(); ++it ) {
             QueryState& q = it->second;
-            if( !q.debug.pausedJob || q.terminal ) {
+            if( !q.pausedJob || q.terminal ) {
                 continue;
             }
-            stopped.push_back( q.debug.pausedJob );
-            q.debug.pausedJob.reset();
+            stopped.push_back( q.pausedJob );
+            q.pausedJob.reset();
             q.debug.halted = false;
             q.debug.waitingCredit = false;
             q.debug.haveStash = false;

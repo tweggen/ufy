@@ -17,9 +17,9 @@ by gates whose criteria are executable.
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7–G9** | not started | |
 >
-> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
-> are done; **E11, E15** are not. `ctest` is 40/40 on `build/unify` and
-> 93/93 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
+> E16** are done; **E15** is not. `ctest` is 41/41 on `build/unify` and
+> 95/95 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -254,7 +254,7 @@ Three harnesses, all in the repo's established golden style
 | G2.4 **[done]** | A query producing 10,000 solutions leaves the UI responsive: the transcript holds `initialDemand` rows and the key-script continues to be serviced. Asserted by the script completing within a wall-clock bound. *(2026-11-27: it already held, which is the one thing a test written after the fact cannot be trusted to show -- so it was proven able to fail: with the bridge's `initialDemand` raised to 100,000 the case reports "expected 20 solution rows, found 10000". The first attempt at that proof failed for the WRONG reason, "the solve was never issued", because a query that delivers everything clears `liveQuery` before anyone can ask how many rows it got; the rig now records the id at issue time. Asserted in a new suite, `lens-session`, a Model and a SessionBridge over a real LocalSession driven the way `--script` drives them -- the first lens test that can say anything about the pair. Two things the criterion did not ask for and the user needs: a batch that ends with more to come now SAYS so in the transcript, since otherwise its last row looks exactly like the last row of the answer, and `query.more` fetches the next batch.)* |
 | G2.5 **[done]** | Re-running past input in place (`F5` on an old transcript line) re-issues the identical request. *(2026-11-27: the transcript had no cursor over its past at all -- a `scrollBack` field nothing ever changed -- so most of this was giving it one. PageUp and PageDown move it from input line to input line, never onto a solution row, because a row is not something you can run; the arrows stay with the history, which is the other way to get an old line back when you want to edit it first. `F5` (`transcript.rerun`) goes through `submitTranscriptLine()`, the function Enter uses, so the request is identical by construction. Proven able to fail by re-running the RENDERED line instead of the stored source: `"?- colour( $x )"` against `"colour( $x )"` -- exactly the reconstruction `TranscriptEntry::source` exists to prevent. The cursor scrolls through the shared rule in `scroll.hpp` and reports a viewport to the interaction suite, whose invariants caught a cursor-only offset at once ("scrolled from 27 to 26 although the cursor was already visible"); PageUp, PageDown, F5 and C-c joined the seeded random walk. Two things a user would have hit: a half-typed line survives an F5 side trip, and only one cursor is drawn -- the prompt's block disappears while a past line is highlighted. Binding F5 put `F5 Run line` on the hint line, which is the only change in the 19 re-recorded screens.)* |
 | G2.6 **[done]** | `cancel` on a running query always reaches `QueryStatus::Aborted` and the UI detaches — with the status line stating the v1 limitation (plan §6) when the engine cannot actually stop. *(2026-11-27: `query.cancel` on `C-c`, and `C-g` (`app.abort`) now aborts a live query rather than saying "nothing to abort". The UI detaches FIRST, before the core answers -- a front end that waited for `Aborted` would be as stuck as the engine on a goal that never ends, which is the case cancel exists for. Rows that arrive for a detached query are dropped; its terminal status is still shown, as the core's own account of what it did. A defect found on the way: ANY terminal status used to mark the transcript finished, so a superseded query ending would have reported the current one idle. Only the live query's end ends the live state now. The message says "detached · this engine cannot stop a running goal yet" while `realCancel` is false, beside the status line's existing "cancel detaches only".)* |
-| G2.7 **[done]** | The status line reports demand as `buffered` while engine item E11 is outstanding, rather than implying flow control that does not exist ([SESSION-API.md](SESSION-API.md) §3.1). *(2026-09-07: read from `describe()` rather than hard-coded, so the day E11 lands the status line stops saying it without anyone editing that line. It also states the cancel limitation: `cancel detaches only`.)* |
+| G2.7 **[done]** | The status line reports demand as `buffered` while engine item E11 is outstanding, rather than implying flow control that does not exist ([SESSION-API.md](SESSION-API.md) §3.1). *(2026-09-07: read from `describe()` rather than hard-coded, so the day E11 lands the status line stops saying it without anyone editing that line. It also states the cancel limitation: `cancel detaches only`. 2026-12-04: E11 landed and it did -- the status line says `demand`, and nobody edited it for that. A query stopped for want of a demand says `waiting`, not `running`.)* |
 | G2.8 **[done]** | History persists to `$HOME/.unify_history` in the existing REPL's format, and a history file written by `unify-run -i` loads in lens and vice versa. *(2026-11-27: the format is readline's `write_history()` as unify-repl.cpp calls it -- one line per entry, no timestamps, the newest 1000 kept to match its `stifle_history( 1000 )` -- parsed and formatted by pure model functions, with the file I/O in `app/`. The save goes to a temporary and is renamed over the file, because the file is shared and truncating it would cost the user the OTHER program's history too. Interactively the default is `$HOME/.unify_history`; under `--script` there is none unless `--history` names one, since a test that wrote the user's real history would be a test that edits the user's data. "Vice versa" is asserted for real, in both directions, by driving `unify-run -i` on a pseudo-terminal -- the only way readline engages -- in `lens-pty-interaction`; proven able to fail by not loading the file, and by writing a format readline does not read. That needed readline, which neither this machine nor CI had: without it `unify-run -i` keeps no history file at all, so the cases SKIP with that reason, and the lens CI job now installs `libreadline-dev`. Two things found on the way. A line recalled from unify-run is in ITS syntax, and `? colour( $x );` would have reached lens's `;` heuristic and been sent as a definition -- so lens now accepts the `?` shorthand. And the pty harness's `waitExit()` spun through its whole budget in milliseconds once the child closed the terminal, because `poll()` reports a hang-up at once; the existing quit case only got away with it because lens exits fast, and unify-run, which writes its history after closing the terminal, did not.)* |
 | G2.9 **[done]** | `M-x transcript.write-file` produces the transcript as text. *(2026-11-27: the command needs a file name and lens had no way to ask for one, so the palette's tile gained a prompt mode -- a label, one line of input, Enter accepts, Esc and C-g cancel, C-u clears the suggested `transcript.txt`. UI.md section 4 makes the minibuffer the one place lens asks for text; a second input surface would have behaved slightly differently and been found out later. Writing the file is lens's own I/O, so it does not go through the session: both loops offer each request to `performLocalRequest()` first, which means the command works with no engine and, once G7 moves the engine to another host, will not write the file THERE. Asserted twice: on the model (the request's path and text, byte for byte) and end to end by `check-transcript-write.sh`, which drives the shipped binary with a real engine into a fresh directory whose path has a space in it -- proven able to fail by unhooking the write: "no file was written". Recording the golden exposed an existing G2.2 wart: a goal that does not parse is reported against the engine's wrapper, `query {` with the caret at 1:1, rather than against what the user typed.)* |
 | **H** **[done]** | Every transcript command has an `M-x` entry and a help topic; `F1` on a builtin name under the cursor opens that builtin's extracted topic. *(2026-11-27: "extracted" was the real work -- UI.md section 5.3's third source of help did not exist. `tools/help-extract.cpp` runs at build time and makes one topic per builtin from SPEC.md section 9's bold signature paragraphs, one per reserved word from LANGUAGE.md's reference table, and a `language` index; `F1` in the transcript answers for the word the cursor is in or just after, falling back to the transcript's own page. Section 5.3 names the honest limit -- an extractor is a parser and can drift -- so it is strict: a missing section, a paragraph-opening bold line that is not a signature, a short table row, an empty source or a name documented twice stops the build with `file:line`, and `check-help-extract.sh` holds one fixture per refusal so the strictness stays real. It refused the real SPEC.md on its first run, and was wrong to: a wrapped line there starts with `**byte**`, which is text, so only a bold line that OPENS a paragraph is taken for a heading -- the same fixture now pins that. Presence is checked against the one list that cannot be wrong about what exists, the engine's own `describe()`: proven able to fail by renaming `emit` in SPEC.md, which reports "builtin 'emit/1' has no help topic -- document it in unify/SPEC.md section 9". The topics are the documents' words as they stand, and SPEC.md section 9 is written for implementers -- file paths, class names -- so a user pressing F1 on `print` gets the truth at a reader's cost; a user-facing paragraph per builtin in LANGUAGE.md is the fix, and it belongs to the documents, not to lens.)* |
@@ -1032,6 +1032,81 @@ Three harnesses, all in the repo's established golden style
 > noting a breakpoint's request id. The seventh was a guard that only
 > chose which message Down at the end of the trace gave; it is gone, and
 > demandTrace() says why there is nothing to read. 47 caught.
+
+> **2026-12-04 — engine item E11: real demand, on G6's pause.** As the
+> maintainer decided when G6 was started, E11 came after it, as its own
+> step, built on the same per-query pause; Phase 3's bounded slices were
+> not needed for it. A `SolveJob` given a `SolutionHook` tells it each
+> solution as the search finds it, and the hook may pause the job right
+> there -- between two solutions, the same clean place a trace port pauses
+> at -- until `Engine::resumeJob()`. `SolveJob::getGroundedSolutions(
+> first )` reads out just the new one. A solution is never known to be the
+> last when it is told: the search always has somewhere left to go back
+> to, if only the query's first goal (a `last` flag was tried, and a probe
+> found it never true). So a job paused after its last solution ends when
+> it goes on.
+>
+> `LocalSession` gives every query the hook. A solution owed --
+> `initialDemand` and every `demand` so far -- is sent at once; the first
+> one that is not stops the job, and the query says `Running`. So the core
+> is at most **one** solution ahead of what was asked for, and that one is
+> what lets `Running` mean "there is more": a goal with exactly as many
+> answers as were asked for still ends `Exhausted` at once, as it did when
+> everything was buffered. Each solution is copied out as it is found,
+> which is the only time it safely can be, so the copy at the end is gone.
+> `describe()` says `realDemand: true`, and lens's status line, which has
+> read that since G2.7, says `demand` without anyone editing the line.
+>
+> What it changes for a user. An endless generator answers the twenty
+> asked for and waits (`transcript-endless`); before, it never answered,
+> because its solutions were held for an end it never reached. A query
+> waiting to be asked is stopped for real: by `cancel` ("stopped"), by
+> `release` -- quietly, since the front end has stopped listening, which
+> is what lens does to the query its panels stop showing -- and by `load`,
+> `Aborted` like a query stopped in the debugger, since the demand could
+> not arrive while the load holds every request. A running query stops at
+> its next solution. That leaves E8 only a goal that runs on without
+> finding one, and `cancel detaches only` stays on the status line for it.
+> Lens's status line says `waiting · N so far` for a query stopped until
+> asked, not `running`. A traced query can now stop for its answers with
+> trace credit to spare, and the Trace panel says so, and Down past the
+> end does not pretend more steps are coming (`waitingAnswers`).
+>
+> Tests. `unify-engine-session-demand`, 15 cases over a real core: an
+> endless generator answering what is asked, a demand of nothing; the
+> engine one answer ahead and no more, seen in what `print` printed; a
+> goal with no more answers than were asked for ending at once, and one
+> short of it; nothing asked, a status the only event; a demand made while
+> the query runs; a demand made while it is halted in the debugger, which
+> is owed and is not a Continue; `cancel` of a waiting query and of an
+> endless one mid-search, with no answer after the end, and a cancelled
+> query's answers kept for `inspect`; `release` of a waiting query and of
+> a running one; `inspect` of a waiting query's answers while other
+> queries and a define go on; `load`; `close`. `unify-engine-trace` has
+> two more, at the engine: the hook told each solution and reading it, and
+> a job paused after each that ends after its last. The contract suite's
+> G6.4 case and the session debugger's demand case were written for a
+> buffered core; with real demand a traced query's first answer arrives as
+> the trace reaches it, and the first not asked for stops it, and they say
+> so, for any subject that reports `realDemand`. `lens-debug` gains four
+> cases: the endless generator `waiting` and `query.more` (40), the next
+> line letting it go; C-c; a traced query stopped for its answers, then
+> for its steps, then read to its end; and the same states from hand-built
+> events. Golden `transcript-endless`; eight goldens re-recorded, each for
+> `buffered` becoming `demand` on the status line and nothing else. Engine
+> goldens byte-identical. ASan and UBSan with leak detection clean over
+> the session and trace tests and `lens-debug`, `lens-session`,
+> `lens-inspect` and `lens-shell`; TSan over the session-demand, debugger,
+> contract and trace tests, three runs each; the demand test 150 runs
+> under load without a failure, after one that asserted the engine's
+> timing was rewritten not to. 41/41 and 95/95. Mutations: 45, of which 24
+> were caught at once. Of the 21 that lived, 11 marked code that did
+> nothing -- the `last` flag, a cancelled check made twice, a guard, a
+> count nobody read, resets a finished query never reads, a status-line
+> match already implied -- and it is gone; the other 10 were paths
+> untested, a demand while halted and a running query released among them,
+> and each has a case now. With one more, all 35 that still apply are
+> caught.
 
 ## G7 — Remote
 

@@ -60,6 +60,28 @@ public:
 };
 
 /**
+ * Engine item E11: what a SolveJob tells each solution to as it finds it,
+ * on the worker running it, rather than holding them all until it
+ * finishes. `index` counts the job's solutions from 0, and
+ * SolveJob::getGroundedSolutions( index ) reads this one out.
+ *
+ * Returning true pauses the job right after the solution (Job::PAUSED),
+ * before it looks for the next; it goes on when Engine::resumeJob() is
+ * given it, as a traced job does. That is all demand needs: a job nobody
+ * has asked more of sits paused and costs nothing but its memory.
+ *
+ * A solution is never known to be the last when it is told: the search
+ * always has somewhere left to go back to, if only its first goal. So a
+ * job paused after its last solution ends when it goes on, having found
+ * no other, and onFinished follows.
+ */
+class SolutionHook {
+public:
+    virtual ~SolutionHook() {}
+    virtual bool onSolution( SolveJob& job, std::size_t index ) = 0;
+};
+
+/**
  * Each solve context contains the current state of iteration for one
  * logical part of execution.
  */
@@ -341,8 +363,13 @@ public:
      * goal's variable count and not "however many happened to be bound".
      * A front end that treated an empty binding map as "the goal has no
      * variables" needs to look at the map's contents instead.
+     *
+     * Engine item E11: `first` skips the solutions before it, so a
+     * SolutionHook reads out only the one it is told of -- and, unlike
+     * the rest of this paragraph, may do so while the job is running,
+     * from inside the hook on the worker, or while it is paused.
      */
-    GroundedSolutions getGroundedSolutions() const;
+    GroundedSolutions getGroundedSolutions( size_t first = 0 ) const;
 
     virtual DebugLocation getDebugLocation();
     virtual int getDebugStack( std::list<StackFrame>& );
@@ -398,6 +425,14 @@ public:
      * empty before any port.
      */
     void traceStack( std::vector<TraceFrame>& out_frames ) const;
+
+    /**
+     * Engine item E11: tell `spHook` (SolutionHook) each solution as it is
+     * found, and let it pause the job after any of them. Set before the
+     * job is added to the engine, like setTraceHook(). Without one the
+     * solutions are only collected, for onFinished to read, as always.
+     */
+    SolveJob& setSolutionHook( const boost::shared_ptr<SolutionHook>& spHook );
 
 
 private:
@@ -479,8 +514,8 @@ private:
      */
     std::list<SolveContext*> m_stackContext;
 
-    /// The list of leaf nodes containing solutions.
-    std::list<UnifyContext*> m_listUnifySolutions;
+    /// The leaf nodes containing solutions, in the order they were found.
+    std::vector<UnifyContext*> m_listUnifySolutions;
 
     /**
      * ROADMAP Phase 1 ("Ownership model"): the per-job arena.
@@ -515,6 +550,8 @@ private:
 
     // Lens gate G6 -- see setTraceHook().
     boost::shared_ptr<TraceHook> m_spTraceHook;
+    // Engine item E11 -- see setSolutionHook().
+    boost::shared_ptr<SolutionHook> m_spSolutionHook;
     GoalPartCursor m_csTraceLast;        //!< the goal of the last port
     UnifyContext*  m_pTraceLastBindings; //!< what was bound at it
 

@@ -90,6 +90,13 @@ struct DebugState {
     /** Waiting at a halt for Step, StepOver or Continue. */
     bool halted = false;
 
+    /**
+     * Stopped after an answer nobody has asked for yet (engine item E11):
+     * the core said `Running`, and no step comes, however much credit
+     * there is, until `query.more` asks for answers.
+     */
+    bool waitingAnswers = false;
+
     /** The halt: the step it stopped at and the goal stack, innermost first. */
     us::TraceEvent stop;
 
@@ -114,7 +121,7 @@ struct DebugState {
 inline bool traceWaiting( const DebugState& d )
 {
     return d.query != us::kNoQuery && d.traced && !d.finished && !d.halted
-        && d.credit == 0;
+        && !d.waitingAnswers && d.credit == 0;
 }
 
 /** One line of the Trace panel. */

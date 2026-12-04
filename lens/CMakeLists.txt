@@ -541,6 +541,7 @@ if(BASH_PROGRAM)
         "transcript-define-query|80x24|run|transcript-define-query"
         "transcript-parse-error|80x24|run|transcript-parse-error"
         "transcript-output|80x24|run|transcript-output"
+        "transcript-endless|80x24|run|transcript-endless"
         "inspect-tree|120x40|full|inspect-tree"
         "image-startup|120x40|run|image-startup"
         "load-confirm-80x24|80x24|run|load-confirm"

@@ -276,8 +276,11 @@ struct QueryOptions {
      * Demand-driven (invariant 3, gate G6.4): each step reported spends one
      * unit of the query's trace credit, and a query whose credit is spent
      * stops where it is, producing nothing, until `demand` gives it more.
-     * A traced query therefore does not finish -- and its solutions do not
-     * arrive -- before its trace has been read.
+     * A traced query therefore does not finish before its trace has been
+     * read. With real demand (Capabilities::realDemand) each solution still
+     * arrives as the trace reaches it, and one not asked for stops the
+     * query too, until its own `demand`; buffered, none arrive before the
+     * end.
      *
      * The debugger attaches to a query when it starts: one asked for here,
      * or one started while a breakpoint is set (AddBreakpoint). Neither can
@@ -440,7 +443,8 @@ struct Capabilities {
 
     bool debug = false;            //!< the `debug` verb and traced queries (G6)
     bool structuredSolutions = false; //!< E7 landed; false => Str leaves only
-    bool realDemand = false;       //!< E11 landed; false => "buffered"
+    bool realDemand = false;       //!< E11: a query waits to be asked;
+                                   //!< false => "buffered"
     bool realCancel = false;       //!< E8 landed; false => best-effort
     bool images = false;           //!< save/load/insert usable
     bool journal = false;          //!< `journal` usable (IMAGE-FORMAT.md 8)
@@ -848,20 +852,38 @@ public:
 
     virtual QueryId   solve( std::string goalText, QueryOptions options ) = 0;
 
-    /** Ask for `n` more items of one stream. Invariant 3. */
+    /**
+     * Ask for `n` more items of one stream. Invariant 3.
+     *
+     * With Capabilities::realDemand (engine item E11) the producer is
+     * throttled, not a buffer drained: a query's solutions are sent as they
+     * are found while any are owed, and the first found beyond that stops
+     * the query until a `demand` -- so the core is at most one solution
+     * ahead of what was asked for, and that one is how a `Running` status
+     * knows there is more. A goal with no more solutions than were asked
+     * for ends with its terminal status at once.
+     */
     virtual RequestId demand( QueryId query, Stream stream, std::uint32_t n ) = 0;
 
     /**
      * Best-effort in v1: it always produces a terminal QueryStatus so the
-     * front end can detach, but with a single-worker engine and no bounded
-     * slices the work itself keeps running. The UI must say so rather than
-     * imply otherwise -- plan section 6.
+     * front end can detach. A query waiting for a demand, or stopped in the
+     * debugger, is stopped for real; a running one stops at its next
+     * solution (E11) or, traced, its next step -- but one that finds no
+     * solution and is not traced runs on, with a single-worker engine and
+     * no bounded slices (E8). The UI must say so rather than imply
+     * otherwise -- plan section 6.
      */
     virtual RequestId cancel( QueryId query ) = 0;
 
     /**
      * Drop a retained query and its term trees. Without this, a session
      * leaks one retained query per query run.
+     *
+     * A query released before it ended is ended too, quietly -- no status,
+     * since the front end has stopped listening: one waiting for a demand
+     * or stopped in the debugger is let go at once, and a running one as
+     * `cancel` would stop it.
      */
     virtual RequestId release( QueryId query ) = 0;
 

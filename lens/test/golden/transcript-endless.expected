@@ -1,0 +1,24 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Transcript ────────────────────────────────────┐┌ Solutions ─────────────────┐
+│$n = 8                                          ││#   $n                      │
+│$n = 9                                          ││ 1  0                       │
+│$n = 10                                         ││ 2  1                       │
+│$n = 11                                         ││ 3  2                       │
+│$n = 12                                         ││ 4  3                       │
+│$n = 13                                         ││ 5  4                       │
+│$n = 14                                         ││ 6  5                       │
+│$n = 15                                         ││ 7  6                       │
+│$n = 16                                         ││ 8  7                       │
+│$n = 17                                         ││ 9  8                       │
+│$n = 18                                         ││10  9                       │
+│$n = 19                                         ││11  10                      │
+│-- 20 so far · M-x query.more for more · C-c sto││12  11                      │
+│?-                                              ││-- 20 so far · Down past the│
+└────────────────────────────────────────────────┘└────────────────────────────┘
+┌ Catalogue ───────────────────────────────────────────────────────────────────┐
+│▾ <transcript>                                                                │
+│    nat/1                                                                    2│
+│▸ builtins (13)                                                               │
+└──────────────────────────────────────────────────────────────────────────────┘
+ gen 0 · waiting · 20 so far · demand · cancel detaches only · local
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

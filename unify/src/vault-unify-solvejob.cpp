@@ -144,7 +144,7 @@ SolveJob::SolutionListPtr SolveJob::getSolutionList() const
      * For each of the solutions, find a set of assignments for the
      * list of variables collected above.
      */
-    std::list<UnifyContext*>::const_iterator itSol, itSolEnd = m_listUnifySolutions.cend();
+    std::vector<UnifyContext*>::const_iterator itSol, itSolEnd = m_listUnifySolutions.cend();
     for( itSol=m_listUnifySolutions.begin(); itSol != itSolEnd; ++itSol ) {
         /*
          * In this data structure, we will collect the results.
@@ -288,7 +288,7 @@ const AbstractTerm* SolveJob::GroundedSolutions::find(
 }
 
 
-SolveJob::GroundedSolutions SolveJob::getGroundedSolutions() const
+SolveJob::GroundedSolutions SolveJob::getGroundedSolutions( size_t first ) const
 {
     VAULT_UNIFY_DI( SOLUTION, "Called.\n" );
 
@@ -301,8 +301,11 @@ SolveJob::GroundedSolutions SolveJob::getGroundedSolutions() const
 
     GroundedSolutions solutions;
 
-    std::list<UnifyContext*>::const_iterator itSol, itSolEnd = m_listUnifySolutions.cend();
-    for( itSol = m_listUnifySolutions.begin(); itSol != itSolEnd; ++itSol ) {
+    if( first > m_listUnifySolutions.size() ) {
+        first = m_listUnifySolutions.size();
+    }
+    std::vector<UnifyContext*>::const_iterator itSol, itSolEnd = m_listUnifySolutions.cend();
+    for( itSol = m_listUnifySolutions.begin() + first; itSol != itSolEnd; ++itSol ) {
         UnifyContext* uc = *itSol;
         GroundedSolutions::BindingMap mapBindings;
 
@@ -753,6 +756,13 @@ SolveJob& SolveJob::setTraceHook( const boost::shared_ptr<TraceHook>& spHook )
 }
 
 
+SolveJob& SolveJob::setSolutionHook( const boost::shared_ptr<SolutionHook>& spHook )
+{
+    m_spSolutionHook = spHook;
+    return *this;
+}
+
+
 bool SolveJob::traceName( const AbstractTerm* pGoal, std::string& out_name,
                           int& out_arity ) const
 {
@@ -1066,7 +1076,8 @@ int SolveJob::performSlice()
             VAULT_UNIFY_DI( SOLUTION, "SOLUTION: %s.\n", 
                 sc->m_pUnifyContext?sc->m_pUnifyContext->toString().c_str():"(nil?)" );
 
-            if( sc->m_pUnifyContext ) {
+            const bool emitted = NULL != sc->m_pUnifyContext;
+            if( emitted ) {
                 emitSolution( sc->m_pUnifyContext );
             }
 
@@ -1075,6 +1086,22 @@ int SolveJob::performSlice()
              * So we can pop out and discard this solution context.
              */
             discardTop( sc );
+
+            /*
+             * Engine item E11: the solution is told as it is found, and
+             * the hook may pause the job here -- between two solutions,
+             * with this one complete and nothing of the next begun, which
+             * is the same clean place a trace port pauses at: going on is
+             * the top of this loop. Whether there is another solution is
+             * not known here -- the search has always something left to
+             * go back to, if only the root context -- so a job paused after
+             * its last solution finds that out when it goes on, and ends.
+             */
+            if( emitted && m_spSolutionHook
+                && m_spSolutionHook->onSolution( *this, m_listUnifySolutions.size() - 1 ) ) {
+                state( Job::PAUSED );
+                return 0;
+            }
             continue;
         }
 
@@ -1375,7 +1402,7 @@ int SolveJob::performSlice()
                 // b. One grounded, cloned template instance per solution,
                 // in solution order.
                 ArrayTerm* pResultArray = new ArrayTerm();
-                std::list<UnifyContext*>::const_iterator
+                std::vector<UnifyContext*>::const_iterator
                     itSol = nestedJob.m_listUnifySolutions.begin(),
                     itSolEnd = nestedJob.m_listUnifySolutions.end();
                 for( ; itSol != itSolEnd; ++itSol ) {

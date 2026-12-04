@@ -87,10 +87,11 @@ public:
     void waitUntilQuiet();
 
     /**
-     * How many jobs are held stopped in the debugger (lens gate G6). A
-     * HARNESS hook, like waitUntilQuiet(): it lets a test see that a query
-     * ended while stopped -- cancelled, or by a load -- had its job freed
-     * then, and not only when the session closes.
+     * How many jobs are held stopped: in the debugger (lens gate G6), or
+     * waiting for a demand for solutions (engine item E11). A HARNESS
+     * hook, like waitUntilQuiet(): it lets a test see that a query ended
+     * while stopped -- cancelled, released, or by a load -- had its job
+     * freed then, and not only when the session closes.
      */
     std::size_t stoppedJobs() const;
 
@@ -132,8 +133,7 @@ private:
      * each step to onTracePort() on the engine worker, which may stop it
      * there (Job::PAUSED): halted, at a breakpoint or after a step, until
      * Step, StepOver or Continue; or waiting, its trace credit spent,
-     * until a demand. A stopped job sits here and on no engine queue, so
-     * it is neither in m_running nor counted in m_pendingJobs.
+     * until a demand. The stopped job is QueryState::pausedJob.
      */
     struct DebugState {
         enum Stepping { Run, Into, Over };
@@ -151,16 +151,10 @@ private:
         /** The step it stopped at, with the goal stack: the halt reported,
          *  or the step a demand will send. What StackAt answers with. */
         TraceEvent    stop;
-
-        /** The job while it is stopped, from Job::onPaused. */
-        boost::shared_ptr<vault::unify::Job> pausedJob;
-        /** Go on as soon as the job arrives: it was told to before it had
-         *  finished stopping. */
-        bool          resumeWanted = false;
     };
 
     struct QueryState {
-        QueryState() : produced( 0 ), delivered( 0 ), querySeq( 0 ), demanded( 0 )
+        QueryState() : delivered( 0 ), querySeq( 0 ), demanded( 0 )
                      , finished( false ), terminal( false )
                      , retained( false ), released( false )
                      , cancelled( false ), errorCount( 0 ) {}
@@ -169,23 +163,38 @@ private:
         QueryOptions options;
 
         /**
-         * Every solution the job produced, copied out of the arena.
+         * Every solution the job produced, copied out of the arena, kept
+         * for `inspect` until `release`.
          *
-         * This buffer is why `demand` is honest about being buffered rather
-         * than throttling: performSlice() runs a query to completion in one
-         * call and the solutions only become reachable inside onFinished,
-         * after which ~SolveJob frees the whole arena. So the core computes
-         * everything, copies it here, and `demand` drains it. The API is
-         * right and the back-pressure is not yet real -- engine item E11,
-         * and Capabilities::realDemand says so.
+         * Engine item E11: each is copied here as the job finds it
+         * (onSolution(), on the worker), and sent at once if it is owed.
+         * One that is not owed stops the job right there, until a demand:
+         * so the core is never more than one solution ahead of what was
+         * asked for, and that one is what lets it say `Running` -- there
+         * is more -- rather than make the front end ask to find out.
          */
         std::vector<Bindings> solutions;
 
-        std::uint64_t produced;      //!< how many the job made
         std::uint64_t delivered;     //!< how many have been emitted
         std::uint64_t querySeq;
-        /** Solutions demanded before the job finished, owed when it does. */
+        /** Solutions demanded since the start; owed() adds initialDemand. */
         std::uint64_t demanded;
+
+        /** How many solutions may have been sent by now. */
+        std::uint64_t owed() const { return options.initialDemand + demanded; }
+
+        /**
+         * The job while it is stopped, from Job::onPaused: in the
+         * debugger (DebugState), or waiting for demand. A stopped job sits
+         * here and on no engine queue, so it is neither in m_running nor
+         * counted in m_pendingJobs.
+         */
+        boost::shared_ptr<vault::unify::Job> pausedJob;
+        /** Go on as soon as the job arrives: it was told to before it had
+         *  finished stopping. */
+        bool resumeWanted = false;
+        /** E11: stopped after a solution nobody has asked for yet. */
+        bool waitingDemand = false;
 
         bool finished;   //!< the job called back
         bool terminal;   //!< a terminal QueryStatus has been emitted
@@ -282,8 +291,27 @@ private:
     void submitBarrier(
         const boost::function<void (boost::shared_ptr<vault::unify::Job>)>& onFinished );
 
-    /** Emit up to `n` buffered solutions plus the resulting status. */
-    void pump( QueryId qid, std::uint32_t n );
+    /**
+     * Send the solutions owed and found but not sent, and the status that
+     * follows; go on with a job that was waiting for them to be asked for.
+     * Session thread.
+     */
+    void pump( QueryId qid );
+
+    class QueryDemand;
+    friend class QueryDemand;
+
+    /** Engine worker, E11: the job found solution `index`. True stops it
+     *  there, until a demand. */
+    bool onSolution( QueryId qid, vault::unify::SolveJob& job,
+                     std::size_t index );
+
+    /**
+     * The job's solutions from `first` on, copied out of its arena as
+     * values: what is in them outlives the job.
+     */
+    void copySolutions( const vault::unify::SolveJob& job, std::size_t first,
+                        std::vector<Bindings>& out_solutions ) const;
 
     /** Called on the ENGINE WORKER thread when a solve job finishes. */
     void onJobFinished( QueryId qid, boost::shared_ptr<Job> spJob );

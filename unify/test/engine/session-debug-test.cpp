@@ -470,16 +470,29 @@ int main()
         UT_CHECK_EQ( d.answersOf( after ), std::string( kAnswers ) );
     } );
 
-    registry.add( "a demand made while a traced query waits is kept for its end", []() {
+    registry.add( "a demand made while a traced query waits is spent as its solutions are found", []() {
+        /* Engine item E11: the solution asked for is sent when the trace
+         * reaches it, and the next one, not asked for, stops the query --
+         * trace credit or not -- until it is. */
         Debugger d;
         const us::QueryId qid = d.start( "r( $y )", true, 0, 0 );
         d.session.demand( qid, us::Stream::Solutions, 1 );
         d.session.waitUntilQuiet();
         d.session.demand( qid, us::Stream::Trace, 1000 );
         d.session.waitUntilQuiet();
-        UT_CHECK_EQ( d.steps( qid ), std::string( kRunTrace ) );
+        const std::string trace( kRunTrace );
+        const std::string toSecond = trace.substr( 0, trace.find( "fail" ) );
+        UT_CHECK_EQ( d.steps( qid ), toSecond );
         UT_CHECK_EQ( d.answersOf( qid ), std::string( "$y=1 \n" ) );
         UT_CHECK_EQ( d.status( qid ), std::string( "Running" ) );
+        UT_CHECK_EQ( d.session.stoppedJobs(), (size_t) 1 );
+
+        d.session.demand( qid, us::Stream::Solutions, 1 );
+        d.session.waitUntilQuiet();
+        UT_CHECK_EQ( d.steps( qid ), trace );
+        UT_CHECK_EQ( d.answersOf( qid ), std::string( kAnswers ) );
+        UT_CHECK_EQ( d.status( qid ), std::string( "Exhausted" ) );
+        UT_CHECK_EQ( d.session.stoppedJobs(), (size_t) 0 );
     } );
 
     registry.add( "load ends the queries stopped in the debugger, and does not wait for them", []() {
