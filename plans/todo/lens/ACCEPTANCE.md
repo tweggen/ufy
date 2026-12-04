@@ -13,8 +13,8 @@ by gates whose criteria are executable.
 > | **G2** Transcript | **CLOSED** 2026-11-27 | batches, cancel, `F5` re-run, shared history, write-file, extracted help |
 > | **G5** Inspect | **CLOSED** 2026-11-28 | Solutions table and demand, Inspector tree and `inspect`, Diagnostics to Source |
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
+> | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G6** Debug | **DONE** 2026-12-03, to be closed | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G7–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E12, E13, E14, E16**
@@ -833,6 +833,11 @@ Three harnesses, all in the repo's established golden style
 | G6.3 **[done]** | With a core reporting `debug: false` in `describe()`, the trace panel renders "unavailable" with a reason, and `setTrace` answering `Failed` is handled, not crashed (contract criterion, exercised via `FakeSession` too). *(Contract half 2026-12-03, step 2; lens's half step 3: "unavailable" and why, F9 and the breakpoint command greyed, and a debug command a core refuses answered in the status line, a refused breakpoint taken off the list.)* |
 | G6.4 **[done]** | Trace output is demand-driven — a runaway trace does not exhaust memory. *(Session half step 2. Lens's: F9 asks for 50 steps, and each Down past the end of the trace for 50 more -- one at a time, however Down is held -- and the query waits between; lens keeps the newest 2000 and counts the rest.)* |
 | **H** **[done]** | Debugging help topic covering breakpoints, stepping and the capability limitation. *(2026-12-03: topic `debugging`, F1 from the Trace panel: breakpoints, a halt, the step keys, tracing and what a trace does not show, one query at a time, and what "unavailable" means.)* |
+
+> **Progress note (2026-12-04). G6 IS CLOSED.** Every criterion, G6.1–G6.4
+> and H, was met by 2026-12-03 in three steps (PRs #21–#23); the
+> maintainer closed the gate on 2026-12-04 once the last of them was
+> merged. The dated notes below are the record of each step.
 
 > **2026-12-02 — G6 step 1 of 3: the engine's trace and a per-query
 > pause.** The maintainer's decisions, taken when G6 was started: a query

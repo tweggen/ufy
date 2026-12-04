@@ -14,9 +14,9 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2, G4 and G5 are CLOSED (G4 on 2026-12-02; see item 2
-below). G3 is done but for G3.7; G6 is done, all three steps, and waits
-only for the maintainer's word to close (item 3); G7–G9 are untouched.**
+**Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
+2026-12-04; see items 2 and 3 below). G3 is done but for G3.7; G7–G9
+are untouched.**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -127,7 +127,8 @@ Bindings now cross the boundary as trees rather than as strings.
    hint line only while a query is halted; Source marks the halted goal's
    line, for which `SourceText` gained `clauses`; the debug layout has a
    Transcript; help topic `debugging`). xdebug's own engine-wide halt is
-   left alone. Next, as decided: engine item E11, on the same pause.
+   left alone. The maintainer closed G6 on 2026-12-04. Next, as decided:
+   engine item E11, on the same pause.
 
 Everything else — G7–G9, engine items E11, E15 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
