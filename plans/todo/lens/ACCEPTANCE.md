@@ -15,11 +15,12 @@ by gates whose criteria are executable.
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G7–G9** | not started | |
+> | **G7** Remote | **IN PROGRESS** | step 1 of 3: the wire format, `ProxySession` and `SessionServer`; G7.1 passes |
+> | **G8–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
-> E15, E16** are done; **E8** is not. `ctest` is 41/41 on `build/unify` and
-> 95/95 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> E15, E16** are done; **E8** is not. `ctest` is 43/43 on `build/unify` and
+> 97/97 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -1133,7 +1134,7 @@ Three harnesses, all in the repo's established golden style
 
 | # | Criterion |
 | --- | --- |
-| G7.1 | The **unmodified** contract suite passes against `ProxySession` over loopback. |
+| G7.1 **[done]** | The **unmodified** contract suite passes against `ProxySession` over loopback. *(2026-12-04, step 1: all 26 cases, the three transport-shaped ones included, which the in-process subject has to skip -- a connection dropped for real, a request the server refuses, a slow settle. See the note below.)* |
 | G7.2 | Two-process demo: `unify-lensd` on one port, `unify-lens --connect`; the G2, G3 and G4 golden screens reproduce identically over the socket. That the *screens* are identical is the assertion — it means no panel behaves differently when remote. |
 | G7.3 | Killing the daemon mid-query marks the session degraded in the status line; lens stays alive and interactive. |
 | G7.4 | Restarting the daemon and resubscribing either resumes at `seq` or reports expiry, and the world view is consistent either way. |
@@ -1142,6 +1143,118 @@ Three harnesses, all in the repo's established golden style
 | G7.7 | **Security.** `unify-lensd` binds loopback by default; a non-loopback `--listen` without a credential refuses to start; an unauthenticated connect is rejected; `--help` documents SSH tunnelling as the supported remote transport and states that TLS is not implemented ([SESSION-API.md](SESSION-API.md) §7). |
 | G7.8 | G7.2's "identical screens" criterion is asserted at the **model** level as well as the grid level, so it does not silently depend on a total event order that a future concurrent core may relax to per-query order. |
 | **H** | Help topic for remote sessions covering path resolution and degraded state. |
+
+> **2026-12-04 — G7 step 1: a Session over a socket.** The maintainer chose
+> G7 after the cleanup, in three steps, each its own PR: (1) the wire
+> format, `ProxySession` and a server, passing the unmodified contract
+> suite over loopback (G7.1); (2) `unify-lensd` and `unify-lens --connect`
+> with identical screens (G7.2, G7.5, G7.6, G7.8); (3) degraded state,
+> restarts and security (G7.3, G7.4, G7.7, H). This is step 1.
+>
+> Where it lives. ARCHITECTURE.md put `ProxySession` in `lens/src/session/`.
+> It is in `unify/src/remote/` instead, as the library
+> `vault-unify-remote`, with `SessionServer` beside it and the public header
+> `unify/include/vault-unify-remote.hpp`: both speak only the boundary and
+> link no engine, the contract suite that must run them is the engine's,
+> and a BEAM core would be served by the same server. Boost.Asio, which
+> the engine's xdebug backend already used, is the socket; it is
+> header-only, and the Windows job gains the `boost-asio` port.
+>
+> The wire (`vault-unify-wire.hpp`): length-prefixed frames, a one-byte
+> tag, then the fields in order -- varints, zigzag, IEEE bits, strings with
+> a length. Decoding is strict: a short field, a tag or enumerator out of
+> range, a bool not 0 or 1, a count longer than the message, trailing
+> bytes, or a value nested past 1000 levels is an error with a reason,
+> never a misreading; a lying count costs what was actually sent, not what
+> it claims. A value deeper than that is cut on the way out and marked
+> `truncated`, as a budget would, so `inspect` still reaches below it.
+>
+> What a socket adds, and how each is handled:
+>
+> - **Ids.** A request returns its id at once, so the proxy makes it up and
+>   the server maps its session's id back in every event. Ids for what the
+>   client did not ask for -- a load's startup query, a request made on
+>   the core directly -- are the server's, with the top bit set, and a
+>   query's can be used like any other. The contract subject starts its
+>   ids at 1,000,000 so that an id passed through unmapped cannot match by
+>   luck.
+> - **Order.** The server numbers what it sends, so an answer it makes
+>   itself -- a refused request, an expired resume point -- has its place in
+>   the one gapless stream.
+> - **Losing a connection loses nothing.** Requests are numbered per proxy
+>   and acknowledged; a new connection sends again what was not, and the
+>   handshake says what the server already had, so none is done twice. The
+>   subscription is made again, by the proxy itself, from the last event
+>   delivered -- or from where the server said it began, if none was yet --
+>   and the server replays from the 4096 events it keeps, or says the
+>   point expired. Unanswered sync points are asked again after the
+>   requests. A lost connection is made again for any of these, not only
+>   for something new to send. None of this was in the first version: 3
+>   runs in 25 of the restart cases lost a request written just as the
+>   server went, which TCP had accepted and nobody read; and mutation
+>   testing found that a sync point lost that way waited for ever.
+> - **describe()** answers from the handshake and is refreshed at every
+>   sync point; `close()` zeroes the counters at once, since it released
+>   everything.
+> - **One front end at a time.** A proxy names itself in its handshake; while
+>   one is connected another is refused ("another front end is connected").
+>   The same one, coming back, takes over -- its new connection shuts the
+>   old down -- so it returns past its own half-open connection without a
+>   timeout. (The first version let any newest connection win; with a
+>   proxy that reconnects by itself, two would have taken the session from
+>   each other for ever.) At most eight connections may be shaking hands
+>   at once.
+>
+> One change to the engine: `LocalSession::subscribe()` hands over -- once
+> it returns, the old sink is not called again -- so a server can let its
+> session go and be destroyed. The boundary header says so.
+>
+> Tests. The contract suite gains the subject `proxy`: the local subject's
+> core, served on a loopback port; 26 cases, none skipped.
+> `unify-remote-codec` (10 cases): every message, request, event and debug
+> command round trips field for field, checked by a description written in
+> the test rather than by bytes re-encoded; extremes of integers and
+> doubles; the depth cut; and every refusal above, by its reason, with
+> every specimen cut at every length and damaged at every byte, four ways,
+> decoded without a crash. `unify-remote-session` (22 cases, a real core):
+> replay of exactly what was missed; expiry from before the kept events,
+> past the end, and against another session whose seq is in range; a
+> resubscribe on a live connection, during a flood of output, repeating
+> and skipping nothing; a connection dropped mid-flood, twenty times at
+> different moments, the stream arriving whole; events reaching a
+> subscriber after a drop without its asking, and none from before its
+> subscription; a client taking over its own connection while that is
+> still open; a subscribe made while the server was away made once; ids
+> mapped both ways, a
+> diagnostic's and the startup query's among them, and an id the proxy
+> never had reaching no query; the handshake refusing a wrong token, a
+> stranger, another protocol version and a ninth idle connection; another
+> front end refused, then served; a request sent twice done once; a
+> request and a sync point lost with a server that died unheard, sent
+> again to the one that replaced it; a frame too large to be one;
+> requests made while the server is away; `close`; and a stopped server
+> hearing nothing more from a session that goes on. Clean under ASan,
+> UBSan and LeakSanitizer and under TSan (three runs each); 40 runs of the
+> remote test four at a time and 15 of the suite without a failure.
+>
+> Mutations: 38, of the server and the proxy. 15 lived at first, and each
+> has a case now; all 38 are caught. Three of them were not missing tests
+> but bugs: a sync point written onto a connection as it died waited for
+> ever, since the proxy made a new connection only for something new to
+> send; two front ends would have taken the session from each other for
+> ever; and a proxy coming back to a session that had sent nothing yet
+> resubscribed "from now on", since 0 meant both that and "from the
+> start" -- `Subscribe` says which now. A harness fault is worth a line:
+> restoring a mutated file by renaming its copy back left it older than
+> the object built from the mutant, so the first run of the proxy's
+> mutations ran on the last of the server's as well, and every one looked
+> caught.
+>
+> Not yet, and the next steps': the front end is not told when the
+> connection is lost, only served again when it is back (G7.3); there is
+> no daemon (G7.2) and no listen policy beyond the server's address
+> (G7.7); and a handshake that never comes holds its thread until the
+> server stops, bounded at eight.
 
 ## G8 — Platform
 

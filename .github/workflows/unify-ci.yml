@@ -290,15 +290,16 @@ jobs:
       # as a command AND CMake will accept as a path -- the POSIX form
       # (/c/vcpkg) does only the first of those.
       #
-      # Boost from vcpkg is modular: these are the three ports the engine
-      # actually needs. boost-format is not among them because the xdebug
+      # Boost from vcpkg is modular: these are the ports the engine actually
+      # needs -- boost-asio for the remote session (lens G7), whose library
+      # links no engine. boost-format is not among them because the xdebug
       # backend that uses it is off on Windows (unify/CMakeLists.txt).
       - name: Install Boost (vcpkg)
         run: |
           VCPKG="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")"
           echo "VCPKG=$VCPKG" >> "$GITHUB_ENV"
           "$VCPKG/vcpkg.exe" install --triplet x64-windows \
-            boost-spirit boost-thread boost-filesystem
+            boost-spirit boost-thread boost-filesystem boost-asio
 
       # The default generator on this image is a multi-config Visual Studio
       # one, so the configuration is chosen at build time (--config), not
@@ -320,7 +321,7 @@ jobs:
       - name: Test
         run: |
           ctest -C RelWithDebInfo --output-on-failure \
-                -R "^(lens-|unify-session-|unify-engine-)"
+                -R "^(lens-|unify-session-|unify-engine-|unify-remote-)"
         working-directory: build/lens
 
       # Informational, for now. The engine's golden files pin unify-run's

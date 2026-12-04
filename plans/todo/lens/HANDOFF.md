@@ -15,9 +15,10 @@ caveat, because it still governs the parts nobody has reached yet.
 ## 0. Where this actually stands
 
 **Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
-2026-12-04; see items 2 and 3 below). G3 is done but for G3.7; G7–G9
-are untouched. Engine item E11, real demand, is done (item 4), and E15
-is closed as already done (item 5).**
+2026-12-04; see items 2 and 3 below). G3 is done but for G3.7. G7 is
+under way: step 1 of 3, the remote session itself, passes G7.1 (item 6).
+G8 and G9 are untouched. Engine item E11, real demand, is done (item 4),
+and E15 is closed as already done (item 5).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -28,12 +29,12 @@ are PR #5 (`lens-g3-browser`), built on top of it.
 # The engine
 cmake -S unify -B build/unify -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/unify --parallel
-ctest --test-dir build/unify --output-on-failure        # 41/41
+ctest --test-dir build/unify --output-on-failure        # 43/43
 
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 95/95 -- see below
+ctest --test-dir build/lens --output-on-failure         # 97/97 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -153,7 +154,23 @@ Bindings now cross the boundary as trees rather than as strings.
    that took 4–7 s, over a minute now and then under ASan, past the
    test's 60 s wait, and it fails no more at 500 rounds.
 
-Everything else — G7–G9, engine item E8 — is
+6. **G7, the remote session** -- the maintainer's choice, 2026-12-04, in
+   three steps, each its own PR: (1) the wire format, `ProxySession` and
+   `SessionServer`, passing the unmodified contract suite over loopback
+   (done, 2026-12-04, G7.1); (2) `unify-lensd` and `unify-lens --connect`,
+   the goldens identical over the socket (G7.2, G7.5, G7.6, G7.8); (3)
+   degraded state, daemon restarts, the listen policy and the help topic
+   (G7.3, G7.4, G7.7, H). Step 1 lives in `unify/src/remote/`, library
+   `vault-unify-remote`, header `unify/include/vault-unify-remote.hpp` --
+   not in lens as ARCHITECTURE.md had it, because it links no engine and
+   the contract suite that holds it is the engine's. Read ACCEPTANCE.md's
+   G7 note before step 2: ids are mapped by the server, `seq` is the
+   server's, requests are acknowledged and sent again on a new
+   connection, and one front end is served at a time -- another is
+   refused, the same one coming back takes over. What
+   step 3 must add is listed at the end of that note.
+
+Everything else — G8, G9, engine item E8 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
 staged parse needed no new parse target, only a thread-local staging that

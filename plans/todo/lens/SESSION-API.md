@@ -382,6 +382,16 @@ bounded buffer, or answers `Failed{"resume point expired"}`, after which
 the front end does a full `listing` refresh. Both paths are exercised by
 `FakeSession`, which drops the connection mid-query in every gate's tests.
 
+*(2026-12-04, lens G7 step 1.)* Over a socket the buffer is the server's
+(`SessionServer`, 4096 events, reported as `resumeBufferEvents`), and the
+`seq` a front end sees is the server's numbering, so an answer the server
+makes itself has its place in the stream. A `ProxySession` that loses its
+connection makes a new one at its next message and resubscribes from the
+last event it delivered on its own; a front end that calls `subscribe`
+with a resume point gets that point. A resume point from another session
+-- the daemon restarted -- is expired, whatever its number. `subscribe` is
+also a hand-over: once it returns, the previous sink is not called again.
+
 In-process all of this costs a counter increment. That is the point: the
 expensive-looking parts are free locally and load-bearing remotely, so
 nobody deletes them for local performance.
@@ -427,6 +437,9 @@ rather than left to be discovered:
 ## 8. Contract suite (D7)
 
 One suite, three subjects: `LocalSession`, `FakeSession`, `ProxySession`.
+*(2026-12-04: all three run -- `ProxySession` as the subject `proxy`, over
+loopback to a `SessionServer` in front of a `LocalSession`, with no case
+skipped.)*
 A boundary feature exists when it passes on all three. Representative
 obligations:
 

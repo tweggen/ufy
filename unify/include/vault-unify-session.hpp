@@ -825,6 +825,9 @@ public:
      * itself a full refresh. Both paths are exercised by FakeSession.
      *
      * `resumeFrom == 0` means "from now on".
+     *
+     * A hand-over: once it returns, the previous sink is not called again.
+     * (Lens G7: a SessionServer lets its session go this way, then goes.)
      */
     virtual void subscribe( EventSink& sink, Seq resumeFrom = 0 ) = 0;
 

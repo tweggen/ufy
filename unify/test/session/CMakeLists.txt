@@ -86,13 +86,53 @@ target_include_directories(unify-session-contract PRIVATE
     # suite is the only thing outside src/ that includes it.
     "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
 )
-target_link_libraries(unify-session-contract PRIVATE vault-unify-core)
+target_link_libraries(unify-session-contract PRIVATE vault-unify-core vault-unify-remote)
 if(NOT MSVC)
     target_compile_options(unify-session-contract PRIVATE -Wall -Wextra)
 endif()
 
 add_test(NAME unify-session-contract COMMAND unify-session-contract)
 set_tests_properties(unify-session-contract PROPERTIES TIMEOUT 120)
+
+# ---------------------------------------------------------------------------
+# G7 -- the remote session's wire format, on its own: every message round
+# trips field for field, and every malformed payload is refused.
+# ---------------------------------------------------------------------------
+
+add_executable(unify-remote-codec
+    "${CMAKE_CURRENT_SOURCE_DIR}/remote-codec-test.cpp"
+)
+set_target_properties(unify-remote-codec PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-remote-codec PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# The remote library alone: the codec needs no engine, and this proves it.
+target_link_libraries(unify-remote-codec PRIVATE vault-unify-remote)
+if(NOT MSVC)
+    target_compile_options(unify-remote-codec PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-remote-codec COMMAND unify-remote-codec)
+
+# ...and a real core behind a SessionServer: what the contract leaves open --
+# replay or expiry, the handshake, ids the proxy never gave.
+add_executable(unify-remote-session
+    "${CMAKE_CURRENT_SOURCE_DIR}/remote-session-test.cpp"
+)
+set_target_properties(unify-remote-session PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+)
+target_include_directories(unify-remote-session PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src"
+)
+target_link_libraries(unify-remote-session PRIVATE vault-unify-core vault-unify-remote)
+if(NOT MSVC)
+    target_compile_options(unify-remote-session PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME unify-remote-session COMMAND unify-remote-session)
+set_tests_properties(unify-remote-session PROPERTIES TIMEOUT 120)
 
 # ---------------------------------------------------------------------------
 # G3.7 -- growth under redefinition: a benchmark, deliberately NOT a test.

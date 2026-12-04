@@ -565,6 +565,16 @@ void LocalSession::close()
 void LocalSession::subscribe( EventSink& sink, Seq resumeFrom )
 {
     Guard g( m_mutex );
+    // A hand-over: once this returns, the previous sink is not called again.
+    // An event already taken off the queue is handed to it without the
+    // lock, so wait until that is done -- unless this IS that hand, a sink
+    // resubscribing from its own onEvent(). Lens G7: a SessionServer lets
+    // its session go by subscribing elsewhere, and is destroyed after.
+    if( boost::this_thread::get_id() != m_sessionThreadId ) {
+        while( m_delivering ) {
+            m_cond.wait( g );
+        }
+    }
     m_pSink = &sink;
 
     if( 0 != resumeFrom ) {

@@ -178,6 +178,36 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# vault-unify-remote: a Session over a socket (lens gate G7) -- ProxySession,
+# SessionServer and their wire format. It speaks only the session boundary,
+# so it links no engine; a front end that only connects needs nothing else.
+# Boost.Asio is header-only.
+# ---------------------------------------------------------------------------
+add_library(vault-unify-remote STATIC
+    src/remote/vault-unify-wire.cpp
+    src/remote/vault-unify-proxy-session.cpp
+    src/remote/vault-unify-session-server.cpp
+)
+target_include_directories(vault-unify-remote
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/remote"
+)
+target_compile_features(vault-unify-remote PUBLIC cxx_std_17)
+target_link_libraries(vault-unify-remote PUBLIC Boost::headers Threads::Threads)
+if(TARGET Boost::system)
+    target_link_libraries(vault-unify-remote PUBLIC Boost::system)
+endif()
+if(WIN32)
+    # Windows 10 and later; Asio asks to be told rather than guess.
+    target_compile_definitions(vault-unify-remote PUBLIC _WIN32_WINNT=0x0A00)
+    target_link_libraries(vault-unify-remote PUBLIC ws2_32 mswsock)
+endif()
+if(NOT MSVC)
+    target_compile_options(vault-unify-remote PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
 # unify-run: the CLI front end (see tools/unify-run.cpp for how it drives
 # RuntimeContext / SolveJob). Batch mode is what the golden-output test
 # harness -- the rest of Phase 0 -- invokes; tools/unify-repl.cpp adds the

@@ -73,7 +73,7 @@ C++, see [UI.md](lens/UI.md) §7).
 | D3 | Core capabilities the boundary needs and the engine lacks: clause provenance, output redirection, predicate-scoped retract, definition catalogue, canonical fact printing | `unify/src/` (see §5) |
 | D4 | Image support: `.ufyimg` writer/reader, overwrite policies, startup goal | `unify/src/vault-unify-image.cpp` |
 | D5 | `unify-lens` — the text-mode environment | `lens/` |
-| D6 | `ProxySession` + a reference transport, and a `unify-lensd` head that serves `Session` over it | `lens/proxy/`, `unify/tools/` |
+| D6 | `ProxySession` + a reference transport, and a `unify-lensd` head that serves `Session` over it | `unify/src/remote/` (*2026-12-04: not `lens/proxy/`; it links no engine and the engine's contract suite runs it*), `unify/tools/` |
 | D7 | Contract test suite runnable against *any* `Session` implementation | `unify/test/session/` |
 | D8 | Golden-screen test harness for the TUI, in the style of `test/run-golden-test.sh` | `lens/test/` |
 | D10 | World journal + undo stack, and the `.ufyjournal` crash-recovery sidecar | `lens/model/journal/` |
