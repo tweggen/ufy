@@ -102,9 +102,9 @@ std::uint64_t randomSessionId()
 
 /** One client's connection: its socket and what is queued for it. */
 struct Connection {
-    explicit Connection( tcp::socket s ) : socket( std::move( s ) ) {}
+    explicit Connection( tcp::socket s ) : link( std::move( s ) ) {}
 
-    tcp::socket socket;
+    Link link;
 
     std::mutex              qm;
     std::condition_variable cv;
@@ -138,9 +138,9 @@ struct Connection {
                     out.pop_front();
                 }
                 std::string error;
-                if ( !writeFrame( socket, frame, error ) ) {
+                if ( !writeFrame( link, frame, error ) ) {
                     // The reader notices too, and ends the connection.
-                    shutdownSocket( socket );
+                    link.cancel();
                     return;
                 }
             }
@@ -197,7 +197,7 @@ struct SessionServer::Impl : public us::EventSink {
     // -- the connections, under m ---------------------------------------------
     Connection*             current = nullptr;
     std::condition_variable currentGone;   //!< `current` became null
-    std::set<tcp::socket*>  handshaking;
+    std::set<Link*>         handshaking;
     std::list<std::thread>  workers;       //!< one per accepted connection
     std::vector<std::thread::id> finished; //!< workers done, to be joined
     bool                    failNext = false;
@@ -453,7 +453,7 @@ struct SessionServer::Impl : public us::EventSink {
         }
         const us::Capabilities caps = capabilities();
         std::lock_guard<std::mutex> g( m );
-        conn.enqueue( encode( ServerMessage( Settled{ sync.token, caps } ) ) );
+        conn.enqueue( encode( ServerMessage( Settled{ sync.token, seq, caps } ) ) );
     }
 
     // ---------------------------------------------------------------------------
@@ -468,42 +468,42 @@ struct SessionServer::Impl : public us::EventSink {
 
     void serve( tcp::socket socket )
     {
+        Connection conn( std::move( socket ) );
         {
             std::lock_guard<std::mutex> g( m );
             if ( stopping || handshaking.size() >= kMaxHandshakes ) {
                 return;
             }
-            handshaking.insert( &socket );
+            handshaking.insert( &conn.link );
         }
         std::string payload;
         std::string problem;
         ClientMessage first;
-        const bool read = readFrame( socket, payload, problem )
+        const bool read = readFrame( conn.link, payload, problem )
                           && decode( payload, first, problem );
         {
             std::lock_guard<std::mutex> g( m );
-            handshaking.erase( &socket );
+            handshaking.erase( &conn.link );
         }
         if ( !read ) {
             return;
         }
         const Hello* hello = std::get_if<Hello>( &first );
         if ( !hello || hello->magic != kMagic ) {
-            refuse( socket, "this is a unify session server; the connection did not say hello" );
+            refuse( conn.link.socket(), "this is a unify session server; the connection did not say hello" );
             return;
         }
         if ( hello->version != kProtocolVersion ) {
-            refuse( socket, "protocol version " + std::to_string( hello->version )
-                            + " is not spoken here; this server speaks "
-                            + std::to_string( kProtocolVersion ) );
+            refuse( conn.link.socket(), "protocol version " + std::to_string( hello->version )
+                                        + " is not spoken here; this server speaks "
+                                        + std::to_string( kProtocolVersion ) );
             return;
         }
         if ( !sameSecret( hello->token, opt.token ) ) {
-            refuse( socket, "the token is wrong" );
+            refuse( conn.link.socket(), "the token is wrong" );
             return;
         }
 
-        Connection conn( std::move( socket ) );
         conn.client = hello->client;
         // A proxy names the session it last had. This one: what it has seen
         // is this stream. None: it has seen nothing but what it will see
@@ -511,7 +511,7 @@ struct SessionServer::Impl : public us::EventSink {
         conn.resumable = hello->session == sessionId || hello->session == 0;
         {
             boost::system::error_code ignored;
-            conn.socket.set_option( tcp::no_delay( true ), ignored );
+            conn.link.socket().set_option( tcp::no_delay( true ), ignored );
         }
 
         Welcome welcome;
@@ -527,21 +527,22 @@ struct SessionServer::Impl : public us::EventSink {
             for ( ;; ) {
                 if ( current && current->client != conn.client && !stopping ) {
                     g.unlock();
-                    refuse( conn.socket, "another front end is connected to this session" );
+                    refuse( conn.link.socket(), "another front end is connected to this session" );
                     return;
                 }
                 if ( !current || stopping ) {
                     break;
                 }
-                shutdownSocket( current->socket );
+                current->link.cancel();
                 currentGone.wait( g );
             }
             // stop() shuts down the connection it finds current, so one
             // that becomes current after it has looked must see it stopping.
             if ( stopping ) {
-                shutdownSocket( conn.socket );
+                conn.link.cancel();
             }
             current = &conn;
+            welcome.seq = seq;
             const auto it = received.find( conn.client );
             welcome.received = it == received.end() ? 0 : it->second;
         }
@@ -550,7 +551,7 @@ struct SessionServer::Impl : public us::EventSink {
 
         for ( ;; ) {
             ClientMessage message;
-            if ( !readFrame( conn.socket, payload, problem )
+            if ( !readFrame( conn.link, payload, problem )
                  || !decode( payload, message, problem ) ) {
                 break;
             }
@@ -582,9 +583,9 @@ struct SessionServer::Impl : public us::EventSink {
             currentGone.notify_all();
         }
         conn.stopWriter();
-        shutdownSocket( conn.socket );
+        conn.link.cancel();
         boost::system::error_code ignored;
-        conn.socket.close( ignored );
+        conn.link.socket().close( ignored );
     }
 
     /** Join the workers that have finished. Without m. */
@@ -678,10 +679,10 @@ void SessionServer::stop()
     {
         std::lock_guard<std::mutex> g( s.m );
         if ( s.current ) {
-            shutdownSocket( s.current->socket );
+            s.current->link.cancel();
         }
-        for ( tcp::socket* h : s.handshaking ) {
-            shutdownSocket( *h );
+        for ( Link* h : s.handshaking ) {
+            h->cancel();
         }
         s.currentGone.notify_all();
     }
@@ -705,10 +706,10 @@ void SessionServer::stop()
         workers.swap( s.workers );
         s.finished.clear();
         if ( s.current ) {
-            shutdownSocket( s.current->socket );
+            s.current->link.cancel();
         }
-        for ( tcp::socket* h : s.handshaking ) {
-            shutdownSocket( *h );
+        for ( Link* h : s.handshaking ) {
+            h->cancel();
         }
     }
     for ( std::thread& t : workers ) {

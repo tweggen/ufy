@@ -312,13 +312,13 @@ std::string d( const ur::ServerMessage& m )
     std::visit( [ &o ]( const auto& x ) {
         using T = std::decay_t<decltype( x )>;
         if constexpr ( std::is_same_v<T, ur::Welcome> ) {
-            o << x.version << "," << x.session << "," << x.resumed << "," << x.received << "," << d( x.caps );
+            o << x.version << "," << x.session << "," << x.resumed << "," << x.received << "," << x.seq << "," << d( x.caps );
         } else if constexpr ( std::is_same_v<T, ur::Refused> ) {
             o << x.reason;
         } else if constexpr ( std::is_same_v<T, us::Event> ) {
             o << d( x );
         } else if constexpr ( std::is_same_v<T, ur::Settled> ) {
-            o << x.token << "," << d( x.caps );
+            o << x.token << "," << x.seq << "," << d( x.caps );
         } else if constexpr ( std::is_same_v<T, ur::Subscribed> ) {
             o << x.token << "," << x.from;
         } else {
@@ -573,13 +573,13 @@ std::vector<ur::ServerMessage> specimenServerMessages()
 {
     std::vector<ur::ServerMessage> all;
     ur::Welcome w;
-    w.version = 3; w.session = 91; w.resumed = true; w.received = 90; w.caps = specimenCaps();
+    w.version = 3; w.session = 91; w.resumed = true; w.received = 90; w.seq = 89; w.caps = specimenCaps();
     all.push_back( w );
     all.push_back( ur::Refused{ "the token is wrong" } );
     for ( auto& e : specimenEvents() ) {
         all.push_back( e );
     }
-    all.push_back( ur::Settled{ 92, specimenCaps() } );
+    all.push_back( ur::Settled{ 92, 96, specimenCaps() } );
     all.push_back( ur::Subscribed{ 93, 94 } );
     all.push_back( ur::Ack{ 95 } );
     return all;

@@ -955,6 +955,7 @@ std::string encode( const ServerMessage& message )
             w.uv( m.session );
             w.b( m.resumed );
             w.uv( m.received );
+            w.uv( m.seq );
             put( w, m.caps );
         } else if constexpr ( std::is_same_v<T, Refused> ) {
             w.u8( TagRefused );
@@ -965,6 +966,7 @@ std::string encode( const ServerMessage& message )
         } else if constexpr ( std::is_same_v<T, Settled> ) {
             w.u8( TagSettled );
             w.uv( m.token );
+            w.uv( m.seq );
             put( w, m.caps );
         } else if constexpr ( std::is_same_v<T, Subscribed> ) {
             w.u8( TagSubscribed );
@@ -1038,6 +1040,7 @@ bool decode( const std::string& payload, ServerMessage& out, std::string& error 
             wl.session = r.uv();
             wl.resumed = r.b();
             wl.received = r.uv();
+            wl.seq = r.uv();
             get( r, wl.caps );
             m = std::move( wl );
             break;
@@ -1057,6 +1060,7 @@ bool decode( const std::string& payload, ServerMessage& out, std::string& error 
         case TagSettled: {
             Settled s;
             s.token = r.uv();
+            s.seq = r.uv();
             get( r, s.caps );
             m = std::move( s );
             break;

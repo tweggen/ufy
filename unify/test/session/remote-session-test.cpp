@@ -792,22 +792,29 @@ int main()
     } );
 
     registry.add( "a subscriber is served again after a drop without asking", []() {
-        Rig rig;
-        // Something before the subscription, which it must not bring back.
-        rig.proxy->listing( us::ListingFilter() );
-        rig.settle();
-        Rec rec;
-        rig.proxy->subscribe( rec, 0 );
-        rig.settle();
-        rig.proxy->dropConnection();
-        // Nothing more is asked of the proxy: it comes back for the
-        // subscription's sake, and the event made on the core reaches it.
-        const us::RequestId theirs = rig.local->listing( us::ListingFilter() );
-        UT_CHECK( eventually( [ & ]() { return !rec.all<us::Listing>().empty(); } ) );
-        rig.settle();
-        const auto listings = rec.all<us::Listing>();
-        UT_CHECK_EQ( listings.size(), std::size_t( 1 ) );
-        UT_CHECK_EQ( listings[ 0 ].second.req, theirs | ur::kServerIdBit );
+        // Twice: on a session that has said nothing yet, where every resume
+        // point is 0; and after events the proxy never saw, made on the
+        // core before the subscription -- which it must not bring back.
+        for ( int round = 0; round < 2; ++round ) {
+            Rig rig;
+            if ( round == 1 ) {
+                rig.local->listing( us::ListingFilter() );
+                rig.local->listing( us::ListingFilter() );
+                rig.local->waitUntilQuiet();
+            }
+            Rec rec;
+            rig.proxy->subscribe( rec, 0 );
+            rig.settle();
+            rig.proxy->dropConnection();
+            // Nothing more is asked of the proxy: it comes back for the
+            // subscription's sake, and the event made on the core reaches it.
+            const us::RequestId theirs = rig.local->listing( us::ListingFilter() );
+            UT_CHECK( eventually( [ & ]() { return !rec.all<us::Listing>().empty(); } ) );
+            rig.settle();
+            const auto listings = rec.all<us::Listing>();
+            UT_CHECK_MSG( listings.size() == 1, "round " << round << ": " << listings.size() << " listings" );
+            UT_CHECK_EQ( listings.back().second.req, theirs | ur::kServerIdBit );
+        }
     } );
 
     registry.add( "a client coming back takes over its old connection, still open", []() {

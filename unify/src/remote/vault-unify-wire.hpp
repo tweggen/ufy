@@ -163,13 +163,17 @@ using ClientMessage = std::variant< Hello, Request, Subscribe, Sync, Close >;
  * later Hello to come back to; `resumed` says this connection did. `caps`
  * is what describe() answers until the next Settled. `received` is the
  * last request `cseq` this server has had from the Hello's client: the
- * proxy sends again only those after it.
+ * proxy sends again only those after it. `seq` is the last event the
+ * session has published: a subscription made from now on begins no
+ * earlier, which is where a proxy resumes if it loses the connection
+ * before the server has said (Subscribed::from).
  */
 struct Welcome {
     std::uint32_t    version = kProtocolVersion;
     std::uint64_t    session = 0;
     bool             resumed = false;
     std::uint64_t    received = 0;
+    us::Seq          seq = 0;
     us::Capabilities caps;
 };
 
@@ -196,9 +200,10 @@ struct Subscribed {
 /** Requests up to `cseq` have been had, and none is needed again. */
 struct Ack { std::uint64_t cseq = 0; };
 
-/** The answer to Sync, with describe()'s answer as of now. */
+/** The answer to Sync, with describe()'s answer and the last seq, as of now. */
 struct Settled {
     std::uint64_t    token = 0;
+    us::Seq          seq = 0;
     us::Capabilities caps;
 };
 

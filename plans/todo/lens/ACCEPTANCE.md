@@ -1193,6 +1193,10 @@ Three harnesses, all in the repo's established golden style
 >   runs in 25 of the restart cases lost a request written just as the
 >   server went, which TCP had accepted and nobody read; and mutation
 >   testing found that a sync point lost that way waited for ever.
+> - **Stopping a reader** is done by a flag it looks at between short waits
+>   for readability, not by shutting the socket down alone: that wakes a
+>   blocked `recv` on Linux but not on Windows, where the first CI run hung
+>   in the case that takes over a connection still open.
 > - **describe()** answers from the handshake and is refreshed at every
 >   sync point; `close()` zeroes the counters at once, since it released
 >   everything.
@@ -1237,14 +1241,20 @@ Three harnesses, all in the repo's established golden style
 > UBSan and LeakSanitizer and under TSan (three runs each); 40 runs of the
 > remote test four at a time and 15 of the suite without a failure.
 >
-> Mutations: 38, of the server and the proxy. 15 lived at first, and each
-> has a case now; all 38 are caught. Three of them were not missing tests
+> Mutations: 40, of the server and the proxy. 15 lived at first, and each
+> has a case now; all 40 are caught. Three of them were not missing tests
 > but bugs: a sync point written onto a connection as it died waited for
 > ever, since the proxy made a new connection only for something new to
 > send; two front ends would have taken the session from each other for
 > ever; and a proxy coming back to a session that had sent nothing yet
 > resubscribed "from now on", since 0 meant both that and "from the
-> start" -- `Subscribe` says which now. A harness fault is worth a line:
+> start" -- `Subscribe` says which now. CI found a fourth on its first run,
+> once in thirty rounds under ASan: a connection lost before the server had
+> confirmed a subscription left the proxy no resume point, and it
+> resubscribed from then, missing what came between. Now `subscribe()`
+> resumes no earlier than the last seq the server has told it of (in
+> `Welcome` and `Settled`), made exact by the confirmation. A harness
+> fault is worth a line:
 > restoring a mutated file by renaming its copy back left it older than
 > the object built from the mutant, so the first run of the proxy's
 > mutations ran on the last of the server's as well, and every one looked

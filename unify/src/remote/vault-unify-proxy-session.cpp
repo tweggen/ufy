@@ -80,7 +80,7 @@ struct ProxySession::Impl {
     std::uint64_t    sessionId = 0;
 
     // -- the connection, under m ----------------------------------------------
-    std::unique_ptr<tcp::socket> socket;
+    std::unique_ptr<Link> socket;
     bool        connected = false;   //!< `socket` is live and its reader reading
     bool        closed = false;      //!< close() was called
     bool        stopping = false;    //!< the destructor runs
@@ -102,7 +102,9 @@ struct ProxySession::Impl {
     std::uint64_t  markerToken = 0;
     std::uint64_t  nextSubscribeToken = 0;
     us::Seq        resumePoint = 0;          //!< where a new connection resumes...
-    bool           haveResumePoint = false;  //!< ...if there is one yet
+    bool           haveResumePoint = false;  //!< ...if there is one yet...
+    bool           provisional = false;      //!< ...or only a guess, until Subscribed
+    us::Seq        knownSeq = 0;             //!< the latest seq the server has said
 
     // -- sync points, under m -------------------------------------------------
     std::uint64_t nextSyncToken = 0;
@@ -153,19 +155,19 @@ struct ProxySession::Impl {
      */
     bool open( std::string& problem )
     {
-        std::unique_ptr<tcp::socket> s( new tcp::socket( io ) );
+        std::unique_ptr<Link> s( new Link( tcp::socket( io ) ) );
         boost::system::error_code ec;
         tcp::resolver resolver( io );
         const auto endpoints = resolver.resolve( opt.host, std::to_string( opt.port ), ec );
         if ( !ec ) {
-            asio::connect( *s, endpoints, ec );
+            asio::connect( s->socket(), endpoints, ec );
         }
         if ( ec ) {
             problem = "cannot connect to " + opt.host + ":" + std::to_string( opt.port )
                       + ": " + ec.message();
             return false;
         }
-        s->set_option( tcp::no_delay( true ), ec );
+        s->socket().set_option( tcp::no_delay( true ), ec );
 
         Hello hello;
         hello.token = opt.token;
@@ -196,6 +198,7 @@ struct ProxySession::Impl {
         std::lock_guard<std::mutex> g( m );
         adoptCapabilities( welcome->caps );
         sessionId = welcome->session;
+        knownSeq = welcome->seq;
 
         // Begin the queue again: the subscription, the requests the server
         // has not had, the sync points not answered -- then what was queued.
@@ -228,7 +231,7 @@ struct ProxySession::Impl {
 
         socket = std::move( s );
         connected = true;
-        tcp::socket* live = socket.get();
+        Link* live = socket.get();
         reader = std::thread( [ this, live ]() { readLoop( *live ); } );
         cv.notify_all();
         return true;
@@ -241,7 +244,7 @@ struct ProxySession::Impl {
         {
             std::lock_guard<std::mutex> g( m );
             if ( socket ) {
-                shutdownSocket( *socket );
+                socket->cancel();
             }
             old = std::move( reader );
         }
@@ -251,13 +254,13 @@ struct ProxySession::Impl {
         std::lock_guard<std::mutex> g( m );
         if ( socket ) {
             boost::system::error_code ignored;
-            socket->close( ignored );
+            socket->socket().close( ignored );
             socket.reset();
         }
         connected = false;
     }
 
-    void readLoop( tcp::socket& s )
+    void readLoop( Link& s )
     {
         {
             std::lock_guard<std::mutex> g( m );
@@ -280,6 +283,9 @@ struct ProxySession::Impl {
             } else if ( const Settled* settled = std::get_if<Settled>( &message ) ) {
                 std::lock_guard<std::mutex> g( m );
                 adoptCapabilities( settled->caps );
+                if ( settled->seq > knownSeq ) {
+                    knownSeq = settled->seq;
+                }
                 if ( settled->token > settledUpTo ) {
                     settledUpTo = settled->token;
                 }
@@ -289,9 +295,10 @@ struct ProxySession::Impl {
                 std::lock_guard<std::mutex> g( m );
                 if ( sub->token == markerToken ) {
                     awaitingMarker = false;
-                    if ( !haveResumePoint ) {
+                    if ( !haveResumePoint || provisional ) {
                         resumePoint = sub->from;
                         haveResumePoint = true;
+                        provisional = false;
                     }
                 }
             } else {
@@ -302,7 +309,7 @@ struct ProxySession::Impl {
         std::lock_guard<std::mutex> g( m );
         if ( socket.get() == &s ) {
             connected = false;
-            shutdownSocket( s );
+            s.cancel();
         }
         cv.notify_all();
     }
@@ -318,6 +325,10 @@ struct ProxySession::Impl {
             target = sink;
             resumePoint = event.header.seq;
             haveResumePoint = true;
+            provisional = false;
+            if ( event.header.seq > knownSeq ) {
+                knownSeq = event.header.seq;
+            }
             ++delivering;
         }
         // Without the lock: a sink that issues a request from onEvent is
@@ -352,7 +363,7 @@ struct ProxySession::Impl {
     {
         for ( ;; ) {
             std::string frame;
-            tcp::socket* s = nullptr;
+            Link* s = nullptr;
             bool reconnect = false;
             {
                 std::unique_lock<std::mutex> g( m );
@@ -480,7 +491,7 @@ void ProxySession::dropConnection()
 {
     std::lock_guard<std::mutex> g( m_impl->m );
     if ( m_impl->socket ) {
-        shutdownSocket( *m_impl->socket );
+        m_impl->socket->cancel();
     }
 }
 
@@ -519,8 +530,13 @@ void ProxySession::subscribe( us::EventSink& sink, us::Seq resumeFrom )
     }
     p.handOver( g );
     p.sink = &sink;
-    p.resumePoint = resumeFrom;
-    p.haveResumePoint = resumeFrom != 0;
+    // From now on begins no earlier than the last seq the server has said:
+    // a guess, made exact when the server confirms (Subscribed::from), but
+    // a safe one -- a connection lost before then resumes there and misses
+    // nothing, at worst bringing an event or two from just before.
+    p.resumePoint = resumeFrom != 0 ? resumeFrom : p.knownSeq;
+    p.haveResumePoint = true;
+    p.provisional = resumeFrom == 0;
     p.queue.push_back( p.subscription( resumeFrom, resumeFrom != 0 ) );
     p.cv.notify_all();
 }

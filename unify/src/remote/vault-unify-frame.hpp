@@ -17,7 +17,12 @@
 #include <boost/asio/write.hpp>
 
 #include <array>
+#include <atomic>
 #include <string>
+
+#if !defined( _WIN32 )
+#include <poll.h>
+#endif
 
 namespace vault {
 namespace unify {
@@ -77,11 +82,111 @@ inline bool readFrame( tcp::socket& socket, std::string& payload, std::string& e
     return true;
 }
 
-/** Wake a reader blocked on `socket`, from another thread. */
+/** Wake a reader blocked on `socket`, from another thread -- on POSIX. */
 inline void shutdownSocket( tcp::socket& socket )
 {
     boost::system::error_code ignored;
     socket.shutdown( tcp::socket::shutdown_both, ignored );
+}
+
+/**
+ * A connected socket that another thread can stop being read.
+ *
+ * Shutting a socket down wakes a recv() blocked on it on Linux, but not on
+ * Windows, where only closing it does -- and closing a socket another
+ * thread is reading is a race on every platform. So a Link is read in
+ * short waits for readability, each of which looks at `cancel()`'s flag:
+ * a reader notices within kPollMs wherever it runs, and at once where the
+ * shutdown that cancel() also does wakes it.
+ */
+class Link {
+public:
+    static constexpr int kPollMs = 50;
+
+    explicit Link( tcp::socket s ) : m_socket( std::move( s ) ) {}
+
+    tcp::socket& socket() { return m_socket; }
+
+    /** From any thread: the reader stops, and writes fail. */
+    void cancel()
+    {
+        m_cancelled = true;
+        shutdownSocket( m_socket );
+    }
+
+    bool cancelled() const { return m_cancelled; }
+
+    /** Wait until there is something to read, or the link is cancelled. */
+    bool waitReadable()
+    {
+        const auto fd = m_socket.native_handle();
+        while ( !m_cancelled ) {
+#if defined( _WIN32 )
+            WSAPOLLFD p;
+            p.fd = fd;
+            p.events = POLLRDNORM;
+            p.revents = 0;
+            const int r = ::WSAPoll( &p, 1, kPollMs );
+#else
+            pollfd p;
+            p.fd = fd;
+            p.events = POLLIN;
+            p.revents = 0;
+            const int r = ::poll( &p, 1, kPollMs );
+#endif
+            if ( r != 0 ) {
+                // Readable, closed, or an error: the read will say which.
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Read exactly `n` bytes, unless cancelled or the peer goes. */
+    bool readExact( char* data, std::size_t n, std::string& error )
+    {
+        std::size_t got = 0;
+        while ( got < n ) {
+            if ( !waitReadable() ) {
+                error = "the connection was let go";
+                return false;
+            }
+            boost::system::error_code ec;
+            got += m_socket.read_some( asio::buffer( data + got, n - got ), ec );
+            if ( ec ) {
+                error = ec == asio::error::eof ? "the connection was closed" : ec.message();
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    tcp::socket       m_socket;
+    std::atomic<bool> m_cancelled{ false };
+};
+
+inline bool writeFrame( Link& link, const std::string& payload, std::string& error )
+{
+    return writeFrame( link.socket(), payload, error );
+}
+
+inline bool readFrame( Link& link, std::string& payload, std::string& error )
+{
+    unsigned char header[ 4 ];
+    if ( !link.readExact( reinterpret_cast<char*>( header ), sizeof( header ), error ) ) {
+        return false;
+    }
+    const std::uint32_t n = static_cast<std::uint32_t>( header[ 0 ] )
+                          | static_cast<std::uint32_t>( header[ 1 ] ) << 8
+                          | static_cast<std::uint32_t>( header[ 2 ] ) << 16
+                          | static_cast<std::uint32_t>( header[ 3 ] ) << 24;
+    if ( n > kMaxFrameBytes ) {
+        error = "the peer sent a frame larger than a frame may be";
+        return false;
+    }
+    payload.resize( n );
+    return n == 0 || link.readExact( &payload[ 0 ], n, error );
 }
 
 } // namespace remote
