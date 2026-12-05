@@ -50,7 +50,9 @@ struct HelpTopic {
  */
 class HelpBook {
 public:
-    HelpBook( const CommandTable& commands, const Keymap& keymap );
+    /** `extra`: the modules' pages (module.hpp), after the shell's own. */
+    HelpBook( const CommandTable& commands, const Keymap& keymap,
+              const std::vector<HelpTopic>& extra = {} );
 
     /** A topic by id, or null. */
     const HelpTopic* topic( const std::string& id ) const;

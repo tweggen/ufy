@@ -16,7 +16,9 @@ caveat, because it still governs the parts nobody has reached yet.
 
 **Gates G0, G1, G2, G4, G5, G6, G7 and G8 are CLOSED (G4 on 2026-12-02,
 G6 on 2026-12-04, G7 and G8 on 2026-12-05; see items 2, 3 and 6 below).
-G3 is done but for G3.7. G9 is untouched. Every engine item is done: E11, real demand
+G3 is done but for G3.7. G9 is under way: step 1 of 3 -- the module
+interface, the nine panels ported onto it, the conformance test -- is
+done; the config file and the test-runner module follow. Every engine item is done: E11, real demand
 (item 4), E15 (item 5), and E8, honest cancel, last (2026-12-05).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
@@ -208,7 +210,9 @@ test harnesses. Its second closed it: the Git Bash refusal on
 `GetConsoleMode`, VT processing switched on by lens, the C-c of `C-x C-c`
 a key rather than a signal on a Windows console, real-terminal screen
 tests on a pty and on ConPTY, and every golden frame checked for meaning
-carried by colour alone. G9 is untouched. Engine item E8, honest
+carried by colour alone. G9 step 1 made the nine panels modules on an
+interface a new one can plug into without touching lens (ACCEPTANCE.md's
+G9 note). Engine item E8, honest
 cancel, is done (2026-12-05): a running goal stops at its next step,
 whether or not it ever finds a solution; see ACCEPTANCE.md's E8 note. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The

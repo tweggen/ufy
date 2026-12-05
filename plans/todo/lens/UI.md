@@ -384,6 +384,27 @@ deliberately not designed for one. The forward path, if it is ever wanted,
 is a module implemented *in Unify* driving the command table through the
 session — which is additive and is why the command table is data.
 
+*(2026-12-05, gate G9 step 1: built, as `lens/src/model/module.hpp`, and
+the nine panels are modules on it, in `lens/src/panels/`. Four things differ
+from the sketch above. `Module::panels()` returns the module's own `Panel`
+objects rather than creating one per tile: modules hold no state, so a
+panel's state lives in the Model -- in the Model's own members for the
+panels lens ships, which share it (results, the catalogue, the debugger),
+and in a slot of its own for any other module (`makeState()`,
+`Model::moduleState()`). `onEvent` is `onSessionEvent( Model&, event )`,
+called after the Model has folded the event, and a module that wants
+something issued queues it (`Model::queueRequest`). A Panel is the pure pair
+plus what the shell has to ask of any tile: its title, the topic F1 opens on
+it, and how its viewport follows its cursor. And `bindKeys( Keymap& )` gives a
+module its default bindings, assembled with the shell's by
+`installDefaults()`. Registration is `LENS_MODULE( Type )`; the directory's
+CMakeLists.txt calls `lens_module()`, which makes it an object library so the
+linker cannot drop the self-registering translation unit. `PanelKind` is a
+name rather than an enumerator, so a module can add one. The command order --
+and so the menus, `M-x` and the generated key page -- is the modules'
+`ModuleInfo::order`, which kept every golden screen byte-identical across the
+port.)*
+
 ### 7.2 What a module gets, and owes
 
 **Gets**, without lens changing: menu entries, hint-line keys, `M-x`

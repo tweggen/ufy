@@ -21,12 +21,18 @@ itself is specified in [SESSION-API.md](SESSION-API.md); the screen in
    app/        composition root: parse argv, build a Session, run the loop
    model/      Model, Event, Command  -- pure, no I/O, no framework types
    panels/     the nine v1 IDE modules (see UI.md section 3)
-   modreg/     module registry, command table, keymap resolution
+   modules/    IDE modules added since -- one directory each (UI.md section 7)
+   modreg/     command table, keymap resolution, generated help
    layout/     tiling tree, geometry solver, layout presets
    term/       FTXUI containment: Screen -> cell grid, key decoding, resize
    session/    ProxySession + transports (LocalSession lives in the engine)
    test/       golden-screen harness, key-script driver
 ```
+
+*(2026-12-05, gate G9: the module interface and its registry are in
+`model/module.hpp`, not `modreg/` -- a panel needs the Model and the cell
+grid, and `modreg/` stays below both, pure. The shell dispatches through the
+interface; `panels/` and `modules/` implement it.)*
 
 The dependency rule is one arrow: `app → panels → model`, and
 `app → term`. **`model/` and `panels/` include no FTXUI header and no

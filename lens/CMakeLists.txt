@@ -172,15 +172,69 @@ if(NOT MSVC)
     target_compile_options(lens-model PRIVATE -Wall -Wextra)
 endif()
 
+# ---------------------------------------------------------------------------
+# The shell -- the model, the view, the stock layouts -- and the modules.
+#
+# One object library, linked into the app and into every test that wants
+# lens as shipped. It was a list of the same four sources repeated in each
+# of those, and with modules (src/model/module.hpp, gate G9) a list would
+# have to be repeated a fifth time for every module: object files, because a
+# module registers itself from a static object no other file names, and the
+# linker drops an archive member nobody references.
+# ---------------------------------------------------------------------------
+
+add_library(lens-shell OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/module.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/panel-kit.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+)
+target_link_libraries(lens-shell PUBLIC lens-model lens-modreg lens-layout)
+if(NOT MSVC)
+    target_compile_options(lens-shell PRIVATE -Wall -Wextra)
+endif()
+
+# lens_module(<target> <sources>...) -- what a module's CMakeLists.txt calls.
+#
+# Makes the module an object library over the model (and nothing else: the
+# layering gate holds src/panels/ and src/modules/ to model/'s rules), and
+# adds it to the list lens_use_shell() links. A module is then a directory
+# with a CMakeLists.txt that calls this, and one add_subdirectory() line
+# below -- the whole of what adding one costs (UI.md section 7.1).
+function(lens_module target)
+    add_library(${target} OBJECT ${ARGN})
+    target_link_libraries(${target} PUBLIC lens-model lens-modreg lens-layout)
+    if(NOT MSVC)
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    set_property(GLOBAL APPEND PROPERTY LENS_MODULE_TARGETS ${target})
+endfunction()
+
+# What a module's own golden screens use, as the shell's do (G9.4): the
+# standard harness and where its goldens live. Set before the modules, so
+# their CMakeLists.txt can name them.
+set(LENS_SCREEN_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/test/run-screen-test.sh")
+set(LENS_SCREEN_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/test/screens")
+set(LENS_GOLDEN_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+
+# The modules, one line each. src/panels/ is the nine panels lens ships.
+add_subdirectory(src/panels)
+
+get_property(LENS_MODULES GLOBAL PROPERTY LENS_MODULE_TARGETS)
+
+# lens_use_shell(<target>) -- link the shell and every module into it.
+function(lens_use_shell target)
+    target_link_libraries(${target} PRIVATE lens-shell ${LENS_MODULES})
+endfunction()
+
 # The shell's own behaviour needs the model, the view and the layouts, so it
 # links the same sources the app does rather than a library -- they are not
 # worth a library of their own until a second consumer appears.
 add_executable(lens-shell-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/shell-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-shell-test)
 target_link_libraries(lens-shell-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-shell-test PRIVATE -Wall -Wextra)
@@ -190,12 +244,20 @@ set_tests_properties(lens-shell PROPERTIES TIMEOUT 120)
 
 # Gate G5: the Solutions table, the Inspector and Diagnostics, asserted on
 # the model with hand-built session events (test/inspect-test.cpp says why).
+# G9: the module conformance test over every module linked in, and a probe
+# module lens has never heard of, defined in the test itself.
+add_executable(lens-module-test "${CMAKE_CURRENT_SOURCE_DIR}/test/module-test.cpp")
+lens_use_shell(lens-module-test)
+if(NOT MSVC)
+    target_compile_options(lens-module-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-module COMMAND lens-module-test)
+set_tests_properties(lens-module PROPERTIES TIMEOUT 120)
+
 add_executable(lens-inspect-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/inspect-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-inspect-test)
 target_link_libraries(lens-inspect-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-inspect-test PRIVATE -Wall -Wextra)
@@ -206,10 +268,8 @@ set_tests_properties(lens-inspect PROPERTIES TIMEOUT 120)
 # Gate G3: the Catalogue and the Source panel's definition view, on the model.
 add_executable(lens-browser-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/browser-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-browser-test)
 target_link_libraries(lens-browser-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-browser-test PRIVATE -Wall -Wextra)
@@ -233,10 +293,8 @@ set_tests_properties(lens-editor PROPERTIES TIMEOUT 120)
 # drawn, in the Solutions table and under the Source panel's cursor.
 add_executable(lens-width-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/width-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-width-test)
 target_link_libraries(lens-width-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-width-test PRIVATE -Wall -Wextra)
@@ -248,10 +306,8 @@ set_tests_properties(lens-width PROPERTIES TIMEOUT 120)
 # builtins from describe() and the variables of the clause the point is in.
 add_executable(lens-completion-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/completion-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-completion-test)
 target_link_libraries(lens-completion-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-completion-test PRIVATE -Wall -Wextra)
@@ -265,10 +321,8 @@ set_tests_properties(lens-completion PROPERTIES TIMEOUT 120)
 add_executable(lens-interaction-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/interaction-test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/driver.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-interaction-test)
 target_link_libraries(lens-interaction-test PRIVATE lens-model lens-modreg lens-layout)
 if(NOT MSVC)
     target_compile_options(lens-interaction-test PRIVATE -Wall -Wextra)
@@ -284,11 +338,9 @@ set_tests_properties(lens-interaction PROPERTIES TIMEOUT 120)
 # the model rather than on a grid.
 add_executable(lens-session-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/session-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-session-test)
 target_link_libraries(lens-session-test PRIVATE lens-model lens-modreg lens-layout
                                               vault-unify-core vault-unify-remote)
 target_include_directories(lens-session-test PRIVATE "${LENS_UNIFY_DIR}/src")
@@ -311,11 +363,9 @@ set_tests_properties(lens-session-remote PROPERTIES TIMEOUT 300)
 # and the help topic -- on the model, and against a real engine.
 add_executable(lens-debug-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/debug-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-debug-test)
 target_link_libraries(lens-debug-test PRIVATE lens-model lens-modreg lens-layout
                                             vault-unify-core vault-unify-remote)
 target_include_directories(lens-debug-test PRIVATE "${LENS_UNIFY_DIR}/src")
@@ -329,11 +379,9 @@ set_tests_properties(lens-debug-remote PROPERTIES TIMEOUT 300)
 
 add_executable(lens-image-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/image-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-image-test)
 target_link_libraries(lens-image-test PRIVATE lens-model lens-modreg lens-layout
                                             vault-unify-core vault-unify-remote)
 target_include_directories(lens-image-test PRIVATE "${LENS_UNIFY_DIR}/src")
@@ -349,11 +397,9 @@ set_tests_properties(lens-image-remote PROPERTIES TIMEOUT 300)
 # back -- the same session, one that expired, one replaced. Remote only.
 add_executable(lens-remote-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/remote-test.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(lens-remote-test)
 target_link_libraries(lens-remote-test PRIVATE lens-model lens-modreg lens-layout
                                              vault-unify-core vault-unify-remote)
 target_include_directories(lens-remote-test PRIVATE "${LENS_UNIFY_DIR}/src")
@@ -419,15 +465,13 @@ endif()
 
 add_executable(unify-lens
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/local-requests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/history-file.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/driver.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/app/spec.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
+lens_use_shell(unify-lens)
 target_link_libraries(unify-lens PRIVATE lens-model lens-modreg lens-layout
                                        vault-unify-core vault-unify-remote)
 target_include_directories(unify-lens PRIVATE "${LENS_UNIFY_DIR}/src")
@@ -567,9 +611,6 @@ endif()
 # ---------------------------------------------------------------------------
 
 if(BASH_PROGRAM)
-    set(LENS_SCREEN_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/test/run-screen-test.sh")
-    set(LENS_SCREEN_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/test/screens")
-    set(LENS_GOLDEN_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
 
     # name | geometry | layout | key script
     set(LENS_SCREENS

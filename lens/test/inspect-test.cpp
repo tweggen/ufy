@@ -33,8 +33,7 @@ Model makeModel( const char* layout = "full", int w = 160, int h = 50 )
 {
     Model model;
     model.setGeometry( w, h );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, layout );
     model.rebuildHelp();
     return model;
@@ -435,8 +434,7 @@ int main()
          */
         Model model;
         model.setGeometry( 120, 40 );
-        registerShellCommands( model );
-        model.keymap() = defaultKeymap();
+        installDefaults( model );
         model.layout() = LayoutTree( model.addBuffer( "Inspector", {}, PanelKind::Inspector ) );
         model.rebuildHelp();
         UT_CHECK( model.transcript() == NULL );

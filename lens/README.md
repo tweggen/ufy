@@ -427,7 +427,9 @@ re-recordings.
 ```
 src/
   app/      composition root: argv, the model, the loop
-  model/    Model, Event, the cell grid, view  -- pure
+  model/    Model, Event, the cell grid, view, the module interface  -- pure
+  panels/   the nine panels lens ships, each a module  -- pure
+  modules/  modules added since, one directory each  -- pure
   modreg/   command table, keymaps, generated help  -- pure
   layout/   tiling tree and geometry solver  -- pure
   term/     FTXUI, and nothing else in the tree sees it
@@ -441,6 +443,29 @@ and nothing else — no engine header, no Boost, no FTXUI. `layout/` and
 This is what makes both the golden-screen harness and the framework swap
 possible, and it is checked mechanically by `test/check-layering.sh` rather
 than by convention.
+
+### Adding a module
+
+Everything a tile shows is a module (`src/model/module.hpp`), the panels lens
+ships included. A module gets commands — and through them menu entries,
+`M-x` and hint-line keys —, default key bindings, help topics, tiles and every
+session event, and owes help text for each command and purity: `view`
+performs no I/O, `fold` does not block. Adding one changes no existing source
+file:
+
+1. A directory, `src/modules/<name>/`, with the module's sources. One of them
+   ends in `LENS_MODULE( TheModule );`.
+2. In it, a `CMakeLists.txt` calling `lens_module( <target> <sources>... )` —
+   and, if it has golden screens, `add_test` lines using
+   `${LENS_SCREEN_RUNNER}` as the others do.
+3. One line in `lens/CMakeLists.txt`, under "The modules, one line each":
+   `add_subdirectory(src/modules/<name>)`.
+
+Its state lives in the Model, not the module (`makeState()`,
+`Model::moduleState()`), so `view` stays a function of the model.
+`lens-module` holds every linked module to the conformance test, and the
+layering gate holds `src/modules/` to `model/`'s rules — no engine header,
+no Boost, no FTXUI, and no header for I/O or waiting.
 
 ## Status
 

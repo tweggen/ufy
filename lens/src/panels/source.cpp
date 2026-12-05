@@ -1,0 +1,598 @@
+/**
+ * @file panels/source.cpp
+ *
+ * The Source panel -- G3.2 and G5.3: a definition in the editor, F3 to
+ * redefine it, or the place a diagnostic points at.
+ *
+ * A module like any other (model/module.hpp): its view and its keys, its
+ * commands and their default bindings, and its help pages. What it shows
+ * lives in the Model, which folds the session's events into it.
+ */
+
+#include "../model/module.hpp"
+#include "../model/panel-kit.hpp"
+#include "../model/completion.hpp"
+#include "../model/text-wrap.hpp"
+#include "../model/unicode.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace lens {
+
+namespace {
+
+/** The Source panel has the keyboard, on a definition's text (not the selector). */
+bool sourceEditorFocused( const Model& model )
+{
+    const Buffer* focused = model.focusedBuffer();
+    return focused && focused->kind == PanelKind::Source
+        && model.sourceShows() == Model::SourceShows::Definition
+        && model.sourceDefinition().set
+        && !model.sourceDefinition().selectorFocused;
+}
+
+/**
+ * Tab in the Source editor (G3.6 part 3): complete the name before the
+ * point from the catalogue and describe()'s builtins, or a `$name` from
+ * its clause. One undo step; the candidates go to the message line.
+ */
+void completeInSource( Model& model )
+{
+    std::vector<us::PredicateKey> predicates;
+    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+        /* A desugaring helper is the engine's, not something to call. */
+        if( e.origin.kind != us::Origin::Kind::Synthesized ) {
+            predicates.push_back( e.key );
+        }
+    }
+    const std::vector<us::PredicateKey>& builtins = model.capabilities().builtins;
+    predicates.insert( predicates.end(), builtins.begin(), builtins.end() );
+
+    SourceDefinition& d = model.sourceDefinition();
+    const Completion c = completeAt( d.editor.text(), d.editor.point(), predicates );
+    if( c.kind == Completion::Kind::Nothing ) {
+        model.setMessage( c.why );
+        return;
+    }
+    if( c.candidates.empty() ) {
+        model.setMessage( c.kind == Completion::Kind::Variable
+                              ? "no variable in this clause begins with " + c.prefix
+                              : "no predicate begins with " + c.prefix );
+        return;
+    }
+    if( c.common.size() > c.prefix.size() ) {
+        d.editor.insertStep( c.common.substr( c.prefix.size() ) );
+        d.dirty = d.editor.text() != d.baseline;
+    }
+
+    /* As many as the line holds, and how many it did not. */
+    const std::size_t budget = (std::size_t) std::max( 20, model.width() - 2 );
+    std::string list;
+    std::size_t listed = 0;
+    for( ; listed < c.shown.size(); ++listed ) {
+        const std::string more = "  (+" + std::to_string( c.shown.size() - listed ) + " more)";
+        const std::string next = ( listed ? "  " : "" ) + c.shown[listed];
+        if( list.size() + next.size()
+                + ( listed + 1 < c.shown.size() ? more.size() : 0 ) > budget ) {
+            list += more;
+            break;
+        }
+        list += next;
+    }
+    model.setMessage( list );
+}
+
+/**
+ * G3.3 and G3.6: the Source panel's definition, edited in place.
+ *
+ * The keys only; the editing is EditBuffer's (editor.hpp), which the
+ * property test holds to never losing text. Undo and redo are commands
+ * (`edit.undo` on C-z, `edit.redo` on M-z) because the keymap sees them
+ * first; everything else unbound reaches here.
+ */
+std::vector<CommandRequest> foldSource( Model& model, const Key& key )
+{
+    if( model.sourceShows() != Model::SourceShows::Definition ) {
+        return std::vector<CommandRequest>();
+    }
+    SourceDefinition& d = model.sourceDefinition();
+    EditBuffer& e = d.editor;
+    const Rect inner = model.innerRectOf( model.layout().focused() );
+    const int page = std::max( 1, sourceTextRows( inner.h ) );
+
+    if( d.selectorFocused ) {
+        if( key.code == Key::Code::Left ) {
+            d.policy = ( d.policy + 2 ) % 3;
+        } else if( key.code == Key::Code::Right ) {
+            d.policy = ( d.policy + 1 ) % 3;
+        } else if( key.code == Key::Code::Down || key.code == Key::Code::Escape ) {
+            d.selectorFocused = false;
+        }
+        return std::vector<CommandRequest>();
+    }
+
+    switch( key.code ) {
+    case Key::Code::Up:
+        if( key.ctrl )                   { e.moveParagraphUp(); }
+        else if( e.pointLine() == 0 )    { d.selectorFocused = true; }
+        else                             { e.moveUp(); }
+        break;
+    case Key::Code::Down:
+        if( key.ctrl ) { e.moveParagraphDown(); } else { e.moveDown(); }
+        break;
+    case Key::Code::PageUp:
+        for( int i = 0; i < page; ++i ) { e.moveUp(); }
+        break;
+    case Key::Code::PageDown:
+        for( int i = 0; i < page; ++i ) { e.moveDown(); }
+        break;
+    case Key::Code::Left:
+        if( key.ctrl ) { e.moveWordLeft(); } else { e.moveLeft(); }
+        break;
+    case Key::Code::Right:
+        if( key.ctrl ) { e.moveWordRight(); } else { e.moveRight(); }
+        break;
+    case Key::Code::Home:
+        if( key.ctrl ) { e.moveBufferStart(); } else { e.moveLineStart(); }
+        break;
+    case Key::Code::End:
+        if( key.ctrl ) { e.moveBufferEnd(); } else { e.moveLineEnd(); }
+        break;
+    case Key::Code::Enter:     e.insert( "\n" ); break;
+    case Key::Code::Backspace: e.backspace(); break;
+    case Key::Code::Delete:    e.deleteForward(); break;
+    case Key::Code::Char:
+        if( key.ctrl && !key.alt && key.ch == U'k' ) {
+            e.killLine();
+        } else if( key.ctrl && !key.alt && key.ch == U'y' ) {
+            if( !e.yank() ) { model.setMessage( "nothing to yank: C-k kills a line first" ); }
+        } else if( !key.ctrl && !key.alt && key.ch >= 0x20 ) {
+            e.insert( encodeUtf8( key.ch ) );
+        }
+        break;
+    default:
+        break;
+    }
+    d.dirty = e.text() != d.baseline;
+    return std::vector<CommandRequest>();
+}
+
+/**
+ * Where a diagnostic sent the Source panel.
+ *
+ * The reported line, numbered, with a caret under the column -- which is all
+ * a Diagnostic carries. Showing the whole definition needs gate G3's
+ * `source` request, and the panel says so on its last line rather than
+ * letting one line pass for the file.
+ */
+void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
+                     bool focused )
+{
+    const SourceDefinition& d = model.sourceDefinition();
+    Attr bold;
+    bold.bold = true;
+    Attr dim;
+    dim.colour = Colour::Dim;
+
+    std::ostringstream head;
+    head << d.key.name << "/" << d.key.arity << " \xc2\xb7 " << d.clauses
+         << ( d.clauses == 1 ? " clause" : " clauses" );
+    if( d.redefinePending )  { head << " \xc2\xb7 redefining\xe2\x80\xa6"; }
+    else if( d.dirty )       { head << " \xc2\xb7 modified"; }
+    /* G6.2: said in words, beside the mark, so it is not colour alone. */
+    const bool marked = d.highlight >= 0 && !d.dirty;
+    if( marked ) { head << " \xc2\xb7 halted at line " << ( d.highlight + 1 ); }
+    grid.drawText( inner.x, inner.y, head.str(), inner.w, bold );
+
+    /*
+     * The policy selector, on its own line so it can have its own focus
+     * (Up from the first line) and F1 on it can explain the policies.
+     * Reverse video while it has the keyboard, and the arrows say how to
+     * change it -- a selector that looked like a label would never be used.
+     */
+    if( inner.h > 1 ) {
+        Attr selector = dim;
+        if( focused && d.selectorFocused ) {
+            selector = Attr();
+            selector.reverse = true;
+        }
+        const std::string text = std::string( "F3 redefines \xc2\xb7 policy: \xe2\x97\x82 " )
+                               + policyName( d.policy ) + " \xe2\x96\xb8";
+        grid.drawText( inner.x, inner.y + 1, text, inner.w, selector );
+    }
+
+    const int rows = sourceTextRows( inner.h );
+    const int total = (int) d.editor.lineCount();
+    const int cursorLine = (int) d.editor.pointLine();
+    const int top = ensureVisible( cursorLine, total, rows, d.top );
+    const bool editing = focused && !d.selectorFocused;
+
+    /*
+     * G6.2: while a halted goal is marked, every line gets a two-column
+     * gutter and the goal's line a U+25B6 in it -- a mark a monochrome
+     * terminal shows, and the line itself bold and underlined besides.
+     */
+    const int gutter = marked ? 2 : 0;
+    const int textX = inner.x + gutter;
+    const int textW = inner.w - gutter;
+    for( int row = 0; row < rows; ++row ) {
+        const int index = top + row;
+        if( index >= total ) { break; }
+        const std::string line = d.editor.line( (std::size_t) index );
+        const int y = inner.y + 2 + row;
+        Attr plain;
+        if( marked && index == d.highlight ) {
+            Attr mark;
+            mark.bold = true;
+            mark.colour = Colour::Accent;
+            grid.drawText( inner.x, y, "\xe2\x96\xb6", 1, mark );
+            plain.bold = true;
+            plain.underline = true;
+        }
+        if( textW <= 0 ) { continue; }
+        if( !editing || index != cursorLine ) {
+            grid.drawText( textX, y, line, textW, plain );
+            continue;
+        }
+        /* The editing line: a block cursor at the column, as the prompt has. */
+        const std::size_t column = std::min( d.editor.pointColumn(), line.size() );
+        int at = grid.drawText( textX, y, line.substr( 0, column ), textW, plain );
+        Attr cursor;
+        cursor.reverse = true;
+        std::string under = " ";
+        std::size_t next = column;
+        if( column < line.size() ) {
+            next = nextCluster( line, column );   /* the whole character, marks and all */
+            under = line.substr( column, next - column );
+        }
+        at += grid.drawText( textX + at, y, under, textW - at, cursor );
+        if( next < line.size() ) {
+            grid.drawText( textX + at, y, line.substr( next ), textW - at, plain );
+        }
+    }
+}
+
+void drawSource( CellGrid& grid, const Model& model, const Rect& inner,
+                 bool focused )
+{
+    if( model.sourceShows() == Model::SourceShows::Definition
+        && model.sourceDefinition().set ) {
+        drawDefinition( grid, model, inner, focused );
+        return;
+    }
+    const SourceLocation& at = model.sourceLocation();
+    if( !at.set || model.sourceShows() != Model::SourceShows::Location ) {
+        drawEmpty( grid, inner, "the selected definition",
+                   "awaiting source (G3)" );
+        return;
+    }
+
+    Attr dim;
+    dim.colour = Colour::Dim;
+
+    std::ostringstream where;
+    where << ( at.file.empty() ? "<input>" : at.file ) << ":" << at.line;
+    if( at.column > 0 ) { where << ":" << at.column; }
+    Attr bold;
+    bold.bold = true;
+    grid.drawText( inner.x, inner.y, where.str(), inner.w, bold );
+    if( inner.h > 1 ) {
+        grid.drawText( inner.x, inner.y + 1, at.message, inner.w, dim );
+    }
+
+    if( inner.h > 3 && !at.text.empty() ) {
+        std::ostringstream number;
+        number << at.line;
+        const std::string gutter = " " + number.str() + " \xe2\x94\x82 ";
+        const int gutterWidth = displayWidth( gutter );
+        grid.drawText( inner.x, inner.y + 3, gutter, inner.w, dim );
+        grid.drawText( inner.x + gutterWidth, inner.y + 3, at.text,
+                       inner.w - gutterWidth, Attr() );
+        if( inner.h > 4 ) {
+            const std::string pad( (std::size_t) std::max( 0, gutterWidth - 2 ), ' ' );
+            grid.drawText( inner.x, inner.y + 4, pad + "\xe2\x94\x82 ", inner.w, dim );
+            const int caret = inner.x + gutterWidth
+                            + ( at.column > 1 ? (int) at.column - 1 : 0 );
+            if( caret < inner.x + inner.w ) {
+                Attr mark;
+                mark.colour = Colour::Error;
+                mark.bold = true;
+                grid.drawText( caret, inner.y + 4, "^", 1, mark );
+            }
+        }
+    }
+
+    if( inner.h > 6 ) {
+        grid.drawText( inner.x, inner.y + inner.h - 1,
+                       "only the reported line is known; the whole "
+                       "definition arrives with G3",
+                       inner.w, dim );
+    }
+}
+
+
+class SourcePanel final : public Panel {
+public:
+    PanelKind kind() const override { return PanelKind::Source; }
+    std::string title() const override { return "Source"; }
+
+    std::string helpTopic( const Model& model, const Buffer& buffer ) const override
+    {
+        (void) buffer;
+        return model.sourceShows() == Model::SourceShows::Definition
+                   && model.sourceDefinition().selectorFocused
+               ? "overwrite-policies" : "source";
+    }
+
+    std::vector<CommandRequest> fold( Model& model, Buffer& buffer,
+                                      const Key& key ) const override
+    {
+        (void) buffer;
+        return foldSource( model, key );
+    }
+
+    void followCursor( Model& model, Buffer& buffer, const Rect& inner ) const override
+    {
+        SourceDefinition& d = model.sourceDefinition();
+        d.top = ensureVisible( (int) d.editor.pointLine(), (int) d.editor.lineCount(),
+                               sourceTextRows( inner.h ), d.top );
+        (void) buffer;
+    }
+
+    bool observeScroll( const Model& model, const Buffer& buffer,
+                        const Rect& inner, ScrollView& view ) const override
+    {
+        const SourceDefinition& d = model.sourceDefinition();
+        if( model.sourceShows() != Model::SourceShows::Definition || !d.set ) {
+            return false;
+        }
+        view.cursorLine = (int) d.editor.pointLine();
+        view.topLine = d.top;
+        view.viewportRows = sourceTextRows( inner.h );
+        view.totalLines = (int) d.editor.lineCount();
+        (void) buffer;
+        return view.viewportRows > 0;
+    }
+
+    void view( CellGrid& grid, const Model& model, const Buffer& buffer,
+               const Rect& inner, bool focused ) const override
+    {
+        drawSource( grid, model, inner, focused );
+        (void) buffer;
+    }
+};
+
+
+class SourceModule final : public Module {
+public:
+    ModuleInfo info() const override
+    {
+        ModuleInfo info;
+        info.id = "source";
+        info.title = "Source";
+        info.order = 400;
+        return info;
+    }
+
+    void registerCommands( CommandTable& table ) const override
+    {
+        table.add( Command( "source.redefine", "Redefine",
+                            "Send the definition in the Source panel to the "
+                            "engine under the policy its selector shows: replace "
+                            "(the default) drops the predicate's old clauses, "
+                            "append adds beside them, fail refuses if it exists." )
+                       .category( "World" )
+                       .helpTopic( "overwrite-policies" )
+                       .enabledWhen( []( const Model& m ) {
+                           return m.sourceShows() == Model::SourceShows::Definition
+                               && m.sourceDefinition().set;
+                       } )
+                       .onRun( []( Model& m ) {
+                           SourceDefinition& d = m.sourceDefinition();
+                           CommandRequest request;
+                           request.kind = "redefine";
+                           request.text = d.editor.text() + "\n";
+                           request.index = (std::uint64_t) d.policy;
+                           d.redefinePending = true;
+                           m.captureRedefinition( request.text );
+                           std::ostringstream os;
+                           os << "redefining " << d.key.name << "/" << d.key.arity
+                              << " (" << policyName( d.policy ) << ")";
+                           m.setMessage( os.str() );
+                           std::vector<CommandRequest> requests;
+                           requests.push_back( request );
+                           return requests;
+                       } ) );
+
+        table.add( Command( "edit.undo", "Undo",
+                            "In the Source panel, take back the last edit to the "
+                            "text: a burst of typing, a deletion, a kill or a "
+                            "yank. Anywhere else, undo the last change to the "
+                            "world, as C-x C-z does everywhere." )
+                       .category( "Edit" )
+                       .helpTopic( "source" )
+                       .onRun( []( Model& m ) {
+                           if( !sourceEditorFocused( m ) ) {
+                               return m.beginUndo();
+                           }
+                           SourceDefinition& d = m.sourceDefinition();
+                           if( !d.editor.undo() ) {
+                               m.setMessage( "no edit to undo here -- C-x C-z undoes the world" );
+                           }
+                           d.dirty = d.editor.text() != d.baseline;
+                           return std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "edit.complete", "Complete",
+                            "In the Source panel, complete the name before the "
+                            "cursor: a predicate from the catalogue or a builtin, "
+                            "or a $variable of the clause you are in. Anywhere "
+                            "else, move to the next tile, as C-x o does "
+                            "everywhere." )
+                       .category( "Edit" )
+                       .helpTopic( "source" )
+                       .onRun( []( Model& m ) {
+                           if( !sourceEditorFocused( m ) ) {
+                               m.layout().focusNext();
+                           } else {
+                               completeInSource( m );
+                           }
+                           return std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "edit.redo", "Redo",
+                            "In the Source panel, put back the edit C-z took "
+                            "away. A new edit forgets what could be redone." )
+                       .category( "Edit" )
+                       .helpTopic( "source" )
+                       .onRun( []( Model& m ) {
+                           if( !sourceEditorFocused( m ) ) {
+                               m.setMessage( "redo is for the Source panel's text" );
+                               return std::vector<CommandRequest>();
+                           }
+                           SourceDefinition& d = m.sourceDefinition();
+                           if( !d.editor.redo() ) {
+                               m.setMessage( "nothing to redo" );
+                           }
+                           d.dirty = d.editor.text() != d.baseline;
+                           return std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "world.undo", "Undo world change",
+                            "Take back the last change F3 made to the world: the "
+                            "redefined predicate's old clauses return, in their "
+                            "old order and their old module. Stops, and says why, "
+                            "at a change that cannot be taken back." )
+                       .category( "World" )
+                       .helpTopic( "world-undo" )
+                       .onRun( []( Model& m ) {
+                           return m.beginUndo();
+                       } ) );
+    }
+
+    void bindKeys( Keymap& keymap ) const override
+    {
+        bindDefault( keymap, "F3", "source.redefine" );
+        bindDefault( keymap, "Tab", "edit.complete" );
+        bindDefault( keymap, "C-z", "edit.undo" );
+        bindDefault( keymap, "M-z", "edit.redo" );
+        bindDefault( keymap, "C-x C-z", "world.undo" );
+    }
+
+    std::vector<HelpTopic> helpTopics() const override
+    {
+        std::vector<HelpTopic> topics;
+        addTopic( topics, "source", "Source", {
+            "The text of a definition, or the place an error points to --",
+            "whichever it was last sent to.",
+            "",
+            "Enter on a predicate in the Catalogue shows its definition here,",
+            "as you typed it, comments and loops included. You can edit it in",
+            "place and send it back:",
+            "",
+            "  arrows, Home, End    move; with Ctrl: by word (Left/Right),",
+            "                       paragraph (Up/Down), whole text (Home/End)",
+            "  type, Backspace,     edit; Enter splits a line, Backspace at",
+            "  Delete, Enter        the start of one joins it to the line above",
+            "  C-k                  kill to the end of the line (at the end, the",
+            "                       newline); kills in a row are one",
+            "  C-y                  yank: put the last kill back",
+            "  C-z / M-z            undo / redo the TEXT, a burst of typing at",
+            "                       a time",
+            "  Tab                  complete the name before the cursor: a",
+            "                       predicate in the catalogue, a builtin, or a",
+            "                       $variable of the clause you are in. Several",
+            "                       fit: it goes as far as they agree and lists",
+            "                       them. C-x o or S-Tab moves to another tile",
+            "  F3                   redefine: send the text to the engine",
+            "  Up on the first line the policy selector; Left / Right changes",
+            "                       it, Down comes back to the text",
+            "",
+            "The header says \"modified\" once you have changed something. F3",
+            "replaces the predicate by default; the transcript then says",
+            "colour/1 replaced (1 clause). If the text does not parse, nothing",
+            "changes -- the old definition stands, and your edit stays here for",
+            "you to fix. See [[overwrite-policies]].",
+            "",
+            "A clause a running program asserted has no text of its own, so it",
+            "is shown in the engine's own notation.",
+            "",
+            "Enter on a line in Diagnostics shows the place it reports -- the",
+            "file, the line and the column, the line itself and a ^ under the",
+            "column -- which is everything an error report carries.",
+            "",
+            "C-z here undoes the text, never the world: what the engine",
+            "answers changes only with F3, and C-x C-z takes an F3 back. See",
+            "[[world-undo]]. Not yet: selection, highlighting.",
+            "",
+            "See [[catalogue]] and [[diagnostics]].",
+        } );
+
+        addTopic( topics, "overwrite-policies", "Overwrite policies", {
+            "What F3 does when the predicate you are sending already has",
+            "clauses. The selector under the Source panel's header chooses;",
+            "Left and Right change it.",
+            "",
+            "  replace   Replace -- the default. For each predicate the text",
+            "            defines, its old clauses are dropped and the new ones",
+            "            are the definition. Edit and save. Other predicates",
+            "            are not touched.",
+            "",
+            "  append    Append -- the new clauses go after the old ones, which",
+            "            stay. What typing a definition at the ?- prompt does;",
+            "            what loading a file does.",
+            "",
+            "  fail      Fail -- refuse if any predicate the text defines",
+            "            already exists. F3 sends a define, which runs the",
+            "            text's queries as it reads it and so cannot check",
+            "            first: the engine refuses Fail there, and says why.",
+            "            Inserting a file takes it -- see [[image.insert]].",
+            "",
+            "A replacement that does not parse changes nothing: whatever part",
+            "of it the engine had read is taken back, and the old definition",
+            "stands.",
+            "",
+            "F3 can be taken back: see [[world-undo]]. See also [[source]].",
+        } );
+
+        addTopic( topics, "world-undo", "World undo", {
+            "C-x C-z (or M-x world.undo) takes back the last change F3 made",
+            "to the world; so does C-z anywhere but the Source panel, where C-z",
+            "undoes the text being edited instead. The predicate's old clauses return in their old order,",
+            "to the module they came from; a predicate the edit added is taken",
+            "away again. A hundred changes are kept, newest first.",
+            "",
+            "Undo is not the editor's undo: it changes what the engine",
+            "answers, not only the text in front of you.",
+            "",
+            "Some changes cannot be taken back, and are marked when they",
+            "happen. Undo stops at one, says why, and goes no further -- it",
+            "never skips past a change to undo an older one beneath it:",
+            "",
+            "  - the text ran a query. What a query printed, asserted or sent",
+            "    is not undone by taking clauses away.",
+            "  - a query has changed the world since (assert, retract).",
+            "  - the same predicate was defined again at the ?- prompt since.",
+            "  - the predicate also had clauses somewhere the Source panel did",
+            "    not show -- another module, or asserted at run time.",
+            "",
+            "See [[overwrite-policies]] and [[source]].",
+        } );
+        return topics;
+    }
+
+    std::vector<const Panel*> panels() const override { return { &m_panel }; }
+
+private:
+    SourcePanel m_panel;
+};
+
+} // namespace
+
+LENS_MODULE( SourceModule );
+
+} // namespace lens

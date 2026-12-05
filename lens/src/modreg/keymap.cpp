@@ -294,25 +294,20 @@ Keymap defaultKeymap()
         { "C-x 3",  "window.split-columns" },
         { "C-x 0",  "window.close" },
         { "C-x 1",  "window.maximise" },
-        { "Tab",    "edit.complete" },     // completes in Source; the next tile elsewhere
         { "C-x o",  "window.focus-next" }, // the next tile, from anywhere
         { "S-Tab",  "window.focus-prev" },
         { "F1",     "help.contextual" },
-        { "F5",     "transcript.rerun" },
-        { "F2",     "image.save" },
-        { "F3",     "source.redefine" },
-        { "F9",     "debug.trace" },      // G6, as UI.md's hint line has it
-        { "F7",     "debug.step" },       // the Borland IDEs' trace-into
-        { "F8",     "debug.step-over" },
-        { "F4",     "debug.continue" },
-        { "C-z",    "edit.undo" },     // the text in Source; the world elsewhere
-        { "M-z",    "edit.redo" },
-        { "C-x C-z","world.undo" },    // the world, from anywhere
         { "F10",    "menu.open" },
         { "M-x",    "command.palette" },
         { "C-g",    "app.abort" },
-        { "C-c",    "query.cancel" },
         { "C-x C-c","app.quit" },
+        /*
+         * The rest are the panels' -- F2 Save, F3 Redefine, F5 Run line, the
+         * debugger's F4 F7 F8 F9, C-c, C-z, Tab -- and each module binds its
+         * own (model/module.hpp, Module::bindKeys); installDefaults() puts
+         * them together. Tab is Source's: it completes there, and moves to
+         * the next tile everywhere else.
+         */
     };
 
     for( std::size_t i = 0; i < sizeof( kDefaults ) / sizeof( kDefaults[0] ); ++i ) {

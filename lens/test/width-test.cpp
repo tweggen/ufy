@@ -82,8 +82,7 @@ Model makeModel()
 {
     Model model;
     model.setGeometry( 200, 60 );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, "full" );
     model.rebuildHelp();
     return model;
