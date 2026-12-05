@@ -62,6 +62,28 @@ struct Attr {
     }
 };
 
+/**
+ * What the monochrome tier draws for `attr` -- ARCHITECTURE.md section 6.2.
+ *
+ * Hue is dropped and every attribute kept. Selection is the one role that
+ * means nothing but "this is selected", so it becomes reverse video: a
+ * selection the monochrome tier did not show would be the exact failure the
+ * tier exists to rule out.
+ */
+Attr monochrome( const Attr& attr );
+
+/**
+ * Does `attr` say something only its colour says?
+ *
+ * True for a role that means "look here" -- Accent, Warning, Error -- with
+ * no bold, reverse or underline to say it without hue. Dim is not such a
+ * role: de-emphasis lost is plain text, still legible. Selection is not
+ * either, since monochrome() turns it into reverse video. Gate G8.4:
+ * `unify-lens --script ... --check-monochrome` fails a screen that has
+ * any such cell, and every golden screen runs with it.
+ */
+bool colourAlone( const Attr& attr );
+
 struct Cell {
     char32_t ch = U' ';
     /**
@@ -135,6 +157,15 @@ private:
     int m_height = 0;
     std::vector<Cell> m_cells;
 };
+
+/**
+ * The first cell of `grid`, row by row, that says something with colour
+ * alone -- colourAlone() on a cell that shows a glyph. Blanks do not count:
+ * a foreground colour on a space is invisible in every tier.
+ *
+ * @return false, outputs untouched, if there is none.
+ */
+bool findColourAlone( const CellGrid& grid, int& out_x, int& out_y );
 
 } // namespace lens
 

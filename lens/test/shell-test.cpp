@@ -142,6 +142,31 @@ int main()
                           << linkCount << " links" );
     } );
 
+    registry.add( "G8 H the platform topic: Windows, Git Bash, colour -- linked from the start", []() {
+        Model model = makeModel();
+        const HelpBook* book = model.helpBook();
+        const HelpTopic* topic = book->topic( "platform" );
+        UT_CHECK_MSG( topic != NULL, "no help topic 'platform'" );
+        std::string text;
+        for ( const std::string& line : topic->lines ) {
+            text += line + "\n";
+        }
+        for ( const char* needle : { "Windows Terminal", "Git Bash", "mintty",
+                                     "winpty unify-lens", "unify-run -i",
+                                     "--color", "NO_COLOR", "monochrome" } ) {
+            UT_CHECK_MSG( text.find( needle ) != std::string::npos,
+                          "the platform topic does not mention " << needle );
+        }
+
+        bool linked = false;
+        for ( const std::string& line : book->topic( "getting-started" )->lines ) {
+            for ( const std::string& link : HelpBook::linksOn( line ) ) {
+                linked = linked || link == "platform";
+            }
+        }
+        UT_CHECK_MSG( linked, "getting-started does not link to [[platform]]" );
+    } );
+
     registry.add( "H F1 opens help, and never does nothing", []() {
         Model model = makeModel();
         UT_CHECK( findPanel( model, PanelKind::Help ) == NULL );

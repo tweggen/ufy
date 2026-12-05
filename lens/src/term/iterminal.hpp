@@ -21,6 +21,7 @@
 #include "../model/cell-grid.hpp"
 #include "../modreg/keymap.hpp"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -63,6 +64,83 @@ struct TerminalCapabilities {
     int        height = 24;
 };
 
+/** What `--color=WHEN` (or `--no-color`) asked for. */
+enum class ColourChoice {
+    Auto,         //!< chooseColourTier() decides
+    Monochrome,   //!< --color=mono, --no-color
+    Ansi256,      //!< --color=256
+    TrueColour    //!< --color=truecolor
+};
+
+/** Read a `--color` value; false, and `out` untouched, if it is none of them. */
+inline bool parseColourChoice( const std::string& text, ColourChoice& out )
+{
+    if( text == "auto" )      { out = ColourChoice::Auto;       return true; }
+    if( text == "mono" )      { out = ColourChoice::Monochrome; return true; }
+    if( text == "256" )       { out = ColourChoice::Ansi256;    return true; }
+    if( text == "truecolor" ) { out = ColourChoice::TrueColour; return true; }
+    return false;
+}
+
+/**
+ * The tier to draw in -- pure, so it is tested without a terminal.
+ *
+ * In order: an explicit `--color` wins; then NO_COLOR, set and not empty,
+ * means monochrome (no-color.org); then a Windows console that accepted
+ * virtual terminal processing is truecolour -- conhost and Windows Terminal
+ * both render 24-bit colour, and neither sets TERM or COLORTERM, so asking
+ * the POSIX question there would put every Windows user in the monochrome
+ * tier. Otherwise COLORTERM is the only widely honoured signal for
+ * truecolour, and TERM carrying "256color" for the middle tier. Anything
+ * else is monochrome -- the pessimistic default on purpose: a wrong guess
+ * upward produces unreadable output, a wrong guess downward plain output
+ * that still works.
+ */
+inline TerminalCapabilities::ColourTier
+chooseColourTier( ColourChoice choice, const char* noColor,
+                  const char* colorterm, const char* term,
+                  bool windowsVtConsole )
+{
+    using Tier = TerminalCapabilities::ColourTier;
+    switch( choice ) {
+    case ColourChoice::Monochrome: return Tier::Monochrome;
+    case ColourChoice::Ansi256:    return Tier::Ansi256;
+    case ColourChoice::TrueColour: return Tier::TrueColour;
+    case ColourChoice::Auto:       break;
+    }
+    if( noColor != NULL && noColor[0] != '\0' ) {
+        return Tier::Monochrome;
+    }
+    if( windowsVtConsole ) {
+        return Tier::TrueColour;
+    }
+    const std::string colortermValue = colorterm ? colorterm : "";
+    const std::string termValue = term ? term : "";
+    if( colortermValue == "truecolor" || colortermValue == "24bit" ) {
+        return Tier::TrueColour;
+    }
+    if( termValue.find( "256color" ) != std::string::npos ) {
+        return Tier::Ansi256;
+    }
+    return Tier::Monochrome;
+}
+
+/**
+ * The one line lens prints, and exits, when there is no terminal to draw on
+ * -- gate G8.3, pinned by test/golden/no-console.expected.
+ *
+ * The case it is written for is Git Bash: mintty is a pty front end, not a
+ * Win32 console, so a native console application started there has pipes
+ * where its console should be (ARCHITECTURE.md section 6.3). The same line
+ * serves a POSIX lens whose input or output is not a tty, which is what
+ * piping into it by mistake looks like.
+ */
+inline const char* noConsoleMessage()
+{
+    return "unify-lens: no terminal to draw on (Git Bash's mintty is not one)"
+           " -- run `winpty unify-lens`, or `unify-run -i` for the plain REPL";
+}
+
 class ITerminal {
 public:
     virtual ~ITerminal() = default;
@@ -91,7 +169,8 @@ public:
  * ARCHITECTURE.md section 6.3 requires lens to print one line naming the
  * problem and the `winpty` workaround rather than drawing a broken screen.
  */
-std::unique_ptr<ITerminal> makeTerminal( std::string& out_error );
+std::unique_ptr<ITerminal> makeTerminal( ColourChoice colour,
+                                         std::string& out_error );
 
 } // namespace lens
 
