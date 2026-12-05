@@ -1,0 +1,40 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Golden tests ────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│fixture: 1 ok · 1 failed · 1 unreadable · 1 need an engine                                                            │
+│F6 runs the corpus · M-x tests.corpus picks one · 0 session events                                                    │
+│  ok           browse-80x24                                                                                           │
+│  FAILED       stale                                                                                                  │
+│  unreadable   missing                                                                                                │
+│  needs engine transcript-define-query                                                                                │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│stale: row 1 differs                                                                                                  │
+│ expected │ A golden screen that no longer matches what lens draws.                                                   │
+│ shown    │ File  Edit  World  Query  Image  Debug  Window  Help                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ gen 0 · 0 clauses · idle · no session · browse
+F6 Run tests  F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

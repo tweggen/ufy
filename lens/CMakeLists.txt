@@ -222,6 +222,7 @@ set(LENS_GOLDEN_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
 
 # The modules, one line each. src/panels/ is the nine panels lens ships.
 add_subdirectory(src/panels)
+add_subdirectory(src/modules/test-runner)
 
 get_property(LENS_MODULES GLOBAL PROPERTY LENS_MODULE_TARGETS)
 

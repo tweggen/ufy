@@ -1,0 +1,13 @@
+# The test runner's own corpus, indexed the way lens/CMakeLists.txt indexes
+# lens's: name | geometry | layout | key script. Copied into the build tree
+# as CMakeLists.txt, which is the file the runner reads -- but it is never
+# a CMake file: nothing adds this directory.
+set(LENS_SCREENS
+    "browse-80x24|80x24|browse|empty"
+    "stale|80x24|browse|empty"
+    "missing|80x24|browse|nowhere"
+)
+
+set(LENS_SESSION_SCREENS
+    "transcript-define-query|80x24|run|transcript-define-query"
+)
