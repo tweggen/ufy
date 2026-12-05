@@ -9,12 +9,17 @@ name: Unify CI
 #   - upload-artifact: the stock actions/upload-artifact@v4 does not work on
 #     Forgejo (it targets GitHub's artifact backend); the patched fork at
 #     code.forgejo.org/forgejo/upload-artifact@v4 is used instead.
-#   - the windows-msvc job has no twin here. It exists on GitHub to catch
-#     code that compiles on Linux and macOS by accident (a POSIX header, a
-#     transitively-included Boost one, a UTF-8 character constant read in
-#     the system codepage -- all real failures in this repository). Forgejo
-#     runners here are Linux containers, so the job would have nowhere to
-#     run; if a Windows runner is ever registered, copy it across verbatim.
+#   - PLATFORMS THIS FILE CANNOT COVER: macOS and Windows. Forgejo runners
+#     here are Linux containers, so GitHub's lens-macos,
+#     lens-sanitize-macos and windows-msvc jobs have no twin -- they would
+#     have nowhere to run, and a job that cannot run is worse than a comment
+#     saying so (gate G8.1). Every Linux job IS twinned: build-and-test,
+#     sanitize, lens-linux and lens-sanitize-linux. If a macOS or Windows
+#     runner is ever registered, copy the job across verbatim. (windows-msvc
+#     exists to catch code that compiles on Linux and macOS by accident -- a
+#     POSIX header, a transitively-included Boost one, a UTF-8 character
+#     constant read in the system codepage -- all real failures in this
+#     repository.)
 #   - runs-on: "ubuntu-latest" here is just a runner label -- map it in your
 #     forgejo-runner config to a Debian/Ubuntu-based docker image that has
 #     node.js (needed to execute actions), e.g. the documented default
@@ -252,3 +257,54 @@ jobs:
         run: |
           ctest --output-on-failure
         working-directory: build/lens
+
+  # ---------------------------------------------------------------------
+  # lens under ASan+UBSan on Linux, leaks included -- gate G8.5.
+  #
+  # The engine's own sanitize job above holds the engine to this bar; this
+  # one holds everything lens adds on top of it: the model, the panels, the
+  # session boundary and its remote transport, and the terminal backend.
+  # Only the lens-* tests run, since the engine's run under the job above.
+  #
+  # "Zero leaks on a scripted session" is checked by the golden screens
+  # themselves: each one is a scripted session (`--script`), the session
+  # screens have an engine behind them, and run-screen-test.sh fails a
+  # golden on any byte of stderr -- which is where a LeakSanitizer report
+  # goes.
+  # ---------------------------------------------------------------------
+  lens-sanitize-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential cmake git libboost-all-dev libreadline-dev
+
+      - name: Configure (ASan+UBSan)
+        run: |
+          cmake -S lens -B build/lens-asan \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                -DLENS_BUILD_TERM=ON \
+                -DUNIFY_SANITIZE=address,undefined
+
+      # A bounded -j: a bare --parallel hands make an unlimited one, and the
+      # first lens-sanitize-linux run was cancelled mid-compile that way --
+      # ASan-instrumented Boost.Spirit units, all at once, most likely
+      # exhausting the runner's memory.
+      - name: Build (ASan+UBSan)
+        run: |
+          cmake --build build/lens-asan --parallel 4
+
+      - name: Memory errors, undefined behaviour and leaks (must pass)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          LSAN_OPTIONS: report_objects=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ctest --output-on-failure -R "^lens-"
+        working-directory: build/lens-asan

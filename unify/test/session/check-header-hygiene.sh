@@ -86,7 +86,7 @@ report() {
 #    fine and must stay fine -- they are boundary vocabulary that happens to
 #    share a prefix, so the word boundaries are doing real work here.
 for SYMBOL in Clause UnifyContext World SolveJob Engine ExecutionState Term WorldPtr; do
-    if grep -nE "\\b${SYMBOL}\\b" "$STRIPPED" | grep -v '^\s*$' > "$WORKDIR/hits" 2>/dev/null; then
+    if grep -nE "(^|[^[:alnum:]_])${SYMBOL}([^[:alnum:]_]|$)" "$STRIPPED" | grep -v '^\s*$' > "$WORKDIR/hits" 2>/dev/null; then
         if [ -s "$WORKDIR/hits" ]; then
             report "G0.2: engine type '${SYMBOL}' appears in the session header:"
             sed 's/^/    /' "$WORKDIR/hits" >&2
@@ -96,7 +96,7 @@ done
 
 # 2. Boost, in any form. The boundary is standard C++ only; a front end must
 #    not need Boost to talk to a core, and a BEAM core will not have it.
-if grep -nE '\bboost\b|BOOST_' "$STRIPPED" > "$WORKDIR/hits" 2>/dev/null; then
+if grep -nE '(^|[^[:alnum:]_])boost([^[:alnum:]_]|$)|BOOST_' "$STRIPPED" > "$WORKDIR/hits" 2>/dev/null; then
     if [ -s "$WORKDIR/hits" ]; then
         report "G0.2: Boost appears in the session header:"
         sed 's/^/    /' "$WORKDIR/hits" >&2
@@ -112,7 +112,9 @@ fi
 #    caller already holds, not a pointer type crossing the boundary; it is
 #    spelled out rather than pattern-matched loosely so that a future
 #    `Foo *p` cannot slip in behind a broad regex.
-if sed 's/\*[[:space:]]*this\b//g' "$STRIPPED" | grep -n '\*' > "$WORKDIR/hits" 2>/dev/null; then
+#    (No \b: BSD sed, macOS's, does not know it, and took `*this` for a
+#    pointer -- found by the first macOS CI run, gate G8.1.)
+if sed -E 's/\*[[:space:]]*this([^[:alnum:]_]|$)/\1/g' "$STRIPPED" | grep -n '\*' > "$WORKDIR/hits" 2>/dev/null; then
     if [ -s "$WORKDIR/hits" ]; then
         report "G0.2: raw pointer ('*') in session header code (comments are exempt):"
         sed 's/^/    /' "$WORKDIR/hits" >&2
