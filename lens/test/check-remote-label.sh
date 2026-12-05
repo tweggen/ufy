@@ -28,8 +28,10 @@ for f in "$1" "$2"; do
     fi
 done
 
-CHANGES="$(diff --unchanged-line-format= --old-line-format='-%L' \
-                --new-line-format='+%L' "$1" "$2")"
+# Plain diff, read back: `<` is a row of the local screen only, `>` of the
+# remote one. (It used GNU diff's --*-line-format options, which macOS's
+# diff does not have -- found by the first macOS CI run, gate G8.1.)
+CHANGES="$(diff "$1" "$2" | sed -n -e 's/^< /-/p' -e 's/^> /+/p')"
 
 ADDED="$(printf '%s\n' "$CHANGES" | grep -c '^+')"
 REMOVED="$(printf '%s\n' "$CHANGES" | grep -c '^-')"

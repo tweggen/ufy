@@ -199,6 +199,14 @@ public:
 #if defined( TIOCSCTTY )
             ::ioctl( slave, TIOCSCTTY, 0 );
 #endif
+            /*
+             * And again on the slave, now it is open. Linux keeps the size
+             * set on the master above; macOS does not, and lens -- which
+             * reads it once at startup -- laid out at 80x24 in a 120x40
+             * case, cutting off the very text the case waited for. Found by
+             * the first macOS CI run (gate G8.1).
+             */
+            ::ioctl( slave, TIOCSWINSZ, &ws );
             ::dup2( slave, STDIN_FILENO );
             ::dup2( slave, STDOUT_FILENO );
             ::dup2( slave, STDERR_FILENO );
