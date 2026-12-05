@@ -122,8 +122,9 @@ void deleteSourceLine( Rig& rig, int n )
 
 } // namespace
 
-int main()
+int main( int argc, char** argv )
 {
+    lens_test::chooseSubject( argc, argv );
     Registry registry;
 
     // -- G2.4: ten thousand solutions do not freeze the UI ------------------

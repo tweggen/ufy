@@ -75,10 +75,10 @@ std::string renderValue( const us::Value& value )
          * No quotes -- and NOT because a better day is coming. This engine
          * cannot produce a Str at all, ever: quoting is lost in the parser,
          * where `red` and `"red"` become byte-identical (unify/SPEC.md:70),
-         * so every binding LocalSession sends arrives as Atom, Int, Cons,
+         * so every binding this engine sends arrives as Atom, Int, Cons,
          * Array, Map or Var. There are no floats either, for the same reason
-         * (SPEC.md:50). Both kinds stay in the wire format for a remote core
-         * or the fake session, which do have real types -- so this arm is
+         * (SPEC.md:50). Both kinds stay in the boundary for another core,
+         * or a test's scripted one, which do have real types -- so this arm is
          * live code with no local producer, not a leftover.
          *
          * Which is exactly why it does not quote. A quote here would be lens

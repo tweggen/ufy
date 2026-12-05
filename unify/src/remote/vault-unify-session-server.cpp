@@ -181,6 +181,14 @@ struct SessionServer::Impl : public us::EventSink {
     std::deque<std::uint64_t>                        requestOrder;
     std::unordered_map<us::QueryId, us::QueryId>     queryToClient;
     std::unordered_map<us::QueryId, us::QueryId>     queryToServer;
+    /**
+     * Whose ids those are. Every proxy numbers from the same start, so when
+     * a different front end connects -- a second `unify-lens --connect`
+     * after the first quit -- the last one's are forgotten: its queries'
+     * events would otherwise be put down to the new one's queries of the
+     * same number. Kept across the same front end's reconnects.
+     */
+    std::uint64_t                                    mappedClient = 0;
 
     // -- what each client has sent, under m -----------------------------------
     /**
@@ -542,6 +550,13 @@ struct SessionServer::Impl : public us::EventSink {
                 conn.link.cancel();
             }
             current = &conn;
+            if ( conn.client != mappedClient ) {
+                requestToClient.clear();
+                requestOrder.clear();
+                queryToClient.clear();
+                queryToServer.clear();
+                mappedClient = conn.client;
+            }
             welcome.seq = seq;
             const auto it = received.find( conn.client );
             welcome.received = it == received.end() ? 0 : it->second;

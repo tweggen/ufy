@@ -185,6 +185,7 @@ unify-lens [options]
   --geometry COLSxROWS  force geometry; required with --script
   --script FILE         replay a key script, dump the screen, exit
   --session             start a Unify engine (default interactively)
+  --connect HOST:PORT   use the engine unify-lensd serves there instead
   --welcome             open help at startup (default interactively)
   --history FILE        keep transcript history in FILE
   --no-session / --no-welcome / --no-history
@@ -193,6 +194,28 @@ unify-lens [options]
 
 Below **80×24** lens exits with a message rather than rendering something
 illegible.
+
+### The engine in another process
+
+`unify-lensd` serves one engine on a socket, and `unify-lens --connect`
+uses it instead of starting its own:
+
+```sh
+unify-lensd                              # listens on 127.0.0.1:7411
+unify-lens --connect 127.0.0.1:7411
+```
+
+Everything looks and behaves the same; the status line ends in
+`remote:127.0.0.1` rather than `local`. Paths you give, an image or a
+journal, are the daemon's, relative to the directory it was started in,
+and the Image panel says so. The world is the daemon's too: quitting lens
+leaves it there for the next `unify-lens --connect`. Stop the daemon with
+Ctrl-C.
+
+The connection is neither encrypted nor authenticated, so the daemon only
+listens on loopback. For an engine on another machine, tunnel to it:
+`ssh -N -L 7411:127.0.0.1:7411 HOST`, then connect to `127.0.0.1:7411`
+here.
 
 ### The transcript
 

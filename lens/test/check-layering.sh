@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# check-layering.sh -- gates G1.5 and G1.6 of plans/todo/lens/ACCEPTANCE.md.
+# check-layering.sh -- gates G1.5, G1.6 and G7.6 of plans/todo/lens/ACCEPTANCE.md.
 #
 # Usage:
 #   check-layering.sh <lens-src-dir>
@@ -93,6 +93,30 @@ for LAYER in model panels; do
     fi
 done
 
+# --- G7.6: model/ and panels/ do not know which session they have ---------
+#
+# Whether the engine is lens's own or across a socket is the bridge's
+# business (app/session-bridge.cpp); a panel that behaved differently when
+# remote would have to know, and these two layers cannot say the name of
+# any session implementation -- not in code, and not in a comment either,
+# since a comment that needs the name is where such a branch would start.
+# What they may know is what describe() says: Capabilities::location, a
+# fact about the core like any other, which the status line and the Image
+# panel show (SESSION-API.md section 7).
+
+for LAYER in model panels; do
+    if [ ! -d "${SRC}/${LAYER}" ]; then
+        continue
+    fi
+    IMPL_HITS="$(grep -rnw --include='*.hpp' --include='*.cpp' \
+        -E 'LocalSession|ProxySession|SessionServer|FakeSession|ScriptedSession|SessionBridge|unify-lensd' \
+        "${SRC}/${LAYER}" 2>/dev/null || true)"
+    if [ -n "$IMPL_HITS" ]; then
+        report "G7.6: ${LAYER}/ names a session implementation:"
+        printf '%s\n' "$IMPL_HITS" | sed 's/^/    /' >&2
+    fi
+done
+
 # --- layout/ and modreg/ are pure ------------------------------------------
 #
 # Not in the gates as written, and worth checking anyway: these two are the
@@ -113,6 +137,6 @@ for LAYER in layout modreg; do
 done
 
 if [ "$STATUS" -eq 0 ]; then
-    echo "G1.5/G1.6: lens layering is clean."
+    echo "G1.5/G1.6/G7.6: lens layering is clean."
 fi
 exit "$STATUS"

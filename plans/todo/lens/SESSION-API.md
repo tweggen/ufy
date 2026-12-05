@@ -434,6 +434,15 @@ rather than left to be discovered:
 - G7 gates all three. A network daemon with an `eval`-equivalent and no
   authentication statement is not something to leave implicit.
 
+*(2026-12-05, G7 step 2.)* `location` is `local`, or `remote:<host>` as
+the front end named the host; lens shows it at the end of the status line
+and, when it is not `local`, as "paths are on remote:<host>" in the Image
+panel -- the only two places a remote screen differs from a local one.
+Until the credential exists (step 3), `unify-lensd` refuses every address
+that is not loopback rather than accept one without it. A front end that
+quits does not `close()` a daemon's session: closing releases the world
+for everyone, and keeping it is what the daemon is for.
+
 ## 8. Contract suite (D7)
 
 One suite, three subjects: `LocalSession`, `FakeSession`, `ProxySession`.

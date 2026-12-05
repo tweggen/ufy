@@ -199,8 +199,7 @@ void breakpoint( Rig& rig, const char* name )
 
 std::size_t stoppedJobs( Rig& rig )
 {
-    return dynamic_cast<vault::unify::session::LocalSession&>(
-               rig.bridge().session() ).stoppedJobs();
+    return rig.core().stoppedJobs();
 }
 
 /** The Source panel's marked line, or "" when none is. */
@@ -221,8 +220,9 @@ std::string stopLine( const DebugState& d )
 
 } // namespace
 
-int main()
+int main( int argc, char** argv )
 {
+    lens_test::chooseSubject( argc, argv );
     vault::unify::setDebugTraceEnabled( false );
     Registry registry;
 

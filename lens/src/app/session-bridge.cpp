@@ -4,6 +4,11 @@
 
 #include "session-bridge.hpp"
 
+#include "vault-unify-local-session.hpp"
+#include "vault-unify-remote.hpp"
+
+#include <chrono>
+
 namespace lens {
 
 /**
@@ -33,9 +38,19 @@ SessionBridge::SessionBridge() = default;
 
 SessionBridge::~SessionBridge()
 {
-    if( m_session ) {
+    /*
+     * A local engine is lens's own, and goes with it. A daemon's is not:
+     * the world it holds is why it is a daemon, so quitting lens lets go of
+     * the connection and leaves the world for the next front end, rather
+     * than closing it (which would release everything, for everyone).
+     */
+    if( m_session && !m_remote ) {
         m_session->close();
     }
+    /* Both hold it; the session goes -- and stops delivering -- before
+     * the sink it delivers to does. */
+    m_quiet = nullptr;
+    m_session.reset();
 }
 
 
@@ -51,16 +66,48 @@ std::string SessionBridge::start()
      */
     vault::unify::setDebugTraceEnabled( false );
 
-    m_session.reset( new vault::unify::session::LocalSession() );
-    if( 0 != m_session->start() ) {
-        m_session.reset();
+    auto local = std::make_shared<vault::unify::session::LocalSession>();
+    if( 0 != local->start() ) {
         return "cannot start the Unify engine";
     }
+    m_quiet = [ local ]() {
+        local->waitUntilQuiet();
+        return true;
+    };
+    m_session = local;
+    m_remote = false;
+    subscribe();
+    return std::string();
+}
 
+
+std::string SessionBridge::connect( const std::string& host, std::uint16_t port,
+                                    const std::string& token )
+{
+    auto proxy = std::make_shared<vault::unify::remote::ProxySession>();
+    vault::unify::remote::ProxySession::Options options;
+    options.host = host;
+    options.port = port;
+    options.token = token;
+    if( 0 != proxy->connect( options ) ) {
+        return "cannot connect to " + host + ":" + std::to_string( port ) + ": "
+             + proxy->lastError();
+    }
+    m_quiet = [ proxy ]() {
+        return proxy->waitUntilQuiet( std::chrono::seconds( 60 ) );
+    };
+    m_session = proxy;
+    m_remote = true;
+    subscribe();
+    return std::string();
+}
+
+
+void SessionBridge::subscribe()
+{
     m_sink.reset( new Sink( this ) );
     m_session->subscribe( *m_sink, 0 );
     m_caps = m_session->describe();
-    return std::string();
 }
 
 
@@ -202,7 +249,8 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
      * its request by id, so the transcript can say "load x failed" rather
      * than a bare reason, and an insert's Defined is not taken for F3's.
      * The path goes as typed: it resolves on the core's filesystem
-     * (SESSION-API.md section 7), which for this bridge is lens's own.
+     * (SESSION-API.md section 7) -- lens's own, or, with --connect, the
+     * daemon's (G7.5), which the Image panel says.
      */
     if( request.kind == "save" ) {
         us::SaveOptions options;
@@ -314,11 +362,9 @@ std::vector<us::Event> SessionBridge::drain()
 }
 
 
-void SessionBridge::settle()
+bool SessionBridge::settle()
 {
-    if( m_session ) {
-        m_session->waitUntilQuiet();
-    }
+    return !m_quiet || m_quiet();
 }
 
 } // namespace lens
