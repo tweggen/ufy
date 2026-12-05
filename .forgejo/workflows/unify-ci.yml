@@ -292,9 +292,13 @@ jobs:
                 -DLENS_BUILD_TERM=ON \
                 -DUNIFY_SANITIZE=address,undefined
 
+      # A bounded -j: a bare --parallel hands make an unlimited one, and the
+      # first lens-sanitize-linux run was cancelled mid-compile that way --
+      # ASan-instrumented Boost.Spirit units, all at once, most likely
+      # exhausting the runner's memory.
       - name: Build (ASan+UBSan)
         run: |
-          cmake --build build/lens-asan --parallel
+          cmake --build build/lens-asan --parallel 4
 
       - name: Memory errors, undefined behaviour and leaks (must pass)
         env:
