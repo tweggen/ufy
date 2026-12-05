@@ -21,9 +21,9 @@
 #include "../model/model.hpp"
 #include "../model/view.hpp"
 
-#if defined( LENS_HAVE_TERM )
-#  include "../term/iterminal.hpp"
-#endif
+/* The seam, not the far side of it: no FTXUI in here, so it is included
+ * even when LENS_HAVE_TERM is off -- `--color` is parsed either way. */
+#include "../term/iterminal.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -122,6 +122,18 @@ struct Options {
      */
     bool welcome = false;
 
+    /** `--color=WHEN` / `--no-color` -- iterminal.hpp's chooseColourTier(). */
+    ColourChoice colour = ColourChoice::Auto;
+
+    /**
+     * Gate G8.4, under `--script`: fail the run if any screen it passed
+     * through says something with colour alone (cell-grid.hpp's
+     * colourAlone()). Every golden screen runs with it, which is what turns
+     * "colour-independent by construction" from a claim about the goldens
+     * into a check on every frame they pass through.
+     */
+    bool checkMonochrome = false;
+
     /**
      * Emit an observation after every step instead of the final screen.
      *
@@ -166,6 +178,11 @@ void printUsage( std::FILE* out )
         "                        without saving can be recovered (default\n"
         "                        interactively)\n"
         "  --no-journal          keep none\n"
+        "  --color=WHEN          auto (default), truecolor, 256 or mono;\n"
+        "                        auto honours NO_COLOR\n"
+        "  --no-color            the same as --color=mono\n"
+        "  --check-monochrome    with --script: fail if any screen says\n"
+        "                        something with colour alone\n"
         "  -h, --help            show this text\n"
         "\n"
         "Layouts: " );
@@ -314,6 +331,21 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             const char* v = nullptr;
             if( !takeValue( v ) ) { out_error = "--token-file needs a file"; return false; }
             out.tokenFile = v;
+        } else if( name == "--color" ) {
+            const char* v = NULL;
+            if( !takeValue( v ) ) {
+                out_error = "--color needs auto, truecolor, 256 or mono";
+                return false;
+            }
+            if( !parseColourChoice( v, out.colour ) ) {
+                out_error = "--color must be auto, truecolor, 256 or mono, not '"
+                          + std::string( v ) + "'";
+                return false;
+            }
+        } else if( name == "--no-color" ) {
+            out.colour = ColourChoice::Monochrome;
+        } else if( name == "--check-monochrome" ) {
+            out.checkMonochrome = true;
         } else if( name == "--journal" ) {
             out.journal = true;
             out.journalNamed = true;
@@ -667,6 +699,36 @@ int runScript( const Options& options )
     };
     emitTrace( "<start>" );
 
+    /*
+     * G8.4: every frame, not just the last -- a menu opened and closed
+     * again, a dialog answered, never reach the final screen.
+     */
+    bool colourAloneSeen = false;
+    const auto checkMonochrome = [ & ]( const std::string& what ) {
+        if( !options.checkMonochrome || colourAloneSeen ) {
+            return;
+        }
+        const CellGrid grid = view( model );
+        int x = 0;
+        int y = 0;
+        if( !findColourAlone( grid, x, y ) ) {
+            return;
+        }
+        std::string text;
+        const Attr attr = grid.at( x, y ).attr;
+        for( int c = x; c < grid.width() && grid.at( c, y ).attr == attr; ++c ) {
+            if( grid.at( c, y ).ch != 0 ) {
+                text += encodeUtf8( grid.at( c, y ).ch );
+            }
+        }
+        std::fprintf( stderr,
+            "unify-lens: after %s, colour alone says something at row %d,"
+            " column %d: \"%s\" -- give it bold, reverse or underline too\n",
+            what.c_str(), y + 1, x + 1, text.c_str() );
+        colourAloneSeen = true;
+    };
+    checkMonochrome( "<start>" );
+
     for( std::size_t i = 0; i < script.size(); ++i ) {
         const ScriptStep& step = script[i];
 
@@ -686,6 +748,7 @@ int runScript( const Options& options )
                 std::ostringstream what;
                 what << "resize " << step.width << "x" << step.height;
                 emitTrace( what.str() );
+                checkMonochrome( what.str() );
             }
             continue;
         }
@@ -705,6 +768,7 @@ int runScript( const Options& options )
                 settle();
             }
             emitTrace( step.keys[k].toString() );
+            checkMonochrome( step.keys[k].toString() );
         }
         if( model.quitting() ) {
             break;
@@ -712,6 +776,7 @@ int runScript( const Options& options )
     }
 
     settle();
+    checkMonochrome( "the script" );
 
     {
         const std::string historyError = saveHistory( model, historyPath );
@@ -721,13 +786,14 @@ int runScript( const Options& options )
         }
     }
 
+    const int status = ( lost || colourAloneSeen ) ? 1 : 0;
     if( !options.trace.empty() ) {
-        return lost ? 1 : 0;   /* you asked for the film, not the frame */
+        return status;   /* you asked for the film, not the frame */
     }
 
     const CellGrid grid = view( model );
     std::fputs( grid.toText().c_str(), stdout );
-    return lost ? 1 : 0;
+    return status;
 }
 
 
@@ -735,7 +801,7 @@ int runScript( const Options& options )
 int runInteractive( const Options& options )
 {
     std::string error;
-    std::unique_ptr<ITerminal> terminal = makeTerminal( error );
+    std::unique_ptr<ITerminal> terminal = makeTerminal( options.colour, error );
     if( !terminal ) {
         std::fprintf( stderr, "%s\n", error.c_str() );
         return 2;

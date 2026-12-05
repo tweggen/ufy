@@ -125,8 +125,11 @@ if [ "$REMOTE" -eq 1 ]; then
     SESSION_FLAG="--connect=127.0.0.1:$PORT"
 fi
 
+# --check-monochrome: gate G8.4. The golden records characters only, so it
+# cannot see colour -- and this makes lens fail the run if any frame on the
+# way said something with colour alone, which the golden could not see either.
 ( cd "$SCREEN_CWD" && "$LENS_BIN" --geometry "$GEOMETRY" --layout "$LAYOUT" \
-    "$SESSION_FLAG" "$WELCOME_FLAG" \
+    "$SESSION_FLAG" "$WELCOME_FLAG" --check-monochrome \
     --script "$SCRIPT" ) > "$ACTUAL" 2>"$WORKDIR/stderr"
 RC=$?
 

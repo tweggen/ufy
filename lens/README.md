@@ -138,20 +138,35 @@ Building from Git Bash is fine. *Running* `unify-lens` there is not, and this
 was known in advance — [`ARCHITECTURE.md`](../plans/todo/lens/ARCHITECTURE.md)
 §6.3: mintty is a pty front end, not a Win32 console, so a native console
 application gets no console handle. lens detects that and prints one line
-naming the problem and the `winpty` workaround rather than drawing a broken
-screen.
+naming the problem and the way round it, rather than drawing a broken screen:
+
+```
+unify-lens: no terminal to draw on (Git Bash's mintty is not one) -- run `winpty unify-lens`, or `unify-run -i` for the plain REPL
+```
 
 **Windows Terminal, PowerShell and `cmd` are the supported path.** Under Git
 Bash, use `winpty unify-lens`, or `unify-run -i` for the plain REPL, or
-`--script` for anything headless.
+`--script` for anything headless — or open Git Bash as a Windows Terminal
+profile, where it runs in a real console and lens works as anywhere else.
 
-One caveat, and it is a weakness in lens rather than in Windows: that
-detection currently uses `_isatty`, which is very likely the *wrong* test
-here. Under `winpty` the standard streams are proxied through pipes, so
-`_isatty` may report false even though a real console exists — meaning lens
-could refuse to start in exactly the situation `winpty` was meant to rescue.
-The right test is `GetConsoleMode` on the actual handle. Nobody has run it
-either way yet.
+The detection is `GetConsoleMode` on both standard handles, which succeeds
+only on a real console — including the hidden one `winpty` runs a program
+in. (It was `_isatty` until gate G8, which says yes to any character device:
+`unify-lens < /dev/null` from Git Bash got past it.) `lens-no-console` pins
+the line; `lens-conpty` runs lens on a pseudo console, the API Windows
+Terminal hosts shells through, and requires the screen it draws to be the
+golden.
+
+### Colour
+
+Three tiers — truecolour, 256 colours, and monochrome (bold, reverse and
+underline only) — chosen from `COLORTERM` and `TERM`, or, on a Windows
+console, truecolour, since neither variable is set there. `NO_COLOR` forces
+monochrome; `--color=truecolor|256|mono|auto` chooses outright, and
+`--no-color` is `--color=mono`. Nothing lens shows depends on colour alone,
+and every golden screen checks that: the runner passes `--check-monochrome`,
+which fails a run if any frame on the way has a cell whose meaning only its
+hue carries.
 
 ### FTXUI, and doing without it
 

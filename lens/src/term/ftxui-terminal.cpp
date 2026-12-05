@@ -45,14 +45,18 @@
 #include <memory>
 #include <thread>
 
+/* After FTXUI's headers: <windows.h> defines macros (min, max, and worse)
+ * that a header included later would trip over. */
 #if defined( _WIN32 )
-#  include <io.h>
-#  define LENS_ISATTY _isatty
-#  define LENS_FILENO _fileno
+#  if !defined( NOMINMAX )
+#    define NOMINMAX
+#  endif
+#  if !defined( WIN32_LEAN_AND_MEAN )
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
 #else
 #  include <unistd.h>
-#  define LENS_ISATTY isatty
-#  define LENS_FILENO fileno
 #endif
 
 namespace lens {
@@ -70,15 +74,20 @@ namespace {
 void applyAttr( ftxui::Pixel& pixel, const Attr& attr,
                 TerminalCapabilities::ColourTier tier )
 {
+    if( tier == TerminalCapabilities::ColourTier::Monochrome ) {
+        /* Attributes only -- and the rule for what that means is the
+         * model's (cell-grid.hpp), so it is tested there rather than here.
+         * Before it was, a Selection-coloured cell came out plain. */
+        const Attr mono = monochrome( attr );
+        pixel.bold = mono.bold;
+        pixel.inverted = mono.reverse;
+        pixel.underlined = mono.underline;
+        return;
+    }
+
     pixel.bold = attr.bold;
     pixel.inverted = attr.reverse;
     pixel.underlined = attr.underline;
-
-    if( tier == TerminalCapabilities::ColourTier::Monochrome ) {
-        /* Attributes only. Roles that mean "stands out" already set bold or
-         * reverse above, so nothing is lost beyond hue. */
-        return;
-    }
 
     switch( attr.colour ) {
     case Colour::Default:                                            break;
@@ -236,10 +245,48 @@ bool translateKey( const ftxui::Event& event, Key& out_key )
 }
 
 
+#if defined( _WIN32 )
+/**
+ * The console's modes as they were before lens, put back after FTXUI has
+ * put back its own.
+ *
+ * FTXUI saves the modes when its loop installs and restores them when the
+ * loop goes -- but by then makeTerminal() has already changed them, so what
+ * FTXUI restores is lens's. This is the first member of FtxuiTerminal, so
+ * it is destroyed last, after FTXUI is done.
+ */
+class ConsoleModeGuard {
+public:
+    ConsoleModeGuard( HANDLE input, DWORD inputMode, HANDLE output, DWORD outputMode )
+        : m_input( input ), m_inputMode( inputMode ),
+          m_output( output ), m_outputMode( outputMode ) {}
+    ~ConsoleModeGuard()
+    {
+        SetConsoleMode( m_output, m_outputMode );
+        SetConsoleMode( m_input, m_inputMode );
+    }
+    ConsoleModeGuard( const ConsoleModeGuard& ) = delete;
+    ConsoleModeGuard& operator = ( const ConsoleModeGuard& ) = delete;
+private:
+    HANDLE m_input;
+    DWORD  m_inputMode;
+    HANDLE m_output;
+    DWORD  m_outputMode;
+};
+#endif
+
+
 class FtxuiTerminal : public ITerminal {
 public:
-    FtxuiTerminal()
+#if defined( _WIN32 )
+    FtxuiTerminal( TerminalCapabilities::ColourTier tier,
+                   HANDLE input, DWORD inputMode, HANDLE output, DWORD outputMode )
+        : m_console( input, inputMode, output, outputMode ),
+          m_app( ftxui::App::Fullscreen() )
+#else
+    explicit FtxuiTerminal( TerminalCapabilities::ColourTier tier )
         : m_app( ftxui::App::Fullscreen() )
+#endif
     {
         m_caps.width = m_app.dimx();
         m_caps.height = m_app.dimy();
@@ -260,27 +307,9 @@ public:
         m_app.ForceHandleCtrlC( false );
         m_app.ForceHandleCtrlZ( false );
 
-        /*
-         * Tier detection from the environment, which is all a terminal
-         * offers: COLORTERM is the only widely honoured signal for
-         * truecolour, and TERM carrying "256color" for the middle tier.
-         * Anything else is treated as monochrome -- deliberately the
-         * pessimistic default, since a wrong guess upward produces
-         * unreadable output and a wrong guess downward produces plain
-         * output that still works.
-         */
-        const char* colorterm = std::getenv( "COLORTERM" );
-        const char* term = std::getenv( "TERM" );
-        const std::string colortermValue = colorterm ? colorterm : "";
-        const std::string termValue = term ? term : "";
-
-        if( colortermValue == "truecolor" || colortermValue == "24bit" ) {
-            m_caps.colour = TerminalCapabilities::ColourTier::TrueColour;
-        } else if( termValue.find( "256color" ) != std::string::npos ) {
-            m_caps.colour = TerminalCapabilities::ColourTier::Ansi256;
-        } else {
-            m_caps.colour = TerminalCapabilities::ColourTier::Monochrome;
-        }
+        /* Decided by makeTerminal(), which knows what kind of console this
+         * is -- chooseColourTier() in iterminal.hpp says how. */
+        m_caps.colour = tier;
 
         m_component = ftxui::CatchEvent(
             ftxui::Renderer( [ this ] {
@@ -389,6 +418,9 @@ public:
     }
 
 private:
+#if defined( _WIN32 )
+    ConsoleModeGuard  m_console;   //!< first: destroyed after FTXUI
+#endif
     ftxui::App        m_app;
     ftxui::Component  m_component;
     std::unique_ptr<ftxui::Loop> m_loop;
@@ -401,29 +433,75 @@ private:
 
 } // namespace
 
-std::unique_ptr<ITerminal> makeTerminal( std::string& out_error )
+std::unique_ptr<ITerminal> makeTerminal( ColourChoice colour,
+                                         std::string& out_error )
 {
+    out_error.clear();
+    const char* noColor = std::getenv( "NO_COLOR" );
+    const char* colorterm = std::getenv( "COLORTERM" );
+    const char* term = std::getenv( "TERM" );
+
+#if defined( _WIN32 )
     /*
-     * ARCHITECTURE.md section 6.3: under Git Bash (mintty) a native console
-     * application gets no real console handle, and the required behaviour is
-     * one line naming the problem and the workaround -- not a broken screen.
-     * On a POSIX host the equivalent condition is "stdin is not a terminal",
-     * which is also what happens when someone pipes into lens by mistake.
+     * ARCHITECTURE.md section 6.3, gate G8.3: under Git Bash (mintty) a
+     * native console application has pipes where its console should be.
+     *
+     * GetConsoleMode is the test, on both handles. It used to be _isatty,
+     * which answers a different question -- "is this a character device?"
+     * -- and says yes for NUL, so `unify-lens < /dev/null` from Git Bash
+     * got past it and drew into nothing. GetConsoleMode succeeds only on a
+     * real console handle: Windows Terminal, PowerShell and cmd, or the
+     * hidden console winpty runs a program in.
      */
-    if( !LENS_ISATTY( LENS_FILENO( stdin ) ) || !LENS_ISATTY( LENS_FILENO( stdout ) ) ) {
-        out_error =
-            "unify-lens: standard input or output is not a terminal.\n"
-            "  If this is Git Bash (mintty), run `winpty unify-lens` -- mintty "
-            "is a pty front end,\n"
-            "  not a Win32 console, so a native console application gets no "
-            "console handle there.\n"
-            "  To run without a screen at all, use --script FILE, or use "
-            "`unify-run -i` for the plain REPL.";
+    HANDLE input = GetStdHandle( STD_INPUT_HANDLE );
+    HANDLE output = GetStdHandle( STD_OUTPUT_HANDLE );
+    DWORD inputMode = 0;
+    DWORD outputMode = 0;
+    if( !GetConsoleMode( input, &inputMode ) || !GetConsoleMode( output, &outputMode ) ) {
+        out_error = noConsoleMessage();
         return NULL;
     }
 
-    out_error.clear();
-    return std::unique_ptr<ITerminal>( new FtxuiTerminal() );
+    /*
+     * Gate G8.2: virtual terminal processing, switched on here rather than
+     * left to FTXUI -- which switches it on too, but ignores a refusal and
+     * then draws escape sequences as text. A console that refuses predates
+     * Windows 10 1809; saying so beats a screen of "[?1049h".
+     */
+    if( !SetConsoleMode( output, outputMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING ) ) {
+        out_error =
+            "unify-lens: this console cannot process terminal sequences "
+            "(that needs Windows 10 1809 or later) -- use Windows Terminal, "
+            "or `unify-run -i` for the plain REPL";
+        return NULL;
+    }
+
+    /*
+     * Ctrl-C is a key here, not a signal. With processed input on -- the
+     * console's default, and FTXUI leaves it -- the console turns Ctrl-C
+     * into a CTRL_C_EVENT, so the second key of `C-x C-c` killed lens
+     * instead of quitting it: the bug the POSIX side fixed with
+     * ForceHandleCtrlC(false), which a console never sees. FTXUI's own
+     * install keeps whatever it finds here. lens-conpty proves it.
+     */
+    SetConsoleMode( input, inputMode & ~(DWORD) ENABLE_PROCESSED_INPUT );
+
+    return std::unique_ptr<ITerminal>( new FtxuiTerminal(
+        chooseColourTier( colour, noColor, colorterm, term, true ),
+        input, inputMode, output, outputMode ) );
+#else
+    /*
+     * The POSIX form of the same condition: input or output is not a tty,
+     * which is what piping into lens by mistake looks like.
+     */
+    if( !isatty( fileno( stdin ) ) || !isatty( fileno( stdout ) ) ) {
+        out_error = noConsoleMessage();
+        return NULL;
+    }
+
+    return std::unique_ptr<ITerminal>( new FtxuiTerminal(
+        chooseColourTier( colour, noColor, colorterm, term, false ) ) );
+#endif
 }
 
 } // namespace lens

@@ -152,7 +152,7 @@ private:
 };
 
 
-class Goal;
+struct Goal;   /* a struct where it is defined; clang warns on the mismatch */
 class ConsTerm;
 class Clause;
 class UnifyContext;

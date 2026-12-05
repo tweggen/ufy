@@ -475,3 +475,12 @@ jobs:
         run: |
           ctest -C RelWithDebInfo --output-on-failure
         working-directory: build/lens
+
+      # Gate G8.2's evidence, printed: ctest shows a passing test's name and
+      # nothing else, and "it passed" is a weaker claim than the case list
+      # lens-conpty prints -- each case, and that none of them was skipped
+      # for want of a pseudo console. A second run, so also a flake check.
+      - name: lens on a Windows pseudo console (G8.2, verbose)
+        run: |
+          ctest -C RelWithDebInfo -V -R "^lens-conpty$"
+        working-directory: build/lens

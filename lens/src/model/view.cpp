@@ -1113,7 +1113,10 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
     }
     if( !im.lastOutcome.empty() ) {
         Attr outcome;
-        if( im.lastFailed ) { outcome.colour = Colour::Error; }
+        if( im.lastFailed ) {
+            outcome.colour = Colour::Error;
+            outcome.bold = true;   /* G8.4: not by hue alone */
+        }
         row( "last", im.lastOutcome, outcome );
     }
 
@@ -1174,6 +1177,7 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
     bold.bold = true;
     Attr warn;
     warn.colour = Colour::Warning;
+    warn.bold = true;   /* G8.4: what would be lost must show in monochrome */
     Attr dim;
     dim.colour = Colour::Dim;
 

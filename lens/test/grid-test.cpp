@@ -12,6 +12,7 @@
 #include "../../unify/test/session/test-harness.hpp"
 
 #include "../src/model/cell-grid.hpp"
+#include "../src/term/iterminal.hpp"   /* pure: the seam, no FTXUI */
 
 namespace {
 
@@ -167,6 +168,118 @@ int main()
         grid.drawText( 0, 0, "abcd", 4 );
         grid.resize( 4, 2 );
         UT_CHECK_EQ( grid.toText(), std::string( "\n\n" ) );
+    } );
+
+    // -- G8.4: the monochrome tier ------------------------------------------
+
+    registry.add( "G8.4 monochrome drops hue, keeps every attribute, reverses Selection", []() {
+        Attr accent;
+        accent.colour = Colour::Accent;
+        accent.bold = true;
+        const Attr a = monochrome( accent );
+        UT_CHECK( a.colour == Colour::Default );
+        UT_CHECK( a.bold && !a.reverse && !a.underline );
+
+        /* The role that is nothing but "selected" must stay visible. */
+        Attr selection;
+        selection.colour = Colour::Selection;
+        const Attr s = monochrome( selection );
+        UT_CHECK( s.colour == Colour::Default );
+        UT_CHECK_MSG( s.reverse, "a Selection-coloured cell came out plain in monochrome" );
+
+        Attr underlined;
+        underlined.underline = true;
+        UT_CHECK( monochrome( underlined ) == underlined );
+    } );
+
+    registry.add( "G8.4 colourAlone is a look-here role with nothing but its hue", []() {
+        for( Colour role : { Colour::Accent, Colour::Warning, Colour::Error } ) {
+            Attr plain;
+            plain.colour = role;
+            UT_CHECK( colourAlone( plain ) );
+            Attr bold = plain;       bold.bold = true;
+            Attr reverse = plain;    reverse.reverse = true;
+            Attr underline = plain;  underline.underline = true;
+            UT_CHECK( !colourAlone( bold ) );
+            UT_CHECK( !colourAlone( reverse ) );
+            UT_CHECK( !colourAlone( underline ) );
+        }
+        /* De-emphasis lost is plain text; Selection becomes reverse. */
+        for( Colour role : { Colour::Default, Colour::Dim, Colour::Selection } ) {
+            Attr plain;
+            plain.colour = role;
+            UT_CHECK( !colourAlone( plain ) );
+        }
+    } );
+
+    registry.add( "G8.4 findColourAlone finds the first glyph, and ignores blanks", []() {
+        CellGrid grid( 10, 3 );
+        Attr error;
+        error.colour = Colour::Error;
+        int x = -1;
+        int y = -1;
+
+        grid.put( 4, 0, U' ', error );   /* a coloured blank says nothing */
+        UT_CHECK( !findColourAlone( grid, x, y ) );
+        UT_CHECK( x == -1 && y == -1 );
+
+        grid.drawText( 2, 1, "no", 10, error );
+        grid.drawText( 0, 2, "x", 10, error );
+        UT_CHECK( findColourAlone( grid, x, y ) );
+        UT_CHECK_EQ( x, 2 );
+        UT_CHECK_EQ( y, 1 );
+
+        error.underline = true;
+        grid.drawText( 2, 1, "no", 10, error );
+        UT_CHECK( findColourAlone( grid, x, y ) );
+        UT_CHECK_EQ( y, 2 );
+    } );
+
+    // -- G8.2 / G8.4: which tier ---------------------------------------------
+
+    registry.add( "G8 --color parses its four values and nothing else", []() {
+        ColourChoice c = ColourChoice::TrueColour;
+        UT_CHECK( parseColourChoice( "auto", c ) && c == ColourChoice::Auto );
+        UT_CHECK( parseColourChoice( "mono", c ) && c == ColourChoice::Monochrome );
+        UT_CHECK( parseColourChoice( "256", c ) && c == ColourChoice::Ansi256 );
+        UT_CHECK( parseColourChoice( "truecolor", c ) && c == ColourChoice::TrueColour );
+        UT_CHECK( !parseColourChoice( "always", c ) );
+        UT_CHECK( c == ColourChoice::TrueColour );   /* untouched on refusal */
+    } );
+
+    registry.add( "G8 the colour tier: --color, then NO_COLOR, then the console, then TERM", []() {
+        using Tier = TerminalCapabilities::ColourTier;
+        const ColourChoice a = ColourChoice::Auto;
+
+        /* The environment. */
+        UT_CHECK( chooseColourTier( a, NULL, "truecolor", "xterm", false ) == Tier::TrueColour );
+        UT_CHECK( chooseColourTier( a, NULL, "24bit", NULL, false ) == Tier::TrueColour );
+        UT_CHECK( chooseColourTier( a, NULL, NULL, "xterm-256color", false ) == Tier::Ansi256 );
+        UT_CHECK( chooseColourTier( a, NULL, NULL, "xterm", false ) == Tier::Monochrome );
+        UT_CHECK( chooseColourTier( a, NULL, NULL, NULL, false ) == Tier::Monochrome );
+
+        /* A Windows console with VT processing sets neither variable. */
+        UT_CHECK( chooseColourTier( a, NULL, NULL, NULL, true ) == Tier::TrueColour );
+
+        /* NO_COLOR: set and not empty. */
+        UT_CHECK( chooseColourTier( a, "1", "truecolor", NULL, true ) == Tier::Monochrome );
+        UT_CHECK( chooseColourTier( a, "", "truecolor", NULL, false ) == Tier::TrueColour );
+
+        /* --color wins over all of it. */
+        UT_CHECK( chooseColourTier( ColourChoice::TrueColour, "1", NULL, NULL, false )
+                  == Tier::TrueColour );
+        UT_CHECK( chooseColourTier( ColourChoice::Ansi256, NULL, "truecolor", NULL, true )
+                  == Tier::Ansi256 );
+        UT_CHECK( chooseColourTier( ColourChoice::Monochrome, NULL, "truecolor", NULL, true )
+                  == Tier::Monochrome );
+    } );
+
+    registry.add( "G8.3 the no-console message is one line naming winpty and unify-run -i", []() {
+        const std::string message = noConsoleMessage();
+        UT_CHECK( message.find( '\n' ) == std::string::npos );
+        UT_CHECK( message.find( "winpty unify-lens" ) != std::string::npos );
+        UT_CHECK( message.find( "unify-run -i" ) != std::string::npos );
+        UT_CHECK( message.find( "mintty" ) != std::string::npos );
     } );
 
     return registry.run( "lens cell grid" ) == 0 ? 0 : 1;

@@ -30,6 +30,7 @@
  */
 
 #include "../../unify/test/session/test-harness.hpp"
+#include "vt-screen.hpp"
 
 #include <cerrno>
 #include <functional>
@@ -408,6 +409,7 @@ public:
     }
 
     const std::string& text() const { return m_text; }
+    const std::string& raw() const { return m_raw; }
     bool eof() const { return m_eof; }
 
 private:
@@ -679,6 +681,57 @@ int main( int argc, char** argv )
                       "lens exited abnormally after C-x C-c (status "
                           << status << ")" );
     } );
+
+    // -- G8.2: what the terminal shows is the golden ------------------------
+    //
+    // The golden screens come from --script, which never touches a terminal,
+    // so a golden alone says nothing about what a user SEES. These run the
+    // real binary on a real pty at a golden's geometry, fold what it wrote
+    // through a small terminal emulator (vt-screen.hpp), and require the
+    // screen to be that golden, character for character. The same case runs
+    // under ConPTY on Windows (conpty-test.cpp), which is what makes
+    // "goldens identical to Linux at the same geometry" a statement about
+    // the screen rather than about the model.
+
+    for( const char* geometry : { "80x24", "120x40" } ) {
+        registry.add( std::string( "G8.2 the screen on a real terminal is the browse-" )
+                          + geometry + " golden",
+                      [ geometry ]() {
+            const std::string name = geometry;
+            const int columns = std::atoi( name.c_str() );
+            const int rows = std::atoi( name.c_str() + name.find( 'x' ) + 1 );
+            const std::string golden =
+                readFile( std::string( LENS_GOLDEN_DIR ) + "/browse-" + name + ".expected" );
+            UT_CHECK_MSG( !golden.empty(), "no golden for " << name );
+
+            const std::string home = makeTemporaryHome();
+            {
+                LensOnPty lens( columns, rows, g_lensBinary,
+                                { "--no-session", "--no-welcome", "--no-history",
+                                  "--layout", "browse" },
+                                home );
+                std::string shown;
+                const bool same = lens.waitUntil( [ & ]() {
+                    lens_test::VtScreen screen( columns, rows );
+                    screen.feed( lens.raw() );
+                    shown = screen.text();
+                    return shown == golden;
+                }, 5000 );
+                UT_CHECK_MSG( same,
+                              "the terminal never showed the golden within 5s.\n"
+                              "  expected (test/golden/browse-" << name << ".expected):\n"
+                                  << golden << "  shown:\n" << shown );
+
+                lens.send( kQuit );
+                int status = 0;
+                UT_CHECK_MSG( lens.waitExit( 5000, status ),
+                              "C-x C-c did not make lens exit within 5s" );
+                UT_CHECK_MSG( WIFEXITED( status ) && WEXITSTATUS( status ) == 0,
+                              "lens exited abnormally (status " << status << ")" );
+            }
+            removeTemporaryHome( home );
+        } );
+    }
 
     // -- G2.8: one history file, two front ends ------------------------------
 

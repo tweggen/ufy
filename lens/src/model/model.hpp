@@ -675,7 +675,6 @@ private:
     /// The tile help borrowed, and what it was showing. See openHelp().
     TileId   m_borrowedTile = kNoTile;
     BufferId m_displacedBuffer = kNoBuffer;
-    BufferId m_transcriptBuffer = kNoBuffer;
 
     MenuBarState m_menu;
 

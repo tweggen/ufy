@@ -34,6 +34,31 @@ const char32_t kBoxBottomRight= U'\u2518';
 
 // ---------------------------------------------------------------------------
 
+Attr monochrome( const Attr& attr )
+{
+    Attr out = attr;
+    if( attr.colour == Colour::Selection ) {
+        out.reverse = true;
+    }
+    out.colour = Colour::Default;
+    return out;
+}
+
+bool colourAlone( const Attr& attr )
+{
+    switch( attr.colour ) {
+    case Colour::Accent:
+    case Colour::Warning:
+    case Colour::Error:
+        return !attr.bold && !attr.reverse && !attr.underline;
+    case Colour::Default:
+    case Colour::Dim:
+    case Colour::Selection:
+        return false;
+    }
+    return false;
+}
+
 CellGrid::CellGrid( int width, int height )
 {
     resize( width, height );
@@ -215,6 +240,24 @@ bool CellGrid::operator == ( const CellGrid& o ) const
 {
     return m_width == o.m_width && m_height == o.m_height
         && m_cells == o.m_cells;
+}
+
+bool findColourAlone( const CellGrid& grid, int& out_x, int& out_y )
+{
+    for( int y = 0; y < grid.height(); ++y ) {
+        for( int x = 0; x < grid.width(); ++x ) {
+            const Cell& cell = grid.at( x, y );
+            if( cell.ch == U' ' || cell.ch == 0 ) {
+                continue;
+            }
+            if( colourAlone( cell.attr ) ) {
+                out_x = x;
+                out_y = y;
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace lens

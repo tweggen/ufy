@@ -30,10 +30,6 @@ static const std::string base64_chars =
              "0123456789+/";
 
 
-static inline bool is_base64(uint8_t c) {
-  return (isalnum(c) || (c == '+') || (c == '/'));
-}
-
 std::string base64_encode(uint8_t const* buf, unsigned int bufLen) {
   std::string ret;
   int i = 0;
@@ -76,6 +72,10 @@ std::string base64_encode(uint8_t const* buf, unsigned int bufLen) {
 }
 
 #if 0
+static inline bool is_base64(uint8_t c) {
+  return (isalnum(c) || (c == '+') || (c == '/'));
+}
+
 std::vector<uint8_t> base64_decode(std::string const& encoded_string) {
   int in_len = encoded_string.size();
   int i = 0;

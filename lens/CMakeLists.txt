@@ -505,6 +505,10 @@ if(UNIX AND LENS_BUILD_TERM)
         "${LENS_UNIFY_DIR}/test/session"
     )
     target_compile_options(lens-pty-interaction-test PRIVATE -Wall -Wextra)
+    # G8.2's cases compare what the terminal shows with the goldens.
+    target_compile_definitions(lens-pty-interaction-test PRIVATE
+        LENS_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden"
+    )
 
     # The G2.8 cases also drive unify-run -i, and can only do so where it was
     # built with readline -- without it the REPL keeps no history file, so
@@ -526,6 +530,26 @@ if(UNIX AND LENS_BUILD_TERM)
         # child that neither draws nor dies.
         TIMEOUT 120
     )
+endif()
+
+# ---------------------------------------------------------------------------
+# G8.2 on Windows -- the real binary on a pseudo console (ConPTY, what
+# Windows Terminal hosts every shell through), its screen read back and
+# compared with the goldens. The POSIX twin is the G8.2 case above.
+#
+# No _WIN32_WINNT here on purpose: CreatePseudoConsole is declared only for
+# Windows 10 1809 and later, and naming 0x0A00 would pin the headers to the
+# first Windows 10 -- before it. Unset, they default to the newest.
+# ---------------------------------------------------------------------------
+if(WIN32 AND LENS_BUILD_TERM)
+    add_executable(lens-conpty-test "${CMAKE_CURRENT_SOURCE_DIR}/test/conpty-test.cpp")
+    target_include_directories(lens-conpty-test PRIVATE "${LENS_UNIFY_DIR}/test/session")
+    add_test(
+        NAME lens-conpty
+        COMMAND lens-conpty-test "$<TARGET_FILE:unify-lens>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test/golden"
+    )
+    set_tests_properties(lens-conpty PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -774,6 +798,19 @@ if(BASH_PROGRAM)
                 "${LENS_SCREEN_DIR}/empty.keys"
     )
     set_tests_properties(lens-too-small PROPERTIES TIMEOUT 60)
+
+    # G8.3: with no console -- Git Bash's mintty, a pipe, the null device --
+    # lens says the pinned line and draws nothing. Needs the interactive
+    # path, which only exists with the terminal backend.
+    if(LENS_BUILD_TERM)
+        add_test(
+            NAME lens-no-console
+            COMMAND "${BASH_PROGRAM}" "${CMAKE_CURRENT_SOURCE_DIR}/test/check-no-console.sh"
+                    "$<TARGET_FILE:unify-lens>"
+                    "${LENS_GOLDEN_DIR}/no-console.expected"
+        )
+        set_tests_properties(lens-no-console PROPERTIES TIMEOUT 60)
+    endif()
 
     # G1.3 on the screen: an equivalence between two runs, so a script
     # rather than a golden -- it stays true when the screen changes.
