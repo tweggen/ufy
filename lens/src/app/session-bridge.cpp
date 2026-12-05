@@ -109,6 +109,7 @@ std::string SessionBridge::connect( const std::string& host, std::uint16_t port,
         item.link = true;
         item.lost = change.kind == Change::Kind::Lost;
         item.why = change.problem;
+        item.starting = change.starting;
         if( change.kind == Change::Kind::Expired ) {
             item.how = Model::SessionReturn::Expired;
         } else if( change.kind == Change::Kind::Replaced ) {
@@ -389,7 +390,12 @@ std::size_t SessionBridge::deliver( Model& model )
         } else {
             /* A replaced core may be another build: ask it again. */
             m_caps = m_session->describe();
-            model.sessionBack( item.how, m_caps );
+            /* An Expired refines the Resumed before it, which said what
+             * went to the session on that connection. */
+            if( item.how != Model::SessionReturn::Expired ) {
+                m_starting = item.starting;
+            }
+            model.sessionBack( item.how, m_caps, m_starting );
         }
     }
     return items.size();

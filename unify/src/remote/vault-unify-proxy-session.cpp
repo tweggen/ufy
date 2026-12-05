@@ -59,10 +59,11 @@ std::uint64_t randomClientId()
 
 /** One thing to send. */
 struct Outgoing {
-    enum class Kind { Request, Subscribe, Sync };
+    enum class Kind { Request, Subscribe, Sync, Ping };
     Kind          kind = Kind::Request;
     std::uint64_t number = 0;   //!< a request's cseq, a sync's token
     std::string   frame;
+    us::QueryId   query = us::kNoQuery;   //!< a Solve's: the query it begins
 };
 
 } // namespace
@@ -115,6 +116,11 @@ struct ProxySession::Impl {
     // -- sync points, under m -------------------------------------------------
     std::uint64_t nextSyncToken = 0;
     std::uint64_t settledUpTo = 0;
+
+    // -- is the server still there, under m --------------------------------------
+    std::chrono::steady_clock::time_point lastHeard;    //!< any frame from it
+    std::chrono::steady_clock::time_point lastPinged;   //!< our last heartbeat
+    std::string silence;   //!< why the writer let the connection go, if it did
 
     // -- what the front end is told of the connection, under m -----------------
     std::function<void( const LinkChange& )> observer;   //!< called without m
@@ -269,15 +275,24 @@ struct ProxySession::Impl {
             // subscription is the one made first: it is the current sink
             // and resume point, and asking twice would replay twice.
             if ( ( o.kind == Outgoing::Kind::Sync && o.number <= settledUpTo )
-                 || o.kind == Outgoing::Kind::Subscribe ) {
+                 || o.kind == Outgoing::Kind::Subscribe
+                 || o.kind == Outgoing::Kind::Ping ) {   // the old connection's
                 continue;
             }
             fresh.push_back( std::move( o ) );
         }
         queue.swap( fresh );
+        std::vector<us::QueryId> starting;
+        for ( const Outgoing& o : queue ) {
+            if ( o.query != us::kNoQuery ) {
+                starting.push_back( o.query );
+            }
+        }
 
         socket = std::move( s );
         connected = true;
+        lastHeard = lastPinged = std::chrono::steady_clock::now();
+        silence.clear();
         Link* live = socket.get();
         cv.notify_all();
 
@@ -286,6 +301,7 @@ struct ProxySession::Impl {
             g.unlock();
             LinkChange change;
             change.kind = replaced ? LinkChange::Kind::Replaced : LinkChange::Kind::Resumed;
+            change.starting = std::move( starting );
             tell( change );
             g.lock();
         }
@@ -328,6 +344,10 @@ struct ProxySession::Impl {
             ServerMessage message;
             if ( !readFrame( s, payload, problem ) || !decode( payload, message, problem ) ) {
                 break;
+            }
+            {
+                std::lock_guard<std::mutex> g( m );
+                lastHeard = std::chrono::steady_clock::now();
             }
             if ( us::Event* e = std::get_if<us::Event>( &message ) ) {
                 deliver( *e );
@@ -385,6 +405,9 @@ struct ProxySession::Impl {
             if ( socket.get() == &s ) {
                 lost = loseLocked();
                 s.cancel();
+                if ( !silence.empty() ) {
+                    problem = silence;
+                }
             }
             cv.notify_all();
         }
@@ -441,6 +464,39 @@ struct ProxySession::Impl {
                && ( sink || !unacked.empty() || !askedSyncs.empty() );
     }
 
+    /**
+     * The heartbeat, under m: a sync point asked when nothing has been
+     * heard for a while, and the connection let go when nothing has been
+     * heard for longer. Not while a quiet sync point is outstanding.
+     */
+    void heartbeatLocked()
+    {
+        if ( !connected || opt.heartbeat.count() <= 0 || !askedSyncs.empty() ) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if ( opt.deadAfter.count() > 0 && now - lastHeard >= opt.deadAfter ) {
+            silence = "nothing heard from " + opt.host + ":" + std::to_string( opt.port )
+                      + " for "
+                      + std::to_string( std::chrono::duration_cast<std::chrono::seconds>(
+                                            now - lastHeard ).count() )
+                      + " s";
+            socket->cancel();   // the reader tells it, as Lost
+            return;
+        }
+        if ( now - lastHeard >= opt.heartbeat && now - lastPinged >= opt.heartbeat ) {
+            Sync ping;
+            ping.token = ++nextSyncToken;
+            ping.quiet = false;
+            Outgoing o;
+            o.kind = Outgoing::Kind::Ping;
+            o.number = ping.token;
+            o.frame = encode( ClientMessage( ping ) );
+            queue.push_back( std::move( o ) );
+            lastPinged = now;
+        }
+    }
+
     void writeLoop()
     {
         for ( ;; ) {
@@ -449,7 +505,23 @@ struct ProxySession::Impl {
             bool reconnect = false;
             {
                 std::unique_lock<std::mutex> g( m );
-                cv.wait( g, [ this ]() { return stopping || !queue.empty() || mustReconnect(); } );
+                const auto ready = [ this ]() {
+                    return stopping || !queue.empty() || mustReconnect();
+                };
+                if ( opt.heartbeat.count() > 0 ) {
+                    // Woken often enough to notice a silence in time.
+                    const auto tick = std::max( std::chrono::milliseconds( 10 ),
+                                                std::min( opt.heartbeat, opt.deadAfter ) / 4 );
+                    while ( !ready() ) {
+                        cv.wait_for( g, tick );
+                        heartbeatLocked();
+                    }
+                } else {
+                    cv.wait( g, ready );
+                }
+                // And while there is always something to send: a server that
+                // takes it all and answers nothing is as gone as a silent one.
+                heartbeatLocked();
                 if ( stopping && ( queue.empty() || !connected ) ) {
                     return;
                 }
@@ -478,6 +550,9 @@ struct ProxySession::Impl {
             if ( !written ) {
                 // Left at the front, and sent again on the next connection.
                 const bool lost = loseLocked();
+                if ( !silence.empty() ) {
+                    problem = silence;
+                }
                 error = problem;
                 if ( lost ) {
                     g.unlock();
@@ -499,11 +574,13 @@ struct ProxySession::Impl {
     }
 
     /** Queue a request; nothing is queued once the session is closed. Under m. */
-    void queueRequestLocked( const ClientMessage& message, std::uint64_t cseq )
+    void queueRequestLocked( const ClientMessage& message, std::uint64_t cseq,
+                             us::QueryId query = us::kNoQuery )
     {
         Outgoing o;
         o.kind = Outgoing::Kind::Request;
         o.number = cseq;
+        o.query = query;
         o.frame = encode( message );
         queue.push_back( std::move( o ) );
         cv.notify_all();
@@ -518,8 +595,9 @@ struct ProxySession::Impl {
             return r.id;
         }
         r.cseq = nextCseq++;
+        const bool solve = std::holds_alternative<Solve>( body );
         r.body = std::move( body );
-        queueRequestLocked( r, r.cseq );
+        queueRequestLocked( r, r.cseq, solve ? r.id : us::kNoQuery );
         return r.id;
     }
 };

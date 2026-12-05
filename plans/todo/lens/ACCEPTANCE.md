@@ -1439,7 +1439,40 @@ Three harnesses, all in the repo's established golden style
 > Known, and left: a peer that vanishes without closing (a cable pulled)
 > is found only when something is written, as TCP finds it; a query whose
 > `Solve` the old daemon never acknowledged is sent again to a replaced
-> one, and its answers arrive for a query lens has already ended.
+> one, and its answers arrive for a query lens has already ended. *(Both
+> fixed the same day; see the next note.)*
+
+> **2026-12-05 — after G7: a cleanup.** The maintainer chose loose ends
+> before the next gate, as after G6. Three, each with a case that fails
+> without it:
+>
+> - **A query asked while the daemon was away is not ended when it comes
+>   back.** `LinkChange` gains `starting`: the queries whose `solve` goes
+>   to the session on the new connection -- asked meanwhile, or written to
+>   a connection that died unheard. `sessionBack` leaves those alone, and
+>   keeps the Solutions panel and debugger that show one, when it ends
+>   what it can no longer trust. Before, a query typed while degraded was
+>   marked "lost with the engine" and then answered by the new one.
+>   (`lens-remote`, and `unify-remote-session` for `starting` itself.)
+> - **A peer that vanishes without closing is found.** The proxy asks for
+>   a sync point -- not a quiet one -- when it has heard nothing for
+>   `heartbeat` (5 s), and lets the connection go, as Lost "nothing heard
+>   from … for N s", after `deadAfter` (15 s); not while a quiet sync point
+>   is outstanding, which a busy core may take its time over. The server
+>   lets a front end go after `clientTimeout` (30 s) of silence: one that
+>   vanished would otherwise stay the one connected and keep every other
+>   lens out. (`unify-remote-session`, a deaf server and a silent client,
+>   and an idle proxy with a fast heartbeat that stays.)
+> - **`lens-browser`'s frame budget** times each keystroke in three runs and
+>   keeps its fastest, then asserts on the worst of those: a shared
+>   machine's stall is not lens, and a really slow keystroke is slow every
+>   time -- shown by a 60 ms sleep on one keystroke, which still fails it.
+>   It passed 10 of 10 with every core busy.
+>
+> Clean under ASan, UBSan, LeakSanitizer and TSan; the remote tests,
+> `lens-pty-interaction` and `lens-browser` ran 8 rounds six at a time
+> without a failure. Left: a query lens retained when it quit stays
+> retained in the daemon.
 
 ## G8 — Platform
 
