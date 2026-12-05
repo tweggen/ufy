@@ -19,6 +19,9 @@
 
 #include "../model/model.hpp"
 
+#include <functional>
+#include <vector>
+
 namespace lens {
 
 /**
@@ -26,6 +29,16 @@ namespace lens {
  * the status line. Returns false for a request the session should get.
  */
 bool performLocalRequest( Model& model, const CommandRequest& request );
+
+/**
+ * Perform what the app performs itself (performLocalRequest), hand the rest
+ * to `issue` -- the session --, then do the same for whatever the answers
+ * asked for in turn (Model::takeRequests), until nothing more is asked.
+ * Every place requests come out of a fold uses this, so a module's I/O is
+ * answered the same way interactively and under --script.
+ */
+void dispatchRequests( Model& model, const std::vector<CommandRequest>& requests,
+                       const std::function<void( const CommandRequest& )>& issue );
 
 } // namespace lens
 

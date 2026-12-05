@@ -312,6 +312,12 @@ is read once at startup; there is no live reload in v1.
 file, which matters for a program whose bugs are otherwise described as
 "the screen looked wrong".
 
+*(2026-12-05, gate G9 step 2: `--config FILE` is built, with
+`--no-config`, and the file holds key bindings -- a `[keys]` table, in the
+part of TOML it needs, parsed in `modreg/config.cpp` with no TOML library.
+Under `--script` only a file named with `--config` is read, so no golden
+can depend on a user's. `--color`, above, is G8's.)*
+
 ## 8. `unify-lensd` trust boundary
 
 Stated here because it is an architectural property, not a feature: the

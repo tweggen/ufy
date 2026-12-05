@@ -13,7 +13,9 @@
  */
 
 #include "history-file.hpp"
-#include "layouts.hpp"
+#include "../model/key-script.hpp"
+#include "../modreg/config.hpp"
+#include "../model/layouts.hpp"
 #include "local-requests.hpp"
 #include "spec.hpp"
 #include "session-bridge.hpp"
@@ -122,6 +124,15 @@ struct Options {
      */
     bool welcome = false;
 
+    /**
+     * `lens.toml` -- modreg/config.hpp. Interactively the default file is
+     * read if it is there (defaultConfigPath()); under `--script` only a
+     * file named with --config is, so no golden can depend on a user's
+     * config. `--no-config` reads none.
+     */
+    std::string configPath;
+    bool        noConfig = false;
+
     /** `--color=WHEN` / `--no-color` -- iterminal.hpp's chooseColourTier(). */
     ColourChoice colour = ColourChoice::Auto;
 
@@ -178,6 +189,10 @@ void printUsage( std::FILE* out )
         "                        without saving can be recovered (default\n"
         "                        interactively)\n"
         "  --no-journal          keep none\n"
+        "  --config FILE         read key bindings from FILE (default\n"
+        "                        interactively: $XDG_CONFIG_HOME/unify/lens.toml,\n"
+        "                        %%APPDATA%%\\unify\\lens.toml on Windows)\n"
+        "  --no-config           read no config file\n"
         "  --color=WHEN          auto (default), truecolor, 256 or mono;\n"
         "                        auto honours NO_COLOR\n"
         "  --no-color            the same as --color=mono\n"
@@ -200,18 +215,6 @@ void printUsage( std::FILE* out )
         "sequence and what must hold after each step. See\n"
         "lens/test/spec/interaction.ufy for the vocabulary, and\n"
         "src/app/spec.hpp for why the cases are written in Unify at all.\n" );
-}
-
-
-bool parseGeometry( const std::string& text, int& out_w, int& out_h )
-{
-    const std::string::size_type x = text.find_first_of( "xX" );
-    if( x == std::string::npos ) {
-        return false;
-    }
-    out_w = std::atoi( text.substr( 0, x ).c_str() );
-    out_h = std::atoi( text.substr( x + 1 ).c_str() );
-    return out_w > 0 && out_h > 0;
 }
 
 
@@ -342,6 +345,12 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
                           + std::string( v ) + "'";
                 return false;
             }
+        } else if( name == "--config" ) {
+            const char* v = NULL;
+            if( !takeValue( v ) ) { out_error = "--config needs a file"; return false; }
+            out.configPath = v;
+        } else if( name == "--no-config" ) {
+            out.noConfig = true;
         } else if( name == "--no-color" ) {
             out.colour = ColourChoice::Monochrome;
         } else if( name == "--check-monochrome" ) {
@@ -371,107 +380,18 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
 }
 
 
-/**
- * One step of a key script.
- *
- * `resize COLSxROWS` is a step too, not just keys: G1.3's claim is about
- * what a resize does to a layout, and a script that could only type keys
- * could not express it. It also makes the 80x24 degradation reproducible
- * from a file rather than from remembering to pass a different --geometry.
- */
-struct ScriptStep {
-    enum class Kind { Keys, Resize };
-    Kind   kind = Kind::Keys;
-    KeySeq keys;
-    int    width = 0;
-    int    height = 0;
-};
-
-
-/** One step per line; `#` comments and blank lines ignored. */
+/** A key script from a file -- key-script.hpp says what one is. */
 bool readKeyScript( const std::string& path, std::vector<ScriptStep>& out_steps,
                     std::string& out_error )
 {
-    std::ifstream in( path.c_str() );
+    std::ifstream in( path.c_str(), std::ios::binary );
     if( !in ) {
         out_error = "cannot open script '" + path + "'";
         return false;
     }
-
-    std::string line;
-    int lineNumber = 0;
-    while( std::getline( in, line ) ) {
-        ++lineNumber;
-
-        {
-            const std::string::size_type lead = line.find_first_not_of( " \t\r" );
-            const bool isType =
-                lead != std::string::npos
-                && line.compare( lead, 5, "type " ) == 0;
-            if( !isType ) {
-                const std::string::size_type hash = line.find( '#' );
-                if( hash != std::string::npos ) {
-                    line = line.substr( 0, hash );
-                }
-            }
-        }
-        if( line.find_first_not_of( " \t\r" ) == std::string::npos ) {
-            continue;
-        }
-
-        const std::string::size_type first = line.find_first_not_of( " \t\r" );
-        const std::string trimmed = line.substr( first );
-
-        if( trimmed.compare( 0, 5, "type " ) == 0 ) {
-            /*
-             * Literal text, one key per character. Without this a script
-             * that types a goal is forty `U+0063` lines, which nobody can
-             * read and therefore nobody will maintain -- and an unreadable
-             * repro script is not a repro script.
-             *
-             * Note it deliberately does NOT strip a trailing `#`: a comment
-             * marker inside typed text is text. Comments are only stripped
-             * from lines that are not `type`.
-             */
-            const std::string text = line.substr( first + 5 );
-            ScriptStep step;
-            step.kind = ScriptStep::Kind::Keys;
-            const std::vector<char32_t> codepoints = decodeUtf8( text );
-            for( std::size_t i = 0; i < codepoints.size(); ++i ) {
-                step.keys.push_back( Key::character( codepoints[i] ) );
-            }
-            if( !step.keys.empty() ) {
-                out_steps.push_back( step );
-            }
-            continue;
-        }
-
-        if( trimmed.compare( 0, 7, "resize " ) == 0 ) {
-            ScriptStep step;
-            step.kind = ScriptStep::Kind::Resize;
-            if( !parseGeometry( trimmed.substr( 7 ), step.width, step.height ) ) {
-                std::ostringstream os;
-                os << path << ":" << lineNumber << ": cannot parse geometry '"
-                   << trimmed.substr( 7 ) << "'";
-                out_error = os.str();
-                return false;
-            }
-            out_steps.push_back( step );
-            continue;
-        }
-
-        ScriptStep step;
-        step.kind = ScriptStep::Kind::Keys;
-        if( !parseKeySeq( trimmed, step.keys ) ) {
-            std::ostringstream os;
-            os << path << ":" << lineNumber << ": cannot parse key sequence '"
-               << trimmed << "'";
-            out_error = os.str();
-            return false;
-        }
-        out_steps.push_back( step );
-    }
-    return true;
+    std::ostringstream text;
+    text << in.rdbuf();
+    return parseKeyScript( text.str(), path, out_steps, out_error );
 }
 
 
@@ -489,6 +409,82 @@ void buildModel( Model& model, const Options& options, int width, int height )
     status << "gen 0 \xc2\xb7 0 clauses \xc2\xb7 idle \xc2\xb7 no session \xc2\xb7 "
            << options.layout;
     model.setStatus( status.str() );
+}
+
+
+/**
+ * Where lens.toml is looked for when no --config names one: the XDG base
+ * directory, `$XDG_CONFIG_HOME/unify/lens.toml` -- `~/.config/unify/` when
+ * that is not set -- and `%APPDATA%\unify\lens.toml` on Windows
+ * (ARCHITECTURE.md section 7). Empty if neither variable gives a home.
+ */
+std::string defaultConfigPath()
+{
+#if defined( _WIN32 )
+    if( const char* appData = std::getenv( "APPDATA" ) ) {
+        if( *appData ) {
+            return std::string( appData ) + "\\unify\\lens.toml";
+        }
+    }
+    return std::string();
+#else
+    if( const char* xdg = std::getenv( "XDG_CONFIG_HOME" ) ) {
+        if( *xdg ) {
+            return std::string( xdg ) + "/unify/lens.toml";
+        }
+    }
+    if( const char* home = std::getenv( "HOME" ) ) {
+        if( *home ) {
+            return std::string( home ) + "/.config/unify/lens.toml";
+        }
+    }
+    return std::string();
+#endif
+}
+
+
+/**
+ * Read and apply the config this run uses, after installDefaults() -- so a
+ * binding can name any module's command -- and rebuild the help, so the
+ * generated key page shows the keys in effect.
+ *
+ * @return the problems, `path:line: what`. `out_fatal` is set for a named
+ *     file that cannot be read at all; a missing DEFAULT file is no
+ *     problem, since most people have none.
+ */
+std::vector<std::string> applyConfigFile( Model& model, const Options& options,
+                                          bool interactive, bool& out_fatal )
+{
+    out_fatal = false;
+    std::vector<std::string> problems;
+    if( options.noConfig ) {
+        return problems;
+    }
+    const bool named = !options.configPath.empty();
+    const std::string path = named ? options.configPath
+                                   : ( interactive ? defaultConfigPath() : std::string() );
+    if( path.empty() ) {
+        return problems;
+    }
+
+    std::ifstream in( path.c_str(), std::ios::binary );
+    if( !in ) {
+        if( named ) {
+            problems.push_back( "cannot read the config file '" + path + "'" );
+            out_fatal = true;
+        }
+        return problems;
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+
+    const Config config = parseConfig( text.str(), path );
+    problems = config.problems;
+    const std::vector<std::string> applied =
+        applyConfig( config, path, model.commands(), model.keymap() );
+    problems.insert( problems.end(), applied.begin(), applied.end() );
+    model.rebuildHelp();
+    return problems;
 }
 
 
@@ -618,6 +614,17 @@ int runScript( const Options& options )
 
     Model model;
     buildModel( model, options, options.width, options.height );
+    {
+        bool fatal = false;
+        const std::vector<std::string> problems =
+            applyConfigFile( model, options, false, fatal );
+        for( const std::string& problem : problems ) {
+            std::fprintf( stderr, "unify-lens: %s\n", problem.c_str() );
+        }
+        if( fatal ) {
+            return 2;
+        }
+    }
     const std::string historyPath = historyPathFor( options, false );
     loadHistory( model, historyPath );
 
@@ -662,9 +669,7 @@ int runScript( const Options& options )
             if( asked.empty() && delivered == 0 ) {
                 break;
             }
-            for( std::size_t i = 0; i < asked.size(); ++i ) {
-                bridge.issue( model, asked[i] );
-            }
+            dispatchRequests( model, asked, [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
         }
     };
     settle();   /* the first listing setCapabilities() asked for */
@@ -755,11 +760,7 @@ int runScript( const Options& options )
             event.key = step.keys[k];
 
             const std::vector<CommandRequest> requests = fold( model, event );
-            for( std::size_t r = 0; r < requests.size(); ++r ) {
-                if( !performLocalRequest( model, requests[r] ) ) {
-                    bridge.issue( model, requests[r] );
-                }
-            }
+            dispatchRequests( model, requests, [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
             if( !requests.empty() ) {
                 settle();
             }
@@ -820,6 +821,21 @@ int runInteractive( const Options& options )
 
     Model model;
     buildModel( model, options, width, height );
+    {
+        /* A config with a typo costs the line with the typo, not the
+         * session: lens starts, and the status line says what was wrong. */
+        bool fatal = false;
+        const std::vector<std::string> problems =
+            applyConfigFile( model, options, true, fatal );
+        if( !problems.empty() ) {
+            std::ostringstream said;
+            said << problems.front();
+            if( problems.size() > 1 ) {
+                said << " (and " << ( problems.size() - 1 ) << " more)";
+            }
+            model.setMessage( said.str() );
+        }
+    }
     const std::string historyPath = historyPathFor( options, true );
     loadHistory( model, historyPath );
 
@@ -865,10 +881,7 @@ int runInteractive( const Options& options )
          */
         ( void ) bridge.deliver( model );
         /* What those events asked for -- see Model::takeRequests(). */
-        const std::vector<CommandRequest> asked = model.takeRequests();
-        for( std::size_t i = 0; i < asked.size(); ++i ) {
-            bridge.issue( model, asked[i] );
-        }
+        dispatchRequests( model, model.takeRequests(), [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
 
         terminal->draw( view( model ) );
 
@@ -895,12 +908,7 @@ int runInteractive( const Options& options )
             continue;
         }
 
-        const std::vector<CommandRequest> requests = fold( model, event );
-        for( std::size_t i = 0; i < requests.size(); ++i ) {
-            if( !performLocalRequest( model, requests[i] ) ) {
-                bridge.issue( model, requests[i] );
-            }
-        }
+        dispatchRequests( model, fold( model, event ), [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
 
         if( model.quitting() ) {
             break;

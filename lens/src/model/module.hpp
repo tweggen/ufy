@@ -14,7 +14,9 @@
  *
  * WHAT A MODULE GETS, without lens changing: commands -- and through the
  * command table, menu entries, `M-x` entries and hint-line keys --, default
- * key bindings, help topics, tiles (`Panel`), and every session event.
+ * key bindings (which lens.toml can rebind like any other), help topics,
+ * tiles (`Panel`), every session event, and I/O done for it by the app
+ * (onLocalAnswer).
  *
  * WHAT IT OWES: help text for every command (the command table refuses one
  * without), and purity -- `view` performs no I/O and `fold` does not block.
@@ -129,6 +131,15 @@ public:
      * what it wants issued goes in through Model::queueRequest().
      */
     virtual void onSessionEvent( Model& model, const us::Event& event ) const;
+
+    /**
+     * The answer to I/O it asked the app for -- a `file.read` or
+     * `file.list` request with CommandRequest::module set to its id (see
+     * LocalAnswer). This is the only way a module touches anything outside
+     * the model: `view` and `fold` may not (G9.3). Pure, like fold; what it
+     * wants next it queues with Model::queueRequest().
+     */
+    virtual void onLocalAnswer( Model& model, const LocalAnswer& answer ) const;
 
     /** Its state's first value; null for a module that keeps none. */
     virtual std::unique_ptr<ModuleState> makeState() const;

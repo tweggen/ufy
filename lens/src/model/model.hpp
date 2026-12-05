@@ -85,6 +85,28 @@ private:
 /* Defined in module.cpp -- constant-initialised, so usable from any static
  * initialiser, a module's registrar included. */
 
+/**
+ * What the app says back to a module that asked it for I/O -- module.hpp's
+ * I/O path. A module's `fold` performs none; it returns a request instead:
+ *
+ *   `file.read`  path      the file's bytes, as `text`
+ *   `file.list`  path      a directory's entries, names only, sorted
+ *
+ * with CommandRequest::module set to its id. The app performs it and folds
+ * this answer back to that module alone (Module::onLocalAnswer). Relative
+ * paths are the app's working directory's.
+ */
+struct LocalAnswer {
+    std::string kind;     //!< the request's: "file.read", "file.list"
+    std::string module;   //!< who asked
+    std::string path;
+    std::string tag;      //!< the request's `text`, echoed: the asker's own label
+    bool        ok = false;
+    std::string why;      //!< when not ok
+    std::string text;     //!< file.read
+    std::vector<std::string> entries;   //!< file.list
+};
+
 /** A module's own state, kept in the Model -- module.hpp says why there. */
 class ModuleState {
 public:
@@ -453,6 +475,12 @@ public:
      * the whole of "no panel polling" -- so the asks wait here.
      */
     std::vector<CommandRequest> takeRequests();
+
+    /**
+     * The answer to a request the app performed for a module: handed to
+     * that module's onLocalAnswer(). What it asks for in turn it queues.
+     */
+    void foldLocal( const LocalAnswer& answer );
 
     /** Ask for `request` from a session fold -- a module's onSessionEvent. */
     void queueRequest( const CommandRequest& request ) { m_outbox.push_back( request ); }

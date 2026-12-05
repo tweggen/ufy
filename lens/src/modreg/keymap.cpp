@@ -195,6 +195,12 @@ bool parseKeySeq( const std::string& text, KeySeq& out_seq )
 }
 
 
+bool Keymap::unbind( const KeySeq& seq )
+{
+    return m_bindings.erase( seq ) > 0;
+}
+
+
 std::string Keymap::bind( const KeySeq& seq, const std::string& commandId )
 {
     if( seq.empty() ) {

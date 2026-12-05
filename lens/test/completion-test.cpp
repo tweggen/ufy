@@ -15,7 +15,7 @@
 
 #include "../../unify/test/session/test-harness.hpp"
 
-#include "../src/app/layouts.hpp"
+#include "../src/model/layouts.hpp"
 #include "../src/model/completion.hpp"
 #include "../src/model/model.hpp"
 

@@ -44,6 +44,7 @@ void Module::bindKeys( Keymap& ) const {}
 std::vector<HelpTopic> Module::helpTopics() const { return {}; }
 std::vector<const Panel*> Module::panels() const { return {}; }
 void Module::onSessionEvent( Model&, const us::Event& ) const {}
+void Module::onLocalAnswer( Model&, const LocalAnswer& ) const {}
 std::unique_ptr<ModuleState> Module::makeState() const { return nullptr; }
 
 
@@ -134,6 +135,17 @@ const ModuleState* Model::moduleState( const std::string& moduleId ) const
         }
     }
     return NULL;
+}
+
+
+void Model::foldLocal( const LocalAnswer& answer )
+{
+    for( const Module* module : modules() ) {
+        if( module->info().id == answer.module ) {
+            module->onLocalAnswer( *this, answer );
+            return;
+        }
+    }
 }
 
 
