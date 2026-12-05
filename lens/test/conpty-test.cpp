@@ -46,6 +46,10 @@ using namespace unify_test;
 std::string g_lensBinary;
 std::string g_goldenDir;
 
+/** Set when a case found no pseudo console, so the run says SKIPPED to
+ *  ctest (exit 77) instead of passing over nothing. */
+bool g_noConPty = false;
+
 std::string readFile( const std::string& path )
 {
     std::ifstream in( path.c_str(), std::ios::binary );
@@ -104,6 +108,7 @@ public:
         CloseHandle( outputWrite );
         if( FAILED( created ) ) {
             m_console = NULL;
+            g_noConPty = true;
             UT_SKIP( "no pseudo console here (CreatePseudoConsole: 0x"
                      << std::hex << (unsigned long) created << ")" );
         }
@@ -306,5 +311,9 @@ int main( int argc, char** argv )
         } );
     }
 
-    return registry.run( "lens on a Windows pseudo console" ) == 0 ? 0 : 1;
+    const int failures = registry.run( "lens on a Windows pseudo console" );
+    if( failures != 0 ) {
+        return 1;
+    }
+    return g_noConPty ? 77 : 0;
 }
