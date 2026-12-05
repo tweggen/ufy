@@ -17,8 +17,8 @@ caveat, because it still governs the parts nobody has reached yet.
 **Gates G0, G1, G2, G4, G5, G6 and G7 are CLOSED (G4 on 2026-12-02, G6
 on 2026-12-04, G7 on 2026-12-05; see items 2, 3 and 6 below). G3 is done
 but for G3.7.
-G8 and G9 are untouched. Engine item E11, real demand, is done (item 4),
-and E15 is closed as already done (item 5).**
+G8 and G9 are untouched. Every engine item is done: E11, real demand
+(item 4), E15 (item 5), and E8, honest cancel, last (2026-12-05).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
 and PR #3 (the rest of G2) are merged into `main`. G5 is PR #4
@@ -201,8 +201,9 @@ Bindings now cross the boundary as trees rather than as strings.
    client timeout); and `lens-browser`'s frame budget no longer fails on
    a loaded machine.
 
-Everything else — G8, G9, engine item E8 — is
-untouched. E9 and E12 both turned out smaller than this file used to warn.
+Everything else — G8 and G9 — is untouched. Engine item E8, honest
+cancel, is done (2026-12-05): a running goal stops at its next step,
+whether or not it ever finds a solution; see ACCEPTANCE.md's E8 note. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
 staged parse needed no new parse target, only a thread-local staging that
 the World's few writing methods record into (`unify/ROADMAP.md`, E9 and
@@ -373,8 +374,8 @@ either confirmed or corrected — and the corrections are recorded next to
 the claims, in [ACCEPTANCE.md](ACCEPTANCE.md)'s dated notes and in
 [E7-STRUCTURED-VALUES.md](E7-STRUCTURED-VALUES.md)'s per-phase findings.
 
-**The caveat still applies to everything nobody has reached.** G3–G9 and
-engine item E8 are still described by
+**The caveat still applies to everything nobody has reached.** G3.7, G8
+and G9 are still described by
 documents written from reading. Treat those claims the way the first
 handoff asked: as hypotheses with a `file:line`, not as facts.
 

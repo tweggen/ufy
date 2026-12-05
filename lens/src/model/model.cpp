@@ -4244,9 +4244,10 @@ std::vector<CommandRequest> cancelLiveQuery( Model& model )
     t.finished = true;
 
     /*
-     * Plan section 6: do not ship a cancel that silently lies. This core
-     * cannot stop a goal that is still computing, so the message says what
-     * actually happened rather than "cancelled".
+     * Plan section 6: do not ship a cancel that silently lies. A core that
+     * cannot stop a goal still computing (realCancel false) gets a message
+     * that says what actually happened rather than "cancelled". This
+     * engine's can, since item E8.
      */
     model.setMessage( model.capabilities().realCancel
                           ? "query cancelled"

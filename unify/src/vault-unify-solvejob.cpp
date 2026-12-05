@@ -999,6 +999,15 @@ void SolveJob::traceStack( std::vector<TraceFrame>& out_frames ) const
  * accessed with getDebugTargetState(). If a debug target state of STEP_INTO
  * is detected, the operation is halted in every iteration.
  */
+int SolveJob::stopHere()
+{
+    // Taken when it pauses, the job is let go there; with no one to take
+    // it, pausing would only run it on, so it finishes with what it found.
+    state( pausedTaken() ? Job::PAUSED : Job::FINISHED );
+    return 0;
+}
+
+
 int SolveJob::performSlice()
 {
     ++m_sliceCount;
@@ -1012,6 +1021,15 @@ int SolveJob::performSlice()
          * Get top stack element of our solve context tree.
          */
         SolveContext* sc = m_stackContext.back();
+
+        /*
+         * Engine item E8: stopped, between two steps -- the place a hook
+         * pauses at, before this visit does anything, so going on (which
+         * a stopped job never does) would be the top of this loop.
+         */
+        if( m_spStop->load( std::memory_order_relaxed ) ) {
+            return stopHere();
+        }
 
         ++sc->m_sliceCount;
 
@@ -1390,6 +1408,8 @@ int SolveJob::performSlice()
                 SolveJob nestedJob;
                 nestedJob.setWorld( m_spWorld );
                 nestedJob.setGoal( &nestedGoal );
+                // E8: stopping this job stops the search inside it.
+                nestedJob.m_spStop = m_spStop;
                 nestedJob.startJob( m_pEngine );
                 // REGULAR is the default debug target state (Job::Job(),
                 // vault-unify-job.cpp) for a job never handed to a
@@ -1398,6 +1418,13 @@ int SolveJob::performSlice()
                 // debug-halt/stop/detach target states, none of which a
                 // freshly constructed job is ever in).
                 nestedJob.performSlice();
+
+                // E8: stopped part way, its solutions are not all there is,
+                // and a findall of some of them is not an answer -- so this
+                // job stops too, with nothing built from them.
+                if( m_spStop->load( std::memory_order_relaxed ) ) {
+                    return stopHere();
+                }
 
                 // b. One grounded, cloned template instance per solution,
                 // in solution order.

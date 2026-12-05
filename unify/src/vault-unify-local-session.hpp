@@ -39,8 +39,10 @@
 #include <boost/thread/mutex.hpp>
 #include <boost/thread/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <deque>
+#include <memory>
 #include <functional>
 #include <map>
 #include <set>
@@ -195,6 +197,20 @@ private:
         bool resumeWanted = false;
         /** E11: stopped after a solution nobody has asked for yet. */
         bool waitingDemand = false;
+        /**
+         * Engine item E8: the job's stop flag (SolveJob::requestStop()),
+         * the one handle on a job that is running -- it outlives the job.
+         * Set when the job is made; raised by cancel, release and close.
+         */
+        std::shared_ptr<std::atomic<bool> > stop;
+
+        /** Stop the job at its next step, if there is one running. */
+        void stopJob()
+        {
+            if( stop ) {
+                stop->store( true, std::memory_order_relaxed );
+            }
+        }
 
         bool finished;   //!< the job called back
         bool terminal;   //!< a terminal QueryStatus has been emitted

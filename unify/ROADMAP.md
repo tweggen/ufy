@@ -634,6 +634,24 @@ not be filed under Phase 4 tooling.
       freed because one can be shared by several terms and a reader may
       hold it; freeing them sooner needs a different ownership. The rest
       is not yet accounted for.)*
+- [x] **E8** — honest cancel (2026-12-05). `SolveJob::requestStop()`, from
+      any thread, sets a flag the search reads once per step, at the top
+      of `performSlice()`'s loop -- where a trace or solution hook pauses
+      it, so nothing is half done -- and the job pauses there for good;
+      `LocalSession` lets it go, as it lets go a job stopped for demand.
+      (A job nobody takes when it pauses finishes instead, so a stop never
+      spins.) A nested `findall` shares its job's flag, and the job stops
+      after it rather than build an answer from half the search. The flag
+      is a `shared_ptr`, `SolveJob::stopFlag()`, since it is the only safe
+      handle on a job once queued. `cancel`, `release` and `close` raise
+      it; `describe()` says `realCancel: true`, and lens's status line no
+      longer says "cancel detaches only". Bounded slices were not needed:
+      a stop between steps is all cancel asks; slices are still what
+      fairness between jobs on one worker needs. Cost: one relaxed atomic
+      load per step, not measurable (a 3 s search, 2.917 s against 2.912 s,
+      median of five). Tested in `unify-engine-session-demand`: a goal
+      that runs on without an answer stopped by `cancel` and by `release`,
+      a `findall` around one, and a late cancel left as it was.
 
 ---
 
@@ -681,7 +699,8 @@ workers running N independent queries:
 - [ ] Implement `removeUserEventListener`; make listener dispatch safe against
       concurrent add/remove.
 - [ ] Engine shutdown and job cancellation: `executionLoop` must be able to
-      exit; jobs must be stoppable.
+      exit; jobs must be stoppable. *(2026-12-05: a `SolveJob` is
+      stoppable -- E8, above. The loop's exit is still open.)*
 - [ ] Fix `vault::BoostAsioIoService` (the vendored `include/vault/vault.hpp`,
       shared with the vault repository): its constructor lets a joinable
       `boost::thread` local go out of scope — the same `std::terminate()`

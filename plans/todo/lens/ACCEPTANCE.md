@@ -18,8 +18,8 @@ by gates whose criteria are executable.
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
 > | **G8–G9** | not started | |
 >
-> Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
-> E15, E16** are done; **E8** is not. `ctest` is 43/43 on `build/unify` and
+> Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
+> on 2026-12-05. `ctest` is 43/43 on `build/unify` and
 > 114/114 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
@@ -1108,6 +1108,41 @@ Three harnesses, all in the repo's established golden style
 > untested, a demand while halted and a running query released among them,
 > and each has a case now. With one more, all 35 that still apply are
 > caught.
+
+> **2026-12-05 — engine item E8: honest cancel.** The maintainer chose it
+> after G7. What E11 left -- a goal that runs on without finding a
+> solution -- now stops too: `SolveJob::requestStop()` raises a flag the
+> search reads once per step, at the place a trace or solution hook
+> pauses it, and the job pauses there for good; `LocalSession` lets it go.
+> `cancel`, `release` and `close` raise it. A nested `findall` shares the
+> flag, and the job stops after it rather than build an answer from half a
+> search. Bounded slices, which the plan expected E8 to need, were not
+> needed. `describe()` says `realCancel: true`, so the status line's
+> "cancel detaches only" is gone from every session golden -- the only
+> change to any of the ten -- and C-c's message says "query cancelled".
+> The help topic and the README say what C-c does now.
+>
+> Cost, since the maintainer asked not to be surprised by the engine's
+> speed: one relaxed atomic load per step, and nothing measurable -- a
+> 3 s search, five runs each way, median 2.917 s with it, 2.912 s
+> without.
+>
+> Tests, using a goal that runs for seconds and finds nothing (a counting
+> loop -- this engine's loops are superlinear, some 25 s for 6,000
+> rounds -- and a goal that fails after it):
+> `unify-engine-session-demand` +5 -- `realCancel`; `cancel` stops it in
+> well under 5 s, `Aborted: stopped`, and the next query is answered;
+> `release` stops it quietly; a `findall` around it stops and builds
+> nothing; a cancel after a query ended restates its end, not "stopped".
+> `lens-session` +1: C-c on it, and the next query answered at once. G2.6's
+> case, which pinned the old limitation, now pins the new behaviour.
+> Each fails if its part is taken out: without the per-step check three
+> cases fail; without the shared flag, the `findall` one; without cancel
+> raising the flag, lens's (the goal ran on). One mutation lives:
+> the check after a nested `findall` returns, since the next step's check
+> stops the job one step later; it stays, to build nothing from a partial
+> list. A job with no one to take it when paused finishes rather than
+> spin; nothing in this engine stops such a job, so no test reaches it.
 
 > **2026-12-04 — a place left behind by a freed term (found by E11's CI).**
 > One Windows run of PR #25 failed G6.2's engine case: stepped, the trace

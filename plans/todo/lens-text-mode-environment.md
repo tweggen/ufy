@@ -223,7 +223,9 @@ therefore ships: `cancel` marks the query cancelled so the *front end*
 detaches and stays responsive; the engine keeps burning one thread until the
 process exits; the status line says so in as many words. When bounded slices
 (Phase 3) land, `cancel` becomes real with no API change. **We will not ship
-a cancel button that silently lies.**
+a cancel button that silently lies.** *(2026-12-05: `cancel` is real --
+engine item E8 -- with no API change, and without bounded slices: a job
+checks a stop flag between steps. See lens/ACCEPTANCE.md's E8 note.)*
 
 ## 7. Platform and toolchain
 
