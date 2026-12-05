@@ -15,12 +15,12 @@ by gates whose criteria are executable.
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G7** Remote | **IN PROGRESS** | steps 1 and 2 of 3: the wire, `ProxySession`, `SessionServer`, `unify-lensd` and `unify-lens --connect`; G7.1, G7.2, G7.5, G7.6, G7.8 pass |
+> | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
 > | **G8–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
 > E15, E16** are done; **E8** is not. `ctest` is 43/43 on `build/unify` and
-> 113/113 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 114/114 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -1136,13 +1136,13 @@ Three harnesses, all in the repo's established golden style
 | --- | --- |
 | G7.1 **[done]** | The **unmodified** contract suite passes against `ProxySession` over loopback. *(2026-12-04, step 1: all 26 cases, the three transport-shaped ones included, which the in-process subject has to skip -- a connection dropped for real, a request the server refuses, a slow settle. See the note below.)* |
 | G7.2 **[done]** | Two-process demo: `unify-lensd` on one port, `unify-lens --connect`; the G2, G3 and G4 golden screens reproduce identically over the socket. That the *screens* are identical is the assertion — it means no panel behaves differently when remote. *(2026-12-05, step 2: every screen recorded with an engine -- the G2 transcripts, the G3/G5 Inspector, the G4 image and load confirmation, the G6 debugger -- run again with the engine in `unify-lensd`, against the same golden. The status line's `local` is the one word allowed to differ, and must say `remote:127.0.0.1`. See the note below.)* |
-| G7.3 | Killing the daemon mid-query marks the session degraded in the status line; lens stays alive and interactive. |
-| G7.4 | Restarting the daemon and resubscribing either resumes at `seq` or reports expiry, and the world view is consistent either way. |
+| G7.3 **[done]** | Killing the daemon mid-query marks the session degraded in the status line; lens stays alive and interactive. *(2026-12-05, step 3: `lens-pty-interaction` SIGKILLs a real `unify-lensd` under an interactive lens with a query waiting for more answers -- lens says "lost the engine", the status line "degraded", a line can be typed and entered; `lens-remote` asserts the same on the model, and that what was asked meanwhile is done when the daemon is back. See the note below.)* |
+| G7.4 **[done]** | Restarting the daemon and resubscribing either resumes at `seq` or reports expiry, and the world view is consistent either way. *(2026-12-05: three ways back, each its own case in `lens-remote` and told by the proxy in order with the events -- the same session, resumed at `seq` (the query goes on, nothing repeated or missed); the same session, expired (the query ended and asked to stop, the catalogue listed again); another session, a restarted daemon (the query ended, results, debugger and undo forgotten, the catalogue listed again, and the image session begun again -- the lost daemon's journal is offered, and recovering it brings the world back). The restart is also driven for real in `lens-pty-interaction`.)* |
 | G7.5 **[done]** | Image paths resolve on the daemon's filesystem, and the image panel labels them `remote:<host>` ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §6). *(2026-12-05: `lens-remote-daemon` saves an image by a relative path with the daemon and lens in different directories -- it lands beside the daemon only; `lens-remote-image-label` holds the remote Image panel to differing from the local one by the "paths are on remote:127.0.0.1" row and nothing else.)* |
 | G7.6 **[done]** | No behavioural difference between local and remote appears anywhere in `model/` or `panels/` — asserted by those directories containing no reference to the session implementation. *(2026-12-05: `check-layering.sh` refuses any mention -- in a comment too -- of `LocalSession`, `ProxySession`, `SessionServer`, `FakeSession`, `ScriptedSession`, `SessionBridge` or `unify-lensd` in those layers, besides the include rule G1.6 already made. Two comments in `model/` named `LocalSession` and now do not. What the model may know is `Capabilities::location`, a fact describe() reports.)* |
-| G7.7 | **Security.** `unify-lensd` binds loopback by default; a non-loopback `--listen` without a credential refuses to start; an unauthenticated connect is rejected; `--help` documents SSH tunnelling as the supported remote transport and states that TLS is not implemented ([SESSION-API.md](SESSION-API.md) §7). |
+| G7.7 **[done]** | **Security.** `unify-lensd` binds loopback by default; a non-loopback `--listen` without a credential refuses to start; an unauthenticated connect is rejected; `--help` documents SSH tunnelling as the supported remote transport and states that TLS is not implemented ([SESSION-API.md](SESSION-API.md) §7). *(2026-12-05: the credential is a token, from `--token-file` or `$UNIFY_LENSD_TOKEN` on both sides -- never an argument. `lens-connect-cli` checks each clause with the shipped binaries, and that a token-holding daemon beyond loopback warns that nothing is encrypted.)* |
 | G7.8 **[done]** | G7.2's "identical screens" criterion is asserted at the **model** level as well as the grid level, so it does not silently depend on a total event order that a future concurrent core may relax to per-query order. *(2026-12-05: lens's three model suites -- `lens-session`, `lens-image`, `lens-debug`, 86 cases on the model and none on a grid -- run a second time as `*-remote`, the engine behind a `SessionServer` and the bridge connected as `--connect` connects.)* |
-| **H** | Help topic for remote sessions covering path resolution and degraded state. |
+| **H** **[done]** | Help topic for remote sessions covering path resolution and degraded state. *(2026-12-05: `remote`, "A remote engine" -- paths, the degraded state and the three ways back, security; F1 opens it while the engine is out of reach. Asserted in `lens-remote`.)* |
 
 > **2026-12-04 — G7 step 1: a Session over a socket.** The maintainer chose
 > G7 after the cleanup, in three steps, each its own PR: (1) the wire
@@ -1348,6 +1348,98 @@ Three harnesses, all in the repo's established golden style
 > credential and the listen policy (G7.7), and the help topic (H). A
 > query lens retained when it quit stays retained in the daemon; the
 > next lens never knew it, and only the daemon's end frees it.
+
+> **2026-12-05 — G7 step 3: degraded, restarts, the credential. G7 IS CLOSED.**
+>
+> **Telling the front end (G7.3).** A lost connection is not an event of
+> the session -- it comes from no core and has no place in its `seq` order
+> -- so the proxy tells it beside the stream: `ProxySession::
+> setLinkObserver`, with four kinds of `LinkChange`. `Lost`, once per loss,
+> with why. `Resumed`, back to the same session. `Expired`, the same
+> session but the resume refused, told when the server's `Subscribed`
+> answers a resume the proxy made by itself at a point other than the one
+> asked for. `Replaced`, back to a different session -- the server's
+> `Welcome` names another. Each is told on a proxy thread without its locks
+> held, and ordered with the events: `Resumed` and `Replaced` before the
+> new connection's reader starts, `Expired` before anything after the
+> refusal. `close()`, the destructor and the first `connect()` tell
+> nothing. `SessionBridge` puts each into the same queue as the events, so
+> lens learns a session was replaced before it folds that session's first
+> event; `deliver( model )` replaces `drain()`.
+>
+> The model knows nothing of sockets: `Model::sessionLost( why )` and
+> `sessionBack( Resumed | Expired | Replaced, caps )`. Lost writes "lost
+> the engine (remote:…)" into the transcript and makes the status line
+> "degraded · remote:… unreachable, reconnecting", drawn as a warning.
+> Every request made meanwhile waits in the proxy and goes when it is back.
+> Expired and Replaced make what lens shows consistent with what the
+> session now is: the live query is ended through the path a real end
+> takes -- a terminal `QueryStatus` folded, so the transcript, Solutions and
+> debugger all agree -- and the catalogue is listed again (forgetting a
+> listing the old session may never answer). Expired also asks the core to
+> cancel the query, whose answers lens no longer all has. Replaced, as a
+> load does, forgets results, the Inspector, the debugger and undo, and
+> begins the image session again: the journal the lost daemon kept, if
+> any -- so a daemon that was killed offers its world for recovery -- then
+> the image it had.
+>
+> **Restarts (G7.4).** A restarted `unify-lensd` is always another session
+> (the server's session id is random per server), so its resume is always
+> refused; a resume at `seq` is what a connection lost to a daemon that
+> lives on gets. The three cases are tested with an in-process server the
+> test can hold -- `SessionServer::holdConnections`, a new test hook that
+> lets the current connection go and refuses new ones without replacing
+> anything -- or replace on the same port.
+>
+> **The credential (G7.7).** A token, the first line of `--token-file`'s
+> file or `$UNIFY_LENSD_TOKEN`, the same on both sides; never an argument,
+> since every user of a machine can read a command line. The daemon
+> listens beyond loopback only with one, and then says on stderr that TLS
+> is not implemented. A connection without a token is refused with "this
+> server requires a token", a wrong one with "the token is wrong". And the
+> step-1 limit that let eight silent connections hold every place to shake
+> hands for as long as the server ran is gone: a connection has
+> `handshakeTimeout` (10 s) to say hello, by a deadline on the `Link`.
+>
+> **H.** The topic `remote` covers running the daemon, whose paths are
+> whose, the degraded state and the three ways back, and security. F1
+> opens it, from any panel but Help and the palette, while lens is
+> degraded. The G7.6 gate no longer forbids the word `unify-lensd` in
+> `model/`: the help must name the program; the gate is about the classes.
+>
+> Tests, all passing: `lens-remote` (new, 4 cases: G7.3, G7.4 twice, H);
+> `unify-remote-session` +4 (the link changes in order with the events --
+> resumed, expired, replaced, and nothing for `close()` or a resubscribe
+> asked for; no token; a silent connection let go and its place free);
+> `lens-connect-cli` +11 (G7.7 end to end, and the token files);
+> `lens-pty-interaction` +1, the daemon SIGKILLed under a real lens with a
+> query waiting, and a new one started on its port. That last case found a
+> fault in the pty harness older than G7: it counted every poll as 25 ms,
+> though one that found output waiting took none, so a test that typed a
+> lot read frames long after lens drew them; reading by the clock instead
+> exposed that its needles matched answers already on screen -- lens
+> redraws the whole frame -- so the G4.13 case "killed lens after its
+> retract", in fact before the retract was done, and passed only because
+> the harness lagged. `waitForBelow( input, answer )` now looks for the
+> answer under the input it answers.
+>
+> Mutations: the model's resync left out, Replaced handled as Expired, the
+> word "degraded", the cancel on expiry, the bridge not telling Lost -- each
+> caught by `lens-remote`; the handshake deadline -- caught (the test hangs
+> to its timeout). One lived: forgetting a pending listing on a resync,
+> kept as a guard for a listing the old session acknowledged and never
+> answered, which no test can stage deterministically.
+>
+> Clean under ASan, UBSan and LeakSanitizer (every remote, session and
+> pty test), and TSan (the engine's remote tests and lens's remote suites).
+> `lens-browser`'s frame-budget case failed now and then while this was
+> written -- 85 ms against 50, alone too -- on a machine at load 50 shared
+> with four other users; it measures nothing G7 touched.
+>
+> Known, and left: a peer that vanishes without closing (a cable pulled)
+> is found only when something is written, as TCP finds it; a query whose
+> `Solve` the old daemon never acknowledged is sent again to a replaced
+> one, and its answers arrive for a query lens has already ended.
 
 ## G8 — Platform
 

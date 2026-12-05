@@ -80,6 +80,62 @@ private:
     std::vector<us::Event> m_events;
 };
 
+/**
+ * Events and link changes, in the one order a front end sees them: each
+ * event as "event", or "failed: <reason>"; each change as its kind.
+ */
+class Log : public us::EventSink {
+public:
+    void onEvent( const us::Event& e ) override
+    {
+        std::lock_guard<std::mutex> g( m_m );
+        const us::Failed* f = std::get_if<us::Failed>( &e.body );
+        m_lines.push_back( f ? "failed: " + f->reason : std::string( "event" ) );
+    }
+    std::function<void( const ur::ProxySession::LinkChange& )> observer()
+    {
+        return [ this ]( const ur::ProxySession::LinkChange& c ) {
+            static const char* names[] = { "Lost", "Resumed", "Expired", "Replaced" };
+            std::lock_guard<std::mutex> g( m_m );
+            m_lines.push_back( names[ static_cast<int>( c.kind ) ] );
+            if ( c.kind == ur::ProxySession::LinkChange::Kind::Lost && c.problem.empty() ) {
+                m_lines.push_back( "(a Lost without a reason)" );
+            }
+        };
+    }
+    std::vector<std::string> lines() const
+    {
+        std::lock_guard<std::mutex> g( m_m );
+        return m_lines;
+    }
+    /** The link changes alone, joined: "Lost Resumed". */
+    std::string changes() const
+    {
+        std::string out;
+        for ( const std::string& l : lines() ) {
+            if ( l != "event" && l.compare( 0, 7, "failed:" ) != 0 ) {
+                out += ( out.empty() ? "" : " " ) + l;
+            }
+        }
+        return out;
+    }
+    /** Where `what` first is, or -1. */
+    int find( const std::string& what ) const
+    {
+        const std::vector<std::string> l = lines();
+        for ( std::size_t i = 0; i < l.size(); ++i ) {
+            if ( l[ i ] == what ) {
+                return static_cast<int>( i );
+            }
+        }
+        return -1;
+    }
+
+private:
+    mutable std::mutex       m_m;
+    std::vector<std::string> m_lines;
+};
+
 us::Origin transcript()
 {
     us::Origin o;
@@ -667,6 +723,13 @@ int main()
         UT_CHECK_MSG( wrong.lastError().find( "the token is wrong" ) != std::string::npos,
                       wrong.lastError() );
 
+        // None at all is told so: the front end was not told one was needed.
+        ur::ProxySession none;
+        o.token.clear();
+        UT_CHECK_EQ( none.connect( o ), -1 );
+        UT_CHECK_MSG( none.lastError().find( "this server requires a token" ) != std::string::npos,
+                      none.lastError() );
+
         ur::ServerMessage answer;
         std::string error;
         UT_CHECK( rawExchange( rig.port, ur::encode( ur::ClientMessage( ur::Sync{ 1, false } ) ),
@@ -718,6 +781,46 @@ int main()
         rig.proxy->subscribe( rec, 0 );
         rig.proxy->listing( us::ListingFilter() );
         rig.settle();
+        UT_CHECK_EQ( rec.all<us::Listing>().size(), std::size_t( 1 ) );
+    } );
+
+    registry.add( "a connection that never says hello is let go, and its place is free again", []() {
+        auto local = std::make_shared<us::LocalSession>();
+        UT_CHECK_EQ( local->start(), 0 );
+        ur::SessionServer::Options o;
+        o.handshakeTimeout = std::chrono::milliseconds( 300 );
+        auto core = local;
+        o.quiet = [ core ]() { core->waitUntilQuiet(); };
+        ur::SessionServer server( local, o );
+        UT_CHECK_EQ( server.start(), 0 );
+
+        // Every place to shake hands taken by a connection that says nothing.
+        boost::asio::io_context io;
+        std::vector<std::unique_ptr<tcp::socket>> idle;
+        const tcp::endpoint at( boost::asio::ip::make_address( "127.0.0.1" ), server.port() );
+        const auto began = std::chrono::steady_clock::now();
+        for ( int i = 0; i < 8; ++i ) {
+            idle.emplace_back( new tcp::socket( io ) );
+            idle.back()->connect( at );
+        }
+        // Each is let go, unanswered, once its time is up.
+        for ( auto& s : idle ) {
+            unsigned char b;
+            boost::system::error_code ec;
+            boost::asio::read( *s, boost::asio::buffer( &b, 1 ), ec );
+            UT_CHECK( ec );
+        }
+        UT_CHECK( std::chrono::steady_clock::now() - began >= std::chrono::milliseconds( 250 ) );
+
+        // And a front end that does say hello is served, though they never left.
+        ur::ProxySession proxy;
+        ur::ProxySession::Options c;
+        c.port = server.port();
+        UT_CHECK( eventually( [ & ]() { return proxy.connect( c ) == 0; } ) );
+        Rec rec;
+        proxy.subscribe( rec, 0 );
+        proxy.listing( us::ListingFilter() );
+        UT_CHECK( proxy.waitUntilQuiet( std::chrono::seconds( 30 ) ) );
         UT_CHECK_EQ( rec.all<us::Listing>().size(), std::size_t( 1 ) );
     } );
 
@@ -790,6 +893,96 @@ int main()
         rig.settle();
         UT_CHECK_EQ( solutionsFor( rec, second ), std::size_t( 10 ) );
         UT_CHECK_EQ( solutionsFor( rec, 1 | ur::kServerIdBit ), std::size_t( 5 ) );
+    } );
+
+    registry.add( "a connection lost and made again is told: Lost, then Resumed, then what was missed", []() {
+        Rig rig;
+        Log log;
+        rig.proxy->setLinkObserver( log.observer() );
+        rig.proxy->subscribe( log, 0 );
+        rig.proxy->listing( us::ListingFilter() );
+        rig.settle();
+        const std::size_t before = log.lines().size();
+        UT_CHECK_EQ( log.changes(), std::string( "" ) );   // connect() is not a change
+
+        rig.server->holdConnections( true );
+        UT_CHECK( eventually( [ & ]() { return log.changes() == "Lost"; } ) );
+        UT_CHECK( !rig.proxy->connected() );
+        // Said while the proxy is away; kept for its resume.
+        rig.local->listing( us::ListingFilter() );
+        rig.local->waitUntilQuiet();
+        rig.server->holdConnections( false );
+        rig.settle();
+        UT_CHECK( rig.proxy->connected() );
+
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed" ) );
+        const std::vector<std::string> lines = log.lines();
+        const int resumed = log.find( "Resumed" );
+        UT_CHECK_EQ( resumed, static_cast<int>( before ) + 1 );
+        UT_CHECK( lines.size() > static_cast<std::size_t>( resumed ) + 1 );
+        UT_CHECK_EQ( lines[ resumed + 1 ], std::string( "event" ) );   // the listing missed
+
+        // Neither close() nor going away is a change of the link.
+        rig.proxy->close();
+        rig.proxy.reset();
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed" ) );
+    } );
+
+    registry.add( "a resume past the kept events is told as Expired, before the server says so", []() {
+        Rig rig( /* resumeBuffer */ 3 );
+        Log log;
+        rig.proxy->setLinkObserver( log.observer() );
+        rig.proxy->subscribe( log, 0 );
+        rig.proxy->listing( us::ListingFilter() );
+        rig.settle();
+
+        rig.server->holdConnections( true );
+        UT_CHECK( eventually( [ & ]() { return log.changes() == "Lost"; } ) );
+        for ( int i = 0; i < 5; ++i ) {   // more than the three kept
+            rig.local->listing( us::ListingFilter() );
+        }
+        rig.local->waitUntilQuiet();
+        rig.server->holdConnections( false );
+        rig.settle();
+
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed Expired" ) );
+        UT_CHECK( log.find( "Expired" ) < log.find( "failed: resume point expired" ) );
+        UT_CHECK( log.find( "failed: resume point expired" ) >= 0 );
+
+        // A resubscribe the caller asked for is answered in the stream
+        // alone: the link did not change.
+        Log other;
+        rig.proxy->subscribe( other, 1 );
+        rig.settle();
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed Expired" ) );
+    } );
+
+    registry.add( "a server replaced by another is told as Replaced, and the stream goes on", []() {
+        Rig rig;
+        Log log;
+        rig.proxy->setLinkObserver( log.observer() );
+        rig.proxy->subscribe( log, 0 );
+        rig.proxy->listing( us::ListingFilter() );
+        rig.settle();
+
+        // The daemon restarted: a new core behind a new server, same port.
+        rig.server.reset();
+        UT_CHECK( eventually( [ & ]() { return log.changes() == "Lost"; } ) );
+        rig.local = std::make_shared<us::LocalSession>();
+        UT_CHECK_EQ( rig.local->start(), 0 );
+        rig.serve();
+        rig.settle();
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Replaced" ) );
+        // The new server cannot resume another's stream, and says so --
+        // after the change was told.
+        UT_CHECK( log.find( "Replaced" ) < log.find( "failed: resume point expired" ) );
+
+        // And serves: from the new core.
+        const std::size_t before = log.lines().size();
+        rig.proxy->listing( us::ListingFilter() );
+        rig.settle();
+        UT_CHECK( log.lines().size() > before );
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Replaced" ) );
     } );
 
     registry.add( "a request sent again on a new connection is acknowledged, not done twice", []() {

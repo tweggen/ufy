@@ -315,3 +315,6 @@ therefore binds to loopback by default, requires an explicit `--listen`
 plus a shared-secret token for any other bind, and documents SSH tunnelling
 as the supported remote transport. TLS is out of scope for v1. The rules
 are specified in [SESSION-API.md](SESSION-API.md) §7 and gated by G7.
+*(2026-12-05: as built -- the token comes from `--token-file` or
+`$UNIFY_LENSD_TOKEN`, and a connection that does not say hello within ten
+seconds is let go; G7.7.)*

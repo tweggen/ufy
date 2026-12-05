@@ -25,7 +25,9 @@ public:
     void onEvent( const us::Event& event ) override
     {
         std::lock_guard<std::mutex> guard( m_owner->m_mutex );
-        m_owner->m_events.push_back( event );
+        Item item;
+        item.event = event;
+        m_owner->m_events.push_back( std::move( item ) );
     }
 
 private:
@@ -96,6 +98,25 @@ std::string SessionBridge::connect( const std::string& host, std::uint16_t port,
     m_quiet = [ proxy ]() {
         return proxy->waitUntilQuiet( std::chrono::seconds( 60 ) );
     };
+    /*
+     * G7.3/G7.4: what happens to the connection goes into the same queue
+     * as the events, at the point it happened -- a session that came back
+     * replaced must be known to be before its first event is folded.
+     */
+    using Change = vault::unify::remote::ProxySession::LinkChange;
+    proxy->setLinkObserver( [ this ]( const Change& change ) {
+        Item item;
+        item.link = true;
+        item.lost = change.kind == Change::Kind::Lost;
+        item.why = change.problem;
+        if( change.kind == Change::Kind::Expired ) {
+            item.how = Model::SessionReturn::Expired;
+        } else if( change.kind == Change::Kind::Replaced ) {
+            item.how = Model::SessionReturn::Replaced;
+        }
+        std::lock_guard<std::mutex> guard( m_mutex );
+        m_events.push_back( std::move( item ) );
+    } );
     m_session = proxy;
     m_remote = true;
     subscribe();
@@ -353,12 +374,25 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
 }
 
 
-std::vector<us::Event> SessionBridge::drain()
+std::size_t SessionBridge::deliver( Model& model )
 {
-    std::lock_guard<std::mutex> guard( m_mutex );
-    std::vector<us::Event> out( m_events.begin(), m_events.end() );
-    m_events.clear();
-    return out;
+    std::deque<Item> items;
+    {
+        std::lock_guard<std::mutex> guard( m_mutex );
+        items.swap( m_events );
+    }
+    for( const Item& item : items ) {
+        if( !item.link ) {
+            model.foldSession( item.event );
+        } else if( item.lost ) {
+            model.sessionLost( item.why );
+        } else {
+            /* A replaced core may be another build: ask it again. */
+            m_caps = m_session->describe();
+            model.sessionBack( item.how, m_caps );
+        }
+    }
+    return items.size();
 }
 
 

@@ -14,10 +14,9 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
-2026-12-04; see items 2 and 3 below). G3 is done but for G3.7. G7 is
-under way: steps 1 and 2 of 3 -- the remote session, `unify-lensd` and
-`unify-lens --connect` -- pass G7.1, G7.2, G7.5, G7.6 and G7.8 (item 6).
+**Gates G0, G1, G2, G4, G5, G6 and G7 are CLOSED (G4 on 2026-12-02, G6
+on 2026-12-04, G7 on 2026-12-05; see items 2, 3 and 6 below). G3 is done
+but for G3.7.
 G8 and G9 are untouched. Engine item E11, real demand, is done (item 4),
 and E15 is closed as already done (item 5).**
 
@@ -35,7 +34,7 @@ ctest --test-dir build/unify --output-on-failure        # 43/43
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 113/113 -- see below
+ctest --test-dir build/lens --output-on-failure         # 114/114 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -184,6 +183,17 @@ Bindings now cross the boundary as trees rather than as strings.
    maps when a different front end connects. What step 3 must add --
    telling the user the daemon went, restarts, a credential, the help
    topic -- is listed at the end of that note.
+
+   Step 3 (2026-12-05) closed G7. The proxy tells a link observer when
+   its connection is lost and how it came back -- resumed, expired, or
+   replaced by another session -- in order with the events; the bridge
+   hands each to `Model::sessionLost` / `sessionBack`, which mark the
+   session degraded and, when lens can no longer trust what it shows,
+   end the live query and list the catalogue again (and, for a restarted
+   daemon, begin the image session again, journal first). The daemon's
+   credential is a token in a file or `$UNIFY_LENSD_TOKEN`; beyond
+   loopback it is required. The help topic is `remote`. The G7 notes in
+   ACCEPTANCE.md list what is known and left.
 
 Everything else — G8, G9, engine item E8 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.

@@ -28,6 +28,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -37,6 +38,9 @@ namespace {
 /** Where unify-lensd listens unless told otherwise; `unify-lens --connect` says it too. */
 const char*         kDefaultAddress = "127.0.0.1";
 const std::uint16_t kDefaultPort = 7411;
+
+/** Where the credential is looked for when --token-file is not given. */
+const char* kTokenVariable = "UNIFY_LENSD_TOKEN";
 
 std::atomic<bool> g_stop{ false };
 
@@ -50,8 +54,9 @@ void printUsage( std::FILE* out )
     std::fprintf( out,
         "usage: unify-lensd [options]\n"
         "  --listen ADDRESS:PORT  where to listen (default %s:%u); port 0\n"
-        "                         takes any free one. The address must be a\n"
-        "                         loopback one.\n"
+        "                         takes any free one\n"
+        "  --token-file FILE      require the token in FILE's first line of\n"
+        "                         every front end (default: $%s, if set)\n"
         "  -h, --help             show this text\n"
         "\n"
         "Serves one Unify engine to one front end at a time:\n"
@@ -64,15 +69,46 @@ void printUsage( std::FILE* out )
         "are this machine's, relative to the directory unify-lensd was\n"
         "started in.\n"
         "\n"
-        "The connection is neither encrypted nor authenticated, so\n"
-        "unify-lensd listens on loopback only. To use an engine on another\n"
-        "machine, tunnel to it with SSH:\n"
-        "  ssh -N -L %u:127.0.0.1:%u HOST     (then, here:)\n"
-        "  unify-lens --connect 127.0.0.1:%u\n"
-        "TLS is not implemented.\n",
-        kDefaultAddress, (unsigned) kDefaultPort,
-        kDefaultAddress, (unsigned) kDefaultPort,
+        "Security. Whoever connects can define clauses, and a clause can\n"
+        "read any file this process can.\n"
+        "  - It listens on loopback unless told otherwise. On a machine\n"
+        "    others use, set a token even so: loopback is open to every\n"
+        "    user of the machine.\n"
+        "  - Any other address needs a token, or unify-lensd will not\n"
+        "    start. A front end gives it with --token-file or $%s;\n"
+        "    one without it is refused.\n"
+        "  - TLS is not implemented: the token, and everything else, cross\n"
+        "    the network unencrypted. The supported way to reach an engine\n"
+        "    on another machine is an SSH tunnel to its loopback address:\n"
+        "      ssh -N -L %u:127.0.0.1:%u HOST     (then, here:)\n"
+        "      unify-lens --connect 127.0.0.1:%u\n",
+        kDefaultAddress, (unsigned) kDefaultPort, kTokenVariable,
+        kDefaultAddress, (unsigned) kDefaultPort, kTokenVariable,
         (unsigned) kDefaultPort, (unsigned) kDefaultPort, (unsigned) kDefaultPort );
+}
+
+/**
+ * A token from FILE's first line, trailing whitespace dropped -- a file,
+ * not an argument, since every user of the machine can read a command
+ * line. Empty, with `out_error` set, if there is none.
+ */
+std::string readToken( const std::string& path, std::string& out_error )
+{
+    std::ifstream in( path.c_str(), std::ios::binary );
+    if ( !in ) {
+        out_error = "cannot read the token file '" + path + "'";
+        return std::string();
+    }
+    std::string line;
+    std::getline( in, line );
+    while ( !line.empty() && ( line.back() == '\r' || line.back() == ' '
+                               || line.back() == '\t' ) ) {
+        line.pop_back();
+    }
+    if ( line.empty() ) {
+        out_error = "the token file '" + path + "' has no token in its first line";
+    }
+    return line;
 }
 
 /** As unify-lens parses --connect: `host:port` or `[v6]:port`; 0 allowed here. */
@@ -114,6 +150,7 @@ int main( int argc, char** argv )
 {
     std::string   address = kDefaultAddress;
     std::uint16_t port = kDefaultPort;
+    std::string   tokenFile;
 
     for ( int i = 1; i < argc; ++i ) {
         const std::string arg = argv[ i ];
@@ -143,6 +180,15 @@ int main( int argc, char** argv )
                               value.c_str() );
                 return 2;
             }
+        } else if ( name == "--token-file" ) {
+            if ( !haveValue ) {
+                if ( i + 1 >= argc ) {
+                    std::fprintf( stderr, "unify-lensd: --token-file needs a file\n" );
+                    return 2;
+                }
+                value = argv[ ++i ];
+            }
+            tokenFile = value;
         } else {
             std::fprintf( stderr, "unify-lensd: unknown option '%s'\n", arg.c_str() );
             printUsage( stderr );
@@ -150,10 +196,22 @@ int main( int argc, char** argv )
         }
     }
 
+    std::string token;
+    if ( !tokenFile.empty() ) {
+        std::string error;
+        token = readToken( tokenFile, error );
+        if ( token.empty() ) {
+            std::fprintf( stderr, "unify-lensd: %s\n", error.c_str() );
+            return 2;
+        }
+    } else if ( const char* fromEnvironment = std::getenv( kTokenVariable ) ) {
+        token = fromEnvironment;
+    }
+
     /*
-     * Loopback only, until a front end can be asked for a credential (G7.7):
-     * whoever can connect can define clauses, and a clause can read any file
-     * this process can.
+     * G7.7: whoever can connect can define clauses, and a clause can read
+     * any file this process can. Loopback is the default; anything else
+     * only with a credential -- and said to be unencrypted when it is.
      */
     {
         boost::system::error_code ec;
@@ -164,13 +222,20 @@ int main( int argc, char** argv )
             return 2;
         }
         if ( !parsed.is_loopback() ) {
+            if ( token.empty() ) {
+                std::fprintf( stderr,
+                    "unify-lensd: will not listen on %s without a token: it is not a\n"
+                    "  loopback address, and anyone who can reach it could define\n"
+                    "  clauses here. Give one with --token-file or $%s -- or\n"
+                    "  listen on loopback and tunnel with SSH (see --help).\n",
+                    address.c_str(), kTokenVariable );
+                return 2;
+            }
             std::fprintf( stderr,
-                "unify-lensd: will not listen on %s: it is not a loopback address,\n"
-                "  and the connection is neither encrypted nor authenticated.\n"
-                "  To reach this engine from another machine, tunnel with SSH\n"
-                "  (see --help).\n",
+                "unify-lensd: listening on %s, which is not loopback. TLS is not\n"
+                "  implemented: the token and everything else cross the network\n"
+                "  unencrypted. An SSH tunnel to loopback is the supported way.\n",
                 address.c_str() );
-            return 2;
         }
     }
 
@@ -187,6 +252,7 @@ int main( int argc, char** argv )
     vault::unify::remote::SessionServer::Options options;
     options.address = address;
     options.port = port;
+    options.token = token;
     options.quiet = [ local ]() { local->waitUntilQuiet(); };
     auto server = std::make_unique<vault::unify::remote::SessionServer>( local, options );
     if ( server->start() != 0 ) {
