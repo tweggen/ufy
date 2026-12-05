@@ -25,6 +25,7 @@
 #include <sstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -224,16 +225,59 @@ int main( int argc, char** argv )
         UT_CHECK_MSG( aborted, "no Aborted status for the query" << rig.dump() );
 
         /*
-         * The v1 limitation, stated: this core cannot stop a running goal,
-         * so the status line must not imply that it did (plan section 6).
+         * Engine item E8: this core stops a running goal, so the status
+         * line no longer says cancel only detaches, and the message says
+         * what happened. (Before E8 both stated the limitation, plan
+         * section 6; that is now G2.6's other half, below.)
          */
-        UT_CHECK( !rig.model().capabilities().realCancel );
+        UT_CHECK( rig.model().capabilities().realCancel );
         UT_CHECK_MSG( rig.model().sessionStatus().find( "cancel detaches only" )
-                          != std::string::npos,
+                          == std::string::npos,
                       "status line: " << rig.model().sessionStatus() );
-        UT_CHECK_MSG( rig.model().message().find( "detached" )
+        UT_CHECK_MSG( rig.model().message().find( "cancelled" )
                           != std::string::npos,
                       "message: " << rig.model().message() );
+    } );
+
+    registry.add( "E8 C-c stops a goal that finds nothing, and the engine is free again", []() {
+        Rig rig;
+        /*
+         * A goal that runs for seconds and finds nothing: a counting loop
+         * (superlinear in this engine, 1,000 rounds a second or so) and a
+         * goal that fails after it. Before E8 a cancel only detached from
+         * it, and every query after it waited behind it.
+         */
+        rig.submit( "spin( $n ) { for ( $i = 0; $i < $n; $i = $i + 1 ) "
+                    "{ if( $i == $n ) { print( \"never\" ); } } 1 == 2; }" );
+        rig.setAutoSettle( false );
+        rig.submit( "spin( 6000 )" );   // some 25 s, were it not stopped
+        const us::QueryId spinning = rig.lastQuery();
+        std::this_thread::sleep_for( std::chrono::milliseconds( 300 ) );
+
+        const auto pressed = std::chrono::steady_clock::now();
+        rig.press( "C-c" );
+        rig.setAutoSettle( true );
+        rig.settle();   // waits for the engine: until the goal has stopped
+        const auto stopped = std::chrono::steady_clock::now() - pressed;
+        UT_CHECK_MSG( stopped < std::chrono::seconds( 5 ),
+                      "the goal took "
+                          << std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 stopped ).count()
+                          << " ms to stop" );
+
+        bool aborted = false;
+        for ( const TranscriptEntry& entry : rig.transcript().entries ) {
+            if ( entry.query == spinning && entry.text == "-- aborted (stopped)" ) {
+                aborted = true;
+            }
+        }
+        UT_CHECK_MSG( aborted, "not stopped by the cancel:" << rig.dump() );
+
+        // And the one worker is free: the next query is answered.
+        rig.submit( "colour( red );" );
+        rig.submit( "colour( $x )" );
+        UT_CHECK_EQ( rig.count( TranscriptEntry::Kind::Solution, rig.lastQuery() ),
+                     std::size_t( 1 ) );
     } );
 
     registry.add( "G2.6 C-g aborts the live query too", []() {

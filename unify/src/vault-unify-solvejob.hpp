@@ -1,7 +1,9 @@
 #if !defined( _VAULT_UNIFY_SOLVEJOB_HPP )
 #define _VAULT_UNIFY_SOLVEJOB_HPP
 
+#include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -434,6 +436,28 @@ public:
      */
     SolveJob& setSolutionHook( const boost::shared_ptr<SolutionHook>& spHook );
 
+    /**
+     * Engine item E8: stop the search at its next step, from any thread.
+     *
+     * The job looks at this between two steps -- where a trace hook or a
+     * solution hook would pause it, so nothing is half done -- and pauses
+     * there for good (Job::PAUSED): whoever took onPaused() lets it go,
+     * which frees it without onFinished. A job nobody takes when it pauses
+     * finishes instead, with what it found. A stopped job must not be
+     * resumed.
+     *
+     * Every step, not only every solution, so a goal that runs on without
+     * finding one stops too. What it costs is one relaxed atomic load per
+     * step.
+     */
+    void requestStop() { m_spStop->store( true, std::memory_order_relaxed ); }
+
+    /**
+     * The flag requestStop() sets, for a holder that may outlive the job --
+     * set once the job is queued, it is the only safe handle on it.
+     */
+    std::shared_ptr<std::atomic<bool> > stopFlag() const { return m_spStop; }
+
 
 private:
     /**
@@ -552,6 +576,12 @@ private:
     boost::shared_ptr<TraceHook> m_spTraceHook;
     // Engine item E11 -- see setSolutionHook().
     boost::shared_ptr<SolutionHook> m_spSolutionHook;
+    // Engine item E8 -- see requestStop(). A nested findall's job shares
+    // the job's own, so stopping the one stops what it is inside.
+    std::shared_ptr<std::atomic<bool> > m_spStop{ std::make_shared<std::atomic<bool> >( false ) };
+
+    /** Stop here, for good: see requestStop(). */
+    int stopHere();
     GoalPartCursor m_csTraceLast;        //!< the goal of the last port
     UnifyContext*  m_pTraceLastBindings; //!< what was bound at it
 

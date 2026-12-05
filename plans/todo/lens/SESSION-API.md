@@ -195,7 +195,8 @@ observable contract without claiming the producer was throttled.
 > demand is stopped for real by `cancel`, `release` (quietly) and `load`
 > (`Aborted`, as for a query stopped in the debugger). One that is
 > running stops at its next solution -- which leaves E8 only the goal that
-> runs on without finding any.
+> runs on without finding any. *(2026-12-05: E8 is done. A running goal
+> stops at its next step, solution or not; `realCancel` is true.)*
 
 ## 4. Events
 

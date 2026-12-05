@@ -243,9 +243,9 @@ shorthand works too.
 | `M-x query.more` | the next batch of solutions |
 
 Solutions arrive a batch at a time, so a goal with ten thousand answers does
-not freeze the screen. Stopping a query detaches the transcript at once; the
-status line says `cancel detaches only` while the engine cannot actually stop
-a goal it has started.
+not freeze the screen. Stopping a query lets go of it at once, and the engine
+stops it at its next step, even a goal that would never find an answer. (An
+engine that cannot would say `cancel detaches only` on the status line.)
 
 History lives in `$HOME/.unify_history`, the same file in the same format as
 `unify-run -i`'s, so `Up` recalls what you typed last time in either
@@ -380,7 +380,7 @@ whole grid per step when you need the film rather than the summary.
 | `lens-interaction` | What happens *between* frames: that a keystroke visibly does something, that scrolling is minimal, that a modal panel gives focus back — plus a seeded random walk asserting those invariants after every key. See the file's comment for why the other two categories cannot see these bugs. |
 | `lens-browser` | Gate G3 on the model: the catalogue grouped by provenance with counted stubs, `source` for exactly the selected key, refresh on `WorldChanged` without polling, the filter's frame budget over 5,000 keys, in-place editing, F3 under the selected policy, and the policies' help. |
 | `lens-inspect` | Gate G5 on the model, from hand-built session events: the Solutions table and its single outstanding `demand`, the Inspector's tree and cut marks, `inspect` asked once and grafted only where asked, Diagnostics to Source, and their help pages. |
-| `lens-session` | The transcript and the results panels against a **real engine**, asserted on the model: a 10,000-solution goal delivers one batch and leaves the keyboard serviced, `cancel` detaches and reaches `Aborted`, every builtin the engine reports has a help topic, an 11-deep term is opened to the bottom through `inspect`, and the engine never holds more than one retained query. |
+| `lens-session` | The transcript and the results panels against a **real engine**, asserted on the model: a 10,000-solution goal delivers one batch and leaves the keyboard serviced, `cancel` reaches `Aborted` and stops even a goal that finds nothing (engine item E8), every builtin the engine reports has a help topic, an 11-deep term is opened to the bottom through `inspect`, and the engine never holds more than one retained query. |
 | `lens-pty-interaction` | The real `unify-lens` binary on a real pseudo-terminal: that a keystroke produces a frame *without* a second keystroke, and that `C-x C-c` leaves cleanly. The only test that exercises `src/term/`; POSIX only, skipped where no pty can be opened. Also drives `unify-run -i` there, to check the two front ends share one history file both ways — those cases skip, saying why, when `unify-run` was built without readline. |
 | `lens-history` | That the shipped binary reads and writes a history file, and that `--script` leaves `$HOME` alone. |
 | `lens-transcript-write` | `M-x transcript.write-file` end to end, with a real engine, into a path with a space in it. |

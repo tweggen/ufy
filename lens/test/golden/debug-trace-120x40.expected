@@ -36,5 +36,5 @@
 │-- 2 solutions                                                                                                        │
 │?-                                                                                                                    │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- gen 0 · idle · demand · cancel detaches only · local
+ gen 0 · idle · demand · local
 F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

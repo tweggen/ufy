@@ -551,8 +551,10 @@ void LocalSession::close()
         it->second.released = true;
         it->second.solutions.clear();
         // A query stopped in the debugger goes no further: nobody is left
-        // to step it. One still running stops at its next step.
+        // to step it. One still running stops at its next step (E8), even
+        // one that would never have found a solution.
         it->second.cancelled = true;
+        it->second.stopJob();
         if( it->second.pausedJob ) {
             stopped.push_back( it->second.pausedJob );
             it->second.pausedJob.reset();
@@ -610,7 +612,7 @@ Capabilities LocalSession::describe() const
     caps.debug = true;                  // G6: traced queries, breakpoints, steps
     caps.structuredSolutions = true;    // E7.3: bindings arrive as term trees
     caps.realDemand = true;             // E11: a query waits to be asked
-    caps.realCancel = false;            // E8: a goal finding nothing runs on
+    caps.realCancel = true;             // E8: a running goal stops at its next step
     caps.images = true;                 // save, load and insert (lens G4)
     caps.journal = true;                // IMAGE-FORMAT.md section 8
     caps.compact = true;                // SaveOptions::compact, gate G4.14
@@ -1331,6 +1333,14 @@ void LocalSession::doSolve( QueryId qid )
      * demand. Set, like the debugger, before the job is queued.
      */
     m_rt.setQueryPreparer( [this, qid, attach]( vault::unify::SolveJob& job ) {
+        {
+            /* E8: kept so that cancel can reach the job while it runs. */
+            Guard g( m_mutex );
+            std::map<QueryId, QueryState>::iterator it = m_queries.find( qid );
+            if( it != m_queries.end() ) {
+                it->second.stop = job.stopFlag();
+            }
+        }
         job.setSolutionHook( boost::shared_ptr<vault::unify::SolutionHook>(
             new QueryDemand( this, qid ) ) );
         if( attach ) {
@@ -1640,8 +1650,6 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
 {
     QueryStatus status;
     bool found = false;
-    bool attached = false;
-    bool wasStopped = false;
     // A job stopped, freed once the lock is let go.
     boost::shared_ptr<vault::unify::Job> stopped;
 
@@ -1665,10 +1673,9 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
                 // Solutions are kept as they come (E11), so what a query
                 // sent can be inspected, finished or not.
                 q.retained = q.options.retain;
-                attached = q.debug.attached;
-                // Stopped, or stopping: onJobPaused() drops it on arrival.
-                wasStopped = q.pausedJob || q.waitingDemand || q.debug.halted
-                    || q.debug.waitingCredit;
+                // Stopped, it is dropped here; running, it stops at its
+                // next step (E8), and onJobPaused() drops it.
+                q.stopJob();
                 stopped.swap( q.pausedJob );
                 q.debug.halted = false;
                 q.debug.waitingCredit = false;
@@ -1683,19 +1690,13 @@ void LocalSession::doCancel( RequestId req, QueryId qid )
         return;
     }
 
-    // Best effort, and the front end is told so in as many words. The
-    // engine has one worker and no way into a search but the hooks a job
-    // calls out of: a running goal stops at its next solution (E11,
-    // onSolution()) and, with the debugger attached, at its next step
-    // (onTracePort()) -- so one that finds no solution and is not traced
-    // runs on until the process exits. Saying otherwise would be shipping
-    // a control that lies (plan section 6); when ROADMAP Phase 3's bounded
-    // slices land this becomes real with no change above this line.
-    status.detail = "detached; a running goal stops at its next solution, "
-                    "if it finds one";
-    if( attached || wasStopped ) {
-        // A stopped job is dropped here, and a traced one stops at its
-        // next step.
+    // Engine item E8: real. A job stopped -- in the debugger, or for want
+    // of a demand -- is dropped here; a running one stops at its next step
+    // (SolveJob::requestStop()), whether or not it ever finds a solution,
+    // and onJobPaused() drops it. Before E8 a goal finding nothing ran on
+    // until the process exited, and this said "detached" in as many words.
+    // A query that had already ended is restated as it ended, not stopped.
+    if( status.state == QueryStatus::State::Aborted ) {
         status.detail = "stopped";
     }
     emitForQuery( qid, status );
@@ -1738,6 +1739,7 @@ void LocalSession::doRelease( RequestId, QueryId qid )
         if( !q.terminal ) {
             q.terminal = true;
             q.cancelled = true;
+            q.stopJob();   // E8: a running one at its next step
             q.debug.halted = false;
             q.debug.waitingCredit = false;
             q.debug.haveStash = false;

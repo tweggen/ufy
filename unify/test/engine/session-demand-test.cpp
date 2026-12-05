@@ -16,6 +16,9 @@
 
 #include "session-core.hpp"
 
+#include <chrono>
+#include <thread>
+
 namespace {
 
 /*
@@ -42,6 +45,15 @@ const char* const kProgram =
     "gen( $n ) {\n"
     "    nat( $n );\n"
     "    tick( $n );\n"
+    "}\n"
+    // Engine item E8: runs on and finds nothing -- for seconds, since this
+    // engine's loops are superlinear (some 25 s for 6,000 rounds), and a
+    // goal that fails after them.
+    "spin( $n ) {\n"
+    "    for ( $i = 0; $i < $n; $i = $i + 1 ) {\n"
+    "        if( $i == $n ) { print( \"never\" ); }\n"
+    "    }\n"
+    "    1 == 2;\n"
     "}\n";
 
 struct Demand : Core {
@@ -381,5 +393,70 @@ int main()
         UT_CHECK_EQ( d.session.stoppedJobs(), (size_t) 0 );
     } );
 
-    return registry.run( "real demand (E11)" ) == 0 ? 0 : 1;
+    // -- E8: honest cancel -------------------------------------------------------
+
+    registry.add( "E8 the core says cancel is real", []() {
+        Demand d;
+        UT_CHECK( d.session.describe().realCancel );
+    } );
+
+    /* Started, and left to run a moment: running, not yet stopped. */
+    const auto spinning = []( Demand& d, const std::string& goal ) {
+        us::QueryOptions options;
+        options.initialDemand = 20;
+        const us::QueryId qid = d.session.solve( goal, options );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+        return qid;
+    };
+    /* How long until the engine is quiet: how long the goal took to stop. */
+    const auto quietIn = []( Demand& d ) {
+        const auto began = std::chrono::steady_clock::now();
+        d.session.waitUntilQuiet();
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - began );
+    };
+
+    registry.add( "E8 cancel stops a goal that runs on without an answer", [spinning, quietIn]() {
+        Demand d;
+        const us::QueryId qid = spinning( d, "spin( 6000 )" );
+        d.session.cancel( qid );
+        const auto took = quietIn( d );
+        UT_CHECK_MSG( took < std::chrono::seconds( 5 ), "stopped after " << took.count() << " ms" );
+        UT_CHECK_EQ( d.statusesOf( qid ), std::string( "Aborted: stopped" ) );
+        UT_CHECK_EQ( d.session.stoppedJobs(), (size_t) 0 );
+        // The one worker is free for the next.
+        UT_CHECK_EQ( d.answers( "p( $x )" ), std::string( "$x=1\n$x=2\n" ) );
+    } );
+
+    registry.add( "E8 release stops it too, quietly", [spinning, quietIn]() {
+        Demand d;
+        const us::QueryId qid = spinning( d, "spin( 6000 )" );
+        d.session.release( qid );
+        const auto took = quietIn( d );
+        UT_CHECK_MSG( took < std::chrono::seconds( 5 ), "stopped after " << took.count() << " ms" );
+        UT_CHECK_EQ( d.statusesOf( qid ), std::string( "" ) );
+        UT_CHECK_EQ( d.answers( "p( $x )" ), std::string( "$x=1\n$x=2\n" ) );
+    } );
+
+    registry.add( "E8 a findall around it is stopped, and builds nothing from half its search", [spinning, quietIn]() {
+        Demand d;
+        const us::QueryId qid = spinning( d, "$l = findall( $n, spin( 6000 ) ); print( \"built\" )" );
+        d.session.cancel( qid );
+        const auto took = quietIn( d );
+        UT_CHECK_MSG( took < std::chrono::seconds( 5 ), "stopped after " << took.count() << " ms" );
+        UT_CHECK_EQ( d.statusesOf( qid ), std::string( "Aborted: stopped" ) );
+        UT_CHECK_EQ( d.printedBy( qid ), std::string( "" ) );
+        UT_CHECK_EQ( d.answers( "p( $x )" ), std::string( "$x=1\n$x=2\n" ) );
+    } );
+
+    registry.add( "E8 a query that ended is not touched by a late cancel", []() {
+        Demand d;
+        const us::QueryId qid = d.start( "p( $x )", 5 );
+        d.session.cancel( qid );
+        d.session.waitUntilQuiet();
+        UT_CHECK_EQ( d.statusesOf( qid ), std::string( "Exhausted | Exhausted" ) );   // not "stopped"
+        UT_CHECK_EQ( d.answersOf( qid ), std::string( "$x=1 $x=2" ) );
+    } );
+
+    return registry.run( "real demand (E11) and cancel (E8)" ) == 0 ? 0 : 1;
 }

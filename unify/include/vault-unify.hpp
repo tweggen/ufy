@@ -3267,6 +3267,9 @@ protected:
      */
     Job& state( State state );
 
+    /** Whether someone takes the job when it pauses (onPaused()). */
+    bool pausedTaken() const { return !m_onPaused.empty(); }
+
 private:
     friend class Engine;
 
