@@ -17,7 +17,9 @@ caveat, because it still governs the parts nobody has reached yet.
 **Gates G0, G1, G2, G4, G5, G6 and G7 are CLOSED (G4 on 2026-12-02, G6
 on 2026-12-04, G7 on 2026-12-05; see items 2, 3 and 6 below). G3 is done
 but for G3.7.
-G8 and G9 are untouched. Every engine item is done: E11, real demand
+G8 is under way -- step 1, CI on Linux, macOS and Windows with lens
+under the sanitizers, is done; step 2, the console, follows. G9 is
+untouched. Every engine item is done: E11, real demand
 (item 4), E15 (item 5), and E8, honest cancel, last (2026-12-05).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
@@ -201,7 +203,11 @@ Bindings now cross the boundary as trees rather than as strings.
    client timeout); and `lens-browser`'s frame budget no longer fails on
    a loaded machine.
 
-Everything else — G8 and G9 — is untouched. Engine item E8, honest
+G8's first step (2026-12-05) put CI on all three platforms -- lens on
+macOS, lens under ASan/UBSan/LSan on Linux and ASan/UBSan on macOS,
+leaks(1) over the scripted sessions there, and Windows running the whole
+suite -- and the first macOS run found three portability bugs, all in
+test harnesses. G9 is untouched. Engine item E8, honest
 cancel, is done (2026-12-05): a running goal stops at its next step,
 whether or not it ever finds a solution; see ACCEPTANCE.md's E8 note. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
@@ -274,8 +280,6 @@ E12).
   `unify-repl.cpp:384`, and now diverges from the structured form on
   unbound variables. Documented and pinned by a test, but it is a decision
   someone should take rather than inherit.
-- The Windows CI job's engine-golden step is **informational and has been
-  passing**; it can be promoted to gating.
 - The `origin` remote URL embeds a personal access token in plaintext in
   `.git/config`. Rotate it and use SSH or a credential helper.
 
