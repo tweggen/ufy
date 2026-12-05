@@ -66,6 +66,15 @@ speaks the transport. It is deliberately not a "server product" — it is
 `LocalSession` with a socket in front, so that the remote path is exercised
 by the same code the local path uses.
 
+*(2026-12-04, lens G7 step 1.)* `ProxySession` and the server side,
+`SessionServer`, are not in `lens/src/session/` as section 1 has it but in
+the engine's tree, `unify/src/remote/` (library `vault-unify-remote`): they
+speak only the boundary and link no engine, the contract suite that holds
+them to it is the engine's, and a BEAM core would be served by the same
+server. The transport is TCP with length-prefixed frames
+(`vault-unify-wire.hpp`); [ACCEPTANCE.md](ACCEPTANCE.md)'s G7 note says how
+ids, ordering and reconnection are handled.
+
 ### 2.3 `BeamSession` — the reason for the discipline
 
 Not built here. Its constraints are what shaped the interface:

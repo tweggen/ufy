@@ -20,9 +20,11 @@
 #include "fake-session.hpp"
 
 #include "vault-unify-local-session.hpp"
+#include "vault-unify-remote.hpp"
 
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 
 namespace {
@@ -241,6 +243,7 @@ public:
 
     void mapGoal( const std::string& from, const std::string& to )
     {
+        std::lock_guard<std::mutex> g( m_goalsMutex );
         m_goals[ from ] = to;
     }
 
@@ -271,8 +274,17 @@ public:
 
     us::QueryId solve( std::string goalText, us::QueryOptions o ) override
     {
-        const auto it = m_goals.find( goalText );
-        return m_inner->solve( it == m_goals.end() ? goalText : it->second, o );
+        std::string goal = goalText;
+        {
+            // Under a lock: behind a SessionServer this runs on the
+            // server's thread, and the mapping was made on the test's.
+            std::lock_guard<std::mutex> g( m_goalsMutex );
+            const auto it = m_goals.find( goalText );
+            if ( it != m_goals.end() ) {
+                goal = it->second;
+            }
+        }
+        return m_inner->solve( goal, o );
     }
     us::RequestId demand( us::QueryId q, us::Stream s, std::uint32_t n ) override
     {
@@ -309,6 +321,7 @@ public:
 
 private:
     std::shared_ptr<us::Session> m_inner;
+    std::mutex m_goalsMutex;
     std::map<std::string, std::string> m_goals;
 };
 
@@ -331,13 +344,21 @@ private:
  *    stops" cases rest on and which a settle() that merely slept would
  *    silently break.
  */
-SessionDriver makeLocalDriver()
+SessionDriver makeLocalDriver(
+        std::shared_ptr<vault::unify::session::LocalSession>* exposeLocal = nullptr,
+        std::shared_ptr<ScriptedSession>* exposeScripted = nullptr )
 {
     auto local = std::make_shared<vault::unify::session::LocalSession>();
     if ( local->start() != 0 ) {
         UT_FAIL( "LocalSession::start() failed" );
     }
     auto scripted = std::make_shared<ScriptedSession>( local );
+    if ( exposeLocal ) {
+        *exposeLocal = local;
+    }
+    if ( exposeScripted ) {
+        *exposeScripted = scripted;
+    }
 
     SessionDriver d;
     d.session = scripted;
@@ -493,6 +514,101 @@ SessionDriver makeLocalDriver()
     return d;
 }
 
+/**
+ * A real core over a real socket: the local subject's LocalSession, served
+ * by a SessionServer on a loopback port and reached through a
+ * ProxySession (lens gate G7.1). The suite talks to the proxy only.
+ *
+ * The scripting is the local subject's, done on the core directly, as a
+ * test fixture would be on the daemon's side; the proxy sees its effects
+ * as events like any other. One thing is added before each: a sync point,
+ * so the server has taken the suite's subscribe before the fixture's
+ * define produces events -- otherwise they could be published to nobody.
+ *
+ * Here the transport-shaped cases run, which the in-process subject has to
+ * skip: the connection is dropped for real, and the next request makes a
+ * new one; the server refuses a request when told to; and settleSlowly is
+ * a real settle with a floor on its duration.
+ */
+struct ProxyRig {
+    std::shared_ptr<vault::unify::remote::SessionServer> server;
+    std::shared_ptr<vault::unify::remote::ProxySession>  proxy;
+
+    ~ProxyRig()
+    {
+        // The proxy first, then the server, which lets its session go.
+        proxy.reset();
+        server.reset();
+    }
+};
+
+SessionDriver makeProxyDriver()
+{
+    std::shared_ptr<vault::unify::session::LocalSession> local;
+    std::shared_ptr<ScriptedSession> scripted;
+    SessionDriver d = makeLocalDriver( &local, &scripted );
+
+    auto rig = std::make_shared<ProxyRig>();
+
+    vault::unify::remote::SessionServer::Options serve;
+    serve.quiet = [ local ]() { local->waitUntilQuiet(); };
+    rig->server = std::make_shared<vault::unify::remote::SessionServer>( scripted, serve );
+    if ( rig->server->start() != 0 ) {
+        UT_FAIL( "SessionServer::start() failed: " << rig->server->lastError() );
+    }
+
+    rig->proxy = std::make_shared<vault::unify::remote::ProxySession>();
+    vault::unify::remote::ProxySession::Options connect;
+    connect.port = rig->server->port();
+    // Far from the core's own ids, so an id the server failed to map back
+    // cannot pass for the right one.
+    connect.firstId = 1000000;
+    if ( rig->proxy->connect( connect ) != 0 ) {
+        UT_FAIL( "ProxySession::connect() failed: " << rig->proxy->lastError() );
+    }
+
+    // The session the suite sees is the proxy, keeping the whole rig alive.
+    d.session = std::shared_ptr<us::Session>( rig, rig->proxy.get() );
+
+    const auto settle = [ rig ]() {
+        if ( !rig->proxy->waitUntilQuiet( std::chrono::seconds( 60 ) ) ) {
+            UT_FAIL( "the proxy's sync point never came back: " << rig->proxy->lastError() );
+        }
+    };
+    d.settle = settle;
+
+    const auto counting = d.scriptCountingGoal;
+    d.scriptCountingGoal = [ settle, counting ]( const std::string& g, std::uint32_t n ) {
+        settle();
+        counting( g, n );
+    };
+    const auto noisy = d.scriptNoisyGoal;
+    d.scriptNoisyGoal = [ settle, noisy ]( const std::string& g, std::uint32_t n,
+                                           std::uint32_t o, std::uint32_t diag ) {
+        settle();
+        noisy( g, n, o, diag );
+    };
+    const auto deep = d.scriptDeepGoal;
+    d.scriptDeepGoal = [ settle, deep ]( const std::string& g, std::uint32_t depth ) {
+        settle();
+        deep( g, depth );
+    };
+    const auto unbound = d.scriptUnboundGoal;
+    d.scriptUnboundGoal = [ settle, unbound ]( const std::string& g ) {
+        settle();
+        unbound( g );
+    };
+
+    d.forceDisconnect = [ rig ]() { rig->proxy->dropConnection(); };
+    d.injectFailure = [ rig ]() { rig->server->failNextRequest(); };
+    d.settleSlowly = [ settle ]( unsigned ms ) {
+        const auto started = std::chrono::steady_clock::now();
+        settle();
+        std::this_thread::sleep_until( started + std::chrono::milliseconds( ms ) );
+    };
+    return d;
+}
+
 } // namespace
 
 int main()
@@ -540,6 +656,10 @@ int main()
 
     registerContractSuite( registry, "local", []() {
         return makeLocalDriver();
+    } );
+
+    registerContractSuite( registry, "proxy", []() {
+        return makeProxyDriver();
     } );
 
     const int failures = registry.run( "session contract suite (G0)" );
