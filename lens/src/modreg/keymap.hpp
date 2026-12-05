@@ -81,6 +81,9 @@ public:
      */
     std::string bind( const KeySeq& seq, const std::string& commandId );
 
+    /** Remove the binding of exactly `seq`; false if there was none. */
+    bool unbind( const KeySeq& seq );
+
     /** The command bound to a sequence, or an empty string. */
     std::string lookup( const KeySeq& seq ) const;
 

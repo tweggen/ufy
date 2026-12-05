@@ -1,5 +1,5 @@
-#if !defined( _LENS_APP_LAYOUTS_HPP )
-#define _LENS_APP_LAYOUTS_HPP
+#if !defined( _LENS_MODEL_LAYOUTS_HPP )
+#define _LENS_MODEL_LAYOUTS_HPP
 
 /**
  * @file layouts.hpp
@@ -18,7 +18,7 @@
  * is why there is no second set of presets to keep in step with the first.
  */
 
-#include "../model/model.hpp"
+#include "model.hpp"
 
 #include <string>
 #include <vector>
@@ -37,4 +37,4 @@ bool applyStockLayout( Model& model, const std::string& name );
 
 } // namespace lens
 
-#endif // _LENS_APP_LAYOUTS_HPP
+#endif // _LENS_MODEL_LAYOUTS_HPP

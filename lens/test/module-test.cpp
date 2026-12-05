@@ -17,21 +17,26 @@
  *
  * THE PROBE: a module lens has never heard of, defined in this file and
  * linked into this binary only. It obtains, with no lens change, everything
- * G9.2 lists but the config-file rebinding (step 2 builds the config file):
- * a menu entry, a hint-line key, an `M-x` entry, help topics -- reachable by
- * F1 and on the generated command page --, a tile, and session events.
+ * G9.2 lists: a menu entry, a hint-line key, an `M-x` entry, a config-file
+ * rebinding, help topics -- reachable by F1 and on the generated command
+ * page --, a tile, and session events. And I/O, the one way a module may
+ * have any: asked for as a request, performed by the app, answered to it.
  */
 
 #include "../../unify/test/session/test-harness.hpp"
 
-#include "../src/app/layouts.hpp"
+#include "../src/model/layouts.hpp"
 #include "../src/model/model.hpp"
 #include "../src/model/module.hpp"
 #include "../src/model/view.hpp"
+#include "../src/app/local-requests.hpp"
+#include "../src/modreg/config.hpp"
 #include "../src/modreg/help.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -48,6 +53,13 @@ const PanelKind kProbe{ "probe" };
 struct ProbeState : ModuleState {
     int events = 0;
     int keys = 0;
+
+    /* The I/O path: what probe.read asks for, and what came back. */
+    std::string readPath;
+    std::string readText;
+    std::string readTag;
+    std::vector<std::string> listed;
+    std::string why;
 };
 
 const ProbeState& probeState( const Model& model )
@@ -106,6 +118,19 @@ public:
                            m.showPanel( kProbe );
                            return std::vector<CommandRequest>();
                        } ) );
+
+        /* Asks the app to read a file: the only way a module does I/O. */
+        table.add( Command( "probe.read", "Probe read",
+                            "Read the probe's file, then list its directory." )
+                       .onRun( []( Model& m ) {
+                           const ProbeState& state = probeState( m );
+                           CommandRequest request;
+                           request.kind = "file.read";
+                           request.path = state.readPath;
+                           request.text = "first";
+                           request.module = "probe";
+                           return std::vector<CommandRequest>{ request };
+                       } ) );
     }
 
     void bindKeys( Keymap& keymap ) const override
@@ -130,6 +155,28 @@ public:
     void onSessionEvent( Model& model, const us::Event& ) const override
     {
         ++static_cast<ProbeState&>( *model.moduleState( "probe" ) ).events;
+    }
+
+    void onLocalAnswer( Model& model, const LocalAnswer& answer ) const override
+    {
+        ProbeState& state = static_cast<ProbeState&>( *model.moduleState( "probe" ) );
+        if( !answer.ok ) {
+            state.why = answer.why;
+            return;
+        }
+        if( answer.kind == "file.read" ) {
+            state.readText = answer.text;
+            state.readTag = answer.tag;
+            /* And ask for more, as a module answering an answer would. */
+            const std::string::size_type slash = answer.path.find_last_of( "/\\" );
+            CommandRequest list;
+            list.kind = "file.list";
+            list.path = answer.path.substr( 0, slash );
+            list.module = "probe";
+            model.queueRequest( list );
+        } else if( answer.kind == "file.list" ) {
+            state.listed = answer.entries;
+        }
     }
 
     std::unique_ptr<ModuleState> makeState() const override
@@ -355,6 +402,50 @@ int main()
             listed = listed || line.find( "probe.open" ) != std::string::npos;
         }
         UT_CHECK_MSG( listed, "the generated command page does not list probe.open" );
+    } );
+
+    registry.add( "G9.2 ... a config-file rebinding of its command", []() {
+        Model model = makeModel();
+        const Config config = parseConfig( "[keys]\n\"C-x p\" = \"probe.open\"\n",
+                                           "lens.toml" );
+        const std::vector<std::string> problems =
+            applyConfig( config, "lens.toml", model.commands(), model.keymap() );
+        UT_CHECK_MSG( problems.empty(), problems.front() );
+        ( void ) type( model, "C-x p" );
+        UT_CHECK( model.focusedBuffer() && model.focusedBuffer()->kind == kProbe );
+    } );
+
+    registry.add( "G9 a module's I/O: asked for as a request, done by the app, "
+                  "answered to it alone", []() {
+        /* A file in a directory of its own, so the listing is known. */
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path()
+            / ( "lens-module-io-" + std::to_string( (long long)
+                    std::chrono::steady_clock::now().time_since_epoch().count() ) );
+        fs::create_directories( dir );
+        const std::string file = ( dir / "probe-input.txt" ).u8string();
+        {
+            std::ofstream out( file.c_str(), std::ios::binary );
+            out << "hello from a file\n";
+        }
+
+        Model model = makeModel();
+        static_cast<ProbeState&>( *model.moduleState( "probe" ) ).readPath = file;
+        std::vector<CommandRequest> issued;
+        dispatchRequests( model, model.commands().find( "probe.read" )->run( model ),
+                          [ & ]( const CommandRequest& r ) { issued.push_back( r ); } );
+
+        const ProbeState& state = probeState( model );
+        UT_CHECK_MSG( state.why.empty(), state.why );
+        UT_CHECK_EQ( state.readText, std::string( "hello from a file\n" ) );
+        UT_CHECK_EQ( state.readTag, std::string( "first" ) );
+        UT_CHECK_EQ( state.listed.size(), (std::size_t) 1 );
+        UT_CHECK_EQ( state.listed.empty() ? std::string() : state.listed[0],
+                     std::string( "probe-input.txt" ) );
+        UT_CHECK_MSG( issued.empty(), "the module's I/O reached the session" );
+
+        std::error_code ignored;
+        fs::remove_all( dir, ignored );
     } );
 
     return registry.run( "lens modules (G9)" ) == 0 ? 0 : 1;

@@ -17,11 +17,11 @@ by gates whose criteria are executable.
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
 > | **G8** Platform | **CLOSED** 2026-12-05 | both steps: CI on Linux, macOS and Windows with lens under the sanitizers; the Git Bash refusal, VT on, the screen read back on a pty and on ConPTY, monochrome checked on every golden frame; G8.1–G8.5 and H |
-> | **G9** Extension | **PARTIAL** | step 1 of 3: the module interface, the nine panels ported onto it, the conformance test |
+> | **G9** Extension | **PARTIAL** | steps 1 and 2 of 3: the module interface with the nine panels on it, the conformance test; lens.toml and a module's I/O path |
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
-> 116/116 on `build/lens`; CI builds and tests on Linux, macOS and
+> 117/117 on `build/lens`; CI builds and tests on Linux, macOS and
 > Windows/MSVC, with lens under the sanitizers on Linux and macOS.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
@@ -1666,6 +1666,35 @@ Three harnesses, all in the repo's established golden style
 >   that draws and takes keys, session events, and help topics reachable by
 >   F1 and listed on the generated command page. The config-file rebinding
 >   is step 2's.
+
+> **Progress note (2026-12-05). G9, step 2 of 3: `lens.toml`, and the
+> path a module's I/O takes.**
+>
+> - **`lens.toml`** (G9.2's rebinding). A `[keys]` table -- `"C-c t" =
+>   "tests.run"` binds, `"F2" = ""` unbinds -- in the part of TOML a file
+>   this size needs, parsed in `modreg/config.cpp` (pure; the app reads
+>   the file). It is read from `$XDG_CONFIG_HOME/unify/lens.toml`
+>   (`%APPDATA%` on Windows) or `--config FILE`, after the defaults, so a
+>   binding can name any module's command; the help is rebuilt after it,
+>   so the generated key page shows the keys in effect. Every mistake is
+>   named with its line and costs only that line. Under `--script` only a
+>   named file is read -- no golden can depend on a user's config.
+>   `lens-modreg` tests the parser and the rules; `lens-config` the wiring
+>   through the real binary, including that the hint line follows a
+>   rebinding. A `config` help topic, linked from the generated key page.
+> - **A module's I/O.** G9.3 forbids `view` and `fold` any; a module that
+>   needs a file -- the test runner reads the golden corpus -- returns a
+>   `file.read` or `file.list` request carrying its id, the app performs it
+>   (`app/local-requests.cpp`), and the answer goes to that module alone,
+>   `Module::onLocalAnswer()`. What it asks for in turn is followed until
+>   nothing more is asked (`dispatchRequests`), the same interactively and
+>   under `--script` -- where, without an engine, it had nowhere to go.
+> - **For step 3's replay**, the stock layouts and the key-script parser
+>   moved from `app/` to `model/` (`layouts.hpp`, `key-script.hpp`): both
+>   were pure, and a module may not reach into `app/`.
+> - **The probe** (`lens-module`) now also gets a config-file rebinding of
+>   its command and a file read and listed for it -- the whole G9.2 list,
+>   for a module lens has never heard of.
 
 ---
 

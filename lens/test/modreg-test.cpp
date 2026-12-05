@@ -13,6 +13,7 @@
 #include "../../unify/test/session/test-harness.hpp"
 
 #include "../src/modreg/command.hpp"
+#include "../src/modreg/config.hpp"
 #include "../src/modreg/help.hpp"
 #include "../src/modreg/keymap.hpp"
 
@@ -319,6 +320,89 @@ int main()
         const std::string page = generateKeymapPage( table, map );
         UT_CHECK( !page.empty() );
         UT_CHECK( contains( page, "no commands" ) );
+    } );
+
+    // -- lens.toml (G9.2) --------------------------------------------------
+
+    registry.add( "G9.2 lens.toml: tables, quoted and bare keys, comments", []() {
+        const Config c = parseConfig(
+            "# a comment\n"
+            "\n"
+            "[keys]\n"
+            "\"C-x 2\" = \"window.focus-next\"   # trailing comment\n"
+            "F6 = \"window.split-rows\"\n"
+            "  \"F2\" = \"\"\n"
+            "\"q\\\"uote\" = \"a \\\\ b\"\n",
+            "lens.toml" );
+        UT_CHECK_MSG( c.problems.empty(), "problems: " << ( c.problems.empty() ? "" : c.problems[0] ) );
+        UT_CHECK_EQ( c.entries.size(), (std::size_t) 4 );
+        UT_CHECK_EQ( c.entries[0].table, std::string( "keys" ) );
+        UT_CHECK_EQ( c.entries[0].key, std::string( "C-x 2" ) );
+        UT_CHECK_EQ( c.entries[0].value, std::string( "window.focus-next" ) );
+        UT_CHECK_EQ( c.entries[0].line, 4 );
+        UT_CHECK_EQ( c.entries[1].key, std::string( "F6" ) );
+        UT_CHECK_EQ( c.entries[2].value, std::string() );
+        UT_CHECK_EQ( c.entries[3].key, std::string( "q\"uote" ) );
+        UT_CHECK_EQ( c.entries[3].value, std::string( "a \\ b" ) );
+    } );
+
+    registry.add( "G9.2 lens.toml: every unreadable line is named, and the rest still read", []() {
+        const Config c = parseConfig(
+            "[keys\n"                       /* 1 */
+            "F1 = window.split-rows\n"      /* 2: unquoted value */
+            "\"F3 = \"x\"\n"             /* 3: the key's string runs on */
+            "F4 \"x\"\n"                  /* 4: no = */
+            "F5 = \"x\" junk\n"           /* 5: after the value */
+            "[keys]\n"
+            "F6 = \"window.split-rows\"\n", /* 7: fine */
+            "cfg" );
+        UT_CHECK_EQ( c.problems.size(), (std::size_t) 5 );
+        UT_CHECK( contains( c.problems[0], "cfg:1:" ) );
+        UT_CHECK( contains( c.problems[1], "cfg:2:" ) );
+        UT_CHECK( contains( c.problems[1], "quoted string" ) );
+        UT_CHECK( contains( c.problems[4], "cfg:5:" ) );
+        UT_CHECK_EQ( c.entries.size(), (std::size_t) 1 );   /* line 7 */
+        UT_CHECK_EQ( c.entries[0].line, 7 );
+    } );
+
+    registry.add( "G9.2 lens.toml rebinds, adds, unbinds -- and says what it could not", []() {
+        const CommandTable table = sampleTable();
+        Keymap map;
+        KeySeq f1, f2, f6, cx, cx2;
+        parseKeySeq( "F1", f1 );
+        parseKeySeq( "F2", f2 );
+        parseKeySeq( "F6", f6 );
+        parseKeySeq( "C-x", cx );
+        parseKeySeq( "C-x 2", cx2 );
+        map.bind( f1, "help.contextual" );
+        map.bind( f2, "query.cancel" );
+        map.bind( cx2, "window.split-rows" );
+
+        const Config c = parseConfig(
+            "[keys]\n"
+            "F1 = \"window.focus-next\"\n"      /* rebind */
+            "F6 = \"help.contextual\"\n"        /* add a key for a command */
+            "F2 = \"\"\n"                       /* unbind */
+            "F7 = \"no.such.command\"\n"        /* refused: no command */
+            "\"C-x\" = \"help.contextual\"\n" /* refused: prefix of C-x 2 */
+            "\"Hyper-q\" = \"help.contextual\"\n" /* refused: no such key */
+            "[colours]\n"
+            "accent = \"cyan\"\n",                 /* refused: no such table */
+            "lens.toml" );
+        UT_CHECK( c.problems.empty() );
+        const std::vector<std::string> problems = applyConfig( c, "lens.toml", table, map );
+
+        UT_CHECK_EQ( map.lookup( f1 ), std::string( "window.focus-next" ) );
+        UT_CHECK_EQ( map.lookup( f6 ), std::string( "help.contextual" ) );
+        UT_CHECK_EQ( map.lookup( f2 ), std::string() );
+        UT_CHECK_EQ( map.lookup( cx2 ), std::string( "window.split-rows" ) );
+        UT_CHECK( !map.isPrefix( f6 ) );
+
+        UT_CHECK_EQ( problems.size(), (std::size_t) 4 );
+        UT_CHECK( contains( problems[0], "lens.toml:5:" ) && contains( problems[0], "no.such.command" ) );
+        UT_CHECK( contains( problems[1], "lens.toml:6:" ) && contains( problems[1], "prefix" ) );
+        UT_CHECK( contains( problems[2], "lens.toml:7:" ) && contains( problems[2], "Hyper-q" ) );
+        UT_CHECK( contains( problems[3], "lens.toml:9:" ) && contains( problems[3], "[colours]" ) );
     } );
 
     return registry.run( "lens command table and help (G1 H)" ) == 0 ? 0 : 1;

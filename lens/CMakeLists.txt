@@ -98,6 +98,7 @@ add_library(lens-modreg STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/command.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/keymap.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/help.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/config.cpp"
 )
 target_include_directories(lens-modreg PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(NOT MSVC)
@@ -188,7 +189,8 @@ add_library(lens-shell OBJECT
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/module.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/panel-kit.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/key-script.cpp"
 )
 target_link_libraries(lens-shell PUBLIC lens-model lens-modreg lens-layout)
 if(NOT MSVC)
@@ -246,7 +248,10 @@ set_tests_properties(lens-shell PROPERTIES TIMEOUT 120)
 # the model with hand-built session events (test/inspect-test.cpp says why).
 # G9: the module conformance test over every module linked in, and a probe
 # module lens has never heard of, defined in the test itself.
-add_executable(lens-module-test "${CMAKE_CURRENT_SOURCE_DIR}/test/module-test.cpp")
+add_executable(lens-module-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/module-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/local-requests.cpp"
+)
 lens_use_shell(lens-module-test)
 if(NOT MSVC)
     target_compile_options(lens-module-test PRIVATE -Wall -Wextra)
@@ -852,6 +857,15 @@ if(BASH_PROGRAM)
         )
         set_tests_properties(lens-no-console PROPERTIES TIMEOUT 60)
     endif()
+
+    # G9.2: lens.toml through the real binary -- the parser and its rules are
+    # lens-modreg's; this is the wiring, and when the file is read at all.
+    add_test(
+        NAME lens-config
+        COMMAND "${BASH_PROGRAM}" "${CMAKE_CURRENT_SOURCE_DIR}/test/check-config.sh"
+                "$<TARGET_FILE:unify-lens>"
+    )
+    set_tests_properties(lens-config PROPERTIES TIMEOUT 60)
 
     # G1.3 on the screen: an equivalence between two runs, so a script
     # rather than a golden -- it stays true when the screen changes.

@@ -16,9 +16,10 @@ caveat, because it still governs the parts nobody has reached yet.
 
 **Gates G0, G1, G2, G4, G5, G6, G7 and G8 are CLOSED (G4 on 2026-12-02,
 G6 on 2026-12-04, G7 and G8 on 2026-12-05; see items 2, 3 and 6 below).
-G3 is done but for G3.7. G9 is under way: step 1 of 3 -- the module
-interface, the nine panels ported onto it, the conformance test -- is
-done; the config file and the test-runner module follow. Every engine item is done: E11, real demand
+G3 is done but for G3.7. G9 is under way: steps 1 and 2 of 3 -- the
+module interface with the nine panels ported onto it, the conformance
+test, lens.toml and a module's I/O path -- are done; the test-runner
+module follows. Every engine item is done: E11, real demand
 (item 4), E15 (item 5), and E8, honest cancel, last (2026-12-05).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)

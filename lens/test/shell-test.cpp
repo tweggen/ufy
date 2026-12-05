@@ -19,7 +19,7 @@
 
 #include <cctype>
 
-#include "../src/app/layouts.hpp"
+#include "../src/model/layouts.hpp"
 #include "../src/model/model.hpp"
 #include "../src/model/module.hpp"
 #include "../src/model/transcript.hpp"

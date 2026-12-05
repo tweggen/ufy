@@ -207,6 +207,32 @@ void HelpBook::addBuiltinTopics()
         "[[getting-started]].",
     } );
 
+    add( m_topics, "config", "Rebinding keys: lens.toml", {
+        "Every key lens binds -- its own, the panels', and any module's --",
+        "can be bound to something else in a file, lens.toml:",
+        "",
+        "  Linux, macOS   $XDG_CONFIG_HOME/unify/lens.toml",
+        "                 (~/.config/unify/lens.toml if that is not set)",
+        "  Windows        %APPDATA%\\unify\\lens.toml",
+        "",
+        "or the file named with --config FILE. --no-config reads none.",
+        "",
+        "  # a comment",
+        "  [keys]",
+        "  \"C-c t\" = \"window.split-rows\"",
+        "  F6 = \"view.catalogue\"",
+        "  \"F2\" = \"\"",
+        "",
+        "A key is spelled as help and the hint line print it; the value is",
+        "a command's name, as M-x lists them. A binding replaces what the",
+        "key ran before, and adds a key for the command rather than taking",
+        "its old one away. An empty value unbinds the key.",
+        "",
+        "A mistake costs its own line and nothing else: lens starts, and",
+        "the status line names the file and the line. The generated page",
+        "[[keys]] shows the bindings in effect.",
+    } );
+
     add( m_topics, "remote", "A remote engine", {
         "lens can use an engine in another process, even on another",
         "machine: unify-lensd serves one, and lens connects to it.",
@@ -333,6 +359,7 @@ void HelpBook::addGeneratedTopics( const CommandTable& commands,
     while( std::getline( in, line ) ) {
         topic.lines.push_back( line );
     }
+    topic.lines.push_back( "Any key can be rebound: see [[config]]." );
     topic.lines.push_back( "See [[tiling]] and [[getting-started]]." );
 
     m_topics.push_back( topic );

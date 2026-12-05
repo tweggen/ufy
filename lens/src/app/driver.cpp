@@ -4,7 +4,7 @@
 
 #include "driver.hpp"
 
-#include "layouts.hpp"
+#include "../model/layouts.hpp"
 
 #include "../model/cell-grid.hpp"
 #include "../modreg/keymap.hpp"

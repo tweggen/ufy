@@ -211,6 +211,28 @@ unify-lens [options]
 Below **80×24** lens exits with a message rather than rendering something
 illegible.
 
+### Rebinding keys: `lens.toml`
+
+Any key — lens's own, a panel's, a module's — can be rebound in
+`$XDG_CONFIG_HOME/unify/lens.toml` (`~/.config/unify/lens.toml` when that is
+not set; `%APPDATA%\unify\lens.toml` on Windows), or in the file named with
+`--config FILE`:
+
+```toml
+# a comment
+[keys]
+"C-c t" = "window.split-rows"   # this key now runs that command
+F6 = "view.catalogue"
+"F2" = ""                       # and F2 does nothing
+```
+
+Keys are spelled as help and the hint line print them; values are command
+names, as `M-x` lists them. A binding replaces what the key ran before. A
+mistake costs only its own line: lens starts, and the status line names the
+file and the line. Under `--script` no file is read unless `--config` names
+one, so a golden screen never depends on yours; `--no-config` reads none.
+`F1` → `keys` → `config` has the same in lens.
+
 ### The engine in another process
 
 `unify-lensd` serves one engine on a socket, and `unify-lens --connect`
@@ -462,7 +484,11 @@ file:
    `add_subdirectory(src/modules/<name>)`.
 
 Its state lives in the Model, not the module (`makeState()`,
-`Model::moduleState()`), so `view` stays a function of the model.
+`Model::moduleState()`), so `view` stays a function of the model. It performs
+no I/O itself: it returns a `file.read` or `file.list` request with its id in
+`CommandRequest::module`, the app performs it, and the answer comes back to
+`Module::onLocalAnswer()` — the same interactively and under `--script`. Its
+commands can be rebound in `lens.toml` like any other.
 `lens-module` holds every linked module to the conformance test, and the
 layering gate holds `src/modules/` to `model/`'s rules — no engine header,
 no Boost, no FTXUI, and no header for I/O or waiting.
