@@ -227,17 +227,19 @@ struct RangeTermInput {
 struct MapPairInput {
     MapPairInput() {}
     MapPairInput( const MapPairInput& other ) : pairKey( other.pairKey ), pairValue( other.pairValue ) {}
+    MapPairInput& operator = ( const MapPairInput& ) = default;
     MapPairInput( const AtomInput& ai ) : pairKey( ai ) {}
     AtomInput pairKey;
     AnyTermInput pairValue;
 };
 
 
-class IfStatementInput;
-class SingleGoalInput;
-class AnyStatementInput;
-class ForeachStatementInput;
-class ForStatementInput;
+/* struct, as they are defined: clang warns on the mismatch (G8, macOS). */
+struct IfStatementInput;
+struct SingleGoalInput;
+struct AnyStatementInput;
+struct ForeachStatementInput;
+struct ForStatementInput;
 
 typedef boost::variant<
 #if USE_NIL
@@ -258,6 +260,7 @@ struct AnyStatementInput {
 #endif
     {};
     AnyStatementInput( const AnyStatementInput& other ) : statement( other.statement ) {}
+    AnyStatementInput& operator = ( const AnyStatementInput& ) = default;
     AnyStatementInput( const IfStatementInput& isi ) : statement( isi ) {}
     AnyStatementInput( const ForeachStatementInput& fsi ) : statement( fsi ) {}
     AnyStatementInput( const ForStatementInput& fsi ) : statement( fsi ) {}
