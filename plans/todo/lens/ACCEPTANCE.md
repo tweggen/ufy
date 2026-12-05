@@ -16,12 +16,13 @@ by gates whose criteria are executable.
 > | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
-> | **G8** Platform | **PARTIAL** | step 1 (CI on Linux, macOS and Windows; lens under the sanitizers): G8.1, G8.5 |
+> | **G8** Platform | **CLOSED** 2026-12-05 | both steps: CI on Linux, macOS and Windows with lens under the sanitizers; the Git Bash refusal, VT on, the screen read back on a pty and on ConPTY, monochrome checked on every golden frame; G8.1–G8.5 and H |
 > | **G9** Extension | not started | |
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
-> 114/114 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 115/115 on `build/lens`; CI builds and tests on Linux, macOS and
+> Windows/MSVC, with lens under the sanitizers on Linux and macOS.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -1554,6 +1555,59 @@ Three harnesses, all in the repo's established golden style
 > `sed` does not know, so `*this` read as a raw pointer. The first
 > `lens-sanitize-linux` run was cancelled mid-compile by an unbounded
 > `make -j`; the sanitizer and macOS builds now name their `-j`.
+
+> **Progress note (2026-12-05). G8 IS CLOSED -- step 2, the console.**
+>
+> - **G8.2.** lens switches on virtual terminal processing itself, rather
+>   than leaving it to FTXUI -- which switches it on too, but ignores a
+>   refusal and then draws escape sequences as text; a console that
+>   refuses (before Windows 10 1809) is told so in one line. The claim
+>   "goldens identical to Linux at the same geometry" is now a claim about
+>   the SCREEN, not the model: the real binary runs on a pty (POSIX,
+>   `lens-pty-interaction`) and on a pseudo console (Windows, `lens-conpty`
+>   -- ConPTY, which Windows Terminal hosts every shell through), what it
+>   writes is folded through a small VT emulator (`test/vt-screen.hpp`),
+>   and the screen must be the `browse` golden at 80x24 and at 120x40,
+>   character for character, on Linux, macOS and Windows.
+>   *Found on the way, by reading FTXUI:* a Windows console in processed-
+>   input mode turns Ctrl-C into a CTRL_C_EVENT, so the second key of
+>   `C-x C-c` would have killed lens rather than quit it -- the bug the
+>   POSIX side fixed long ago with `ForceHandleCtrlC(false)`, which a
+>   console never consults. lens switches processed input off;
+>   `lens-conpty` types `C-x C-c` and requires exit code 0. And a Windows
+>   console with VT processing now gets truecolour: neither conhost nor
+>   Windows Terminal sets TERM or COLORTERM, so the POSIX tier test put
+>   every Windows user in monochrome.
+> - **G8.3.** The test is `GetConsoleMode` on both standard handles, as
+>   HANDOFF had flagged: `_isatty` answers "is this a character device?",
+>   says yes for NUL, and let `unify-lens < /dev/null` from Git Bash past
+>   it. One pinned line, the same on every platform
+>   (`test/golden/no-console.expected`); `lens-no-console` runs lens with
+>   standard input from the null device and from a pipe and requires
+>   that line byte for byte, exit status 2, and nothing on stdout. On the
+>   Windows job that runs under Git Bash's own bash -- mintty's situation
+>   exactly.
+> - **G8.4.** The monochrome rule is the model's now (`monochrome()` and
+>   `colourAlone()` in `cell-grid.hpp`, unit-tested), and the terminal
+>   uses it -- before, a Selection-coloured cell came out plain in
+>   monochrome. "Colour-independent by construction" covered the
+>   characters; `--check-monochrome` covers the attributes: under
+>   `--script` it fails the run if any frame has a glyph whose meaning
+>   only its hue carries (Accent, Warning or Error with no bold, reverse
+>   or underline). Every golden screen runs with it, every frame on the
+>   way, not just the last. Its first run found the load dialog's list of
+>   what would be lost; that, and the Image panel's failed outcome, are
+>   now bold. `--color=auto|truecolor|256|mono`, `--no-color` and
+>   `NO_COLOR` choose the tier.
+> - **H.** The `platform` topic: Windows Terminal as the supported path,
+>   the Git Bash limitation and its three ways round, the colour tiers and
+>   their flags, the size floor. Linked from `getting-started`.
+>
+> Also: clang's warnings, which only the macOS build showed -- 83
+> `-Wmismatched-tags` (forward declarations as `class` of things defined as
+> `struct`), two deprecated implicit copy assignments, an unused field and
+> an unused function -- are fixed. One remains, inside Boost.Spirit
+> (`char_traits<const char>`), and is Boost's.
 
 ## G9 — Extension
 
