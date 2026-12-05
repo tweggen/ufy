@@ -75,6 +75,13 @@ server. The transport is TCP with length-prefixed frames
 (`vault-unify-wire.hpp`); [ACCEPTANCE.md](ACCEPTANCE.md)'s G7 note says how
 ids, ordering and reconnection are handled.
 
+*(2026-12-05, step 2.)* `unify-lensd` is `lens/src/daemon/main.cpp`, which
+is just that: a `LocalSession`, a `SessionServer`, and the command line.
+`unify-lens --connect HOST:PORT` reaches it through `app/session-bridge`,
+the one place that knows which session it holds. A lens that quits lets go
+of the connection without closing the session, so the daemon's world
+outlives its front ends.
+
 ### 2.3 `BeamSession` — the reason for the discipline
 
 Not built here. Its constraints are what shaped the interface:

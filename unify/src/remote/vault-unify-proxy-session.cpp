@@ -93,7 +93,13 @@ struct ProxySession::Impl {
     std::deque<Outgoing> unacked;    //!< requests written, not acknowledged
     std::set<std::uint64_t> askedSyncs;   //!< sync tokens written, not answered
     std::uint64_t nextCseq = 1;
+    /**
+     * Request ids and query ids are counted apart, as LocalSession counts
+     * them: a query's id is shown to the user ("query 1" in the Trace
+     * panel), and a remote session's first query is query 1 as well.
+     */
     std::uint64_t nextId = 1;
+    std::uint64_t nextQueryId = 1;
 
     // -- delivery, under m ----------------------------------------------------
     us::EventSink* sink = nullptr;
@@ -424,7 +430,7 @@ struct ProxySession::Impl {
     {
         std::lock_guard<std::mutex> g( m );
         Request r;
-        r.id = nextId++;
+        r.id = std::holds_alternative<Solve>( body ) ? nextQueryId++ : nextId++;
         if ( closed ) {
             return r.id;
         }
@@ -456,6 +462,7 @@ int ProxySession::connect( const Options& options )
     Impl& p = *m_impl;
     p.opt = options;
     p.nextId = options.firstId == 0 ? 1 : options.firstId;
+    p.nextQueryId = p.nextId;
     std::string problem;
     if ( !p.open( problem ) ) {
         std::lock_guard<std::mutex> g( p.m );

@@ -755,6 +755,43 @@ int main()
         UT_CHECK_EQ( listings[ 0 ].second.req, theirs );
     } );
 
+    registry.add( "a front end that follows another has ids of its own, not the last one's", []() {
+        Rig rig;
+        rig.defineNat( 10 );
+        // Queries are counted apart from requests, as LocalSession counts
+        // them: the first query is the first id, after any requests.
+        const us::RequestId listing = rig.proxy->listing( us::ListingFilter() );
+        us::QueryOptions some;
+        some.initialDemand = 2;
+        some.retain = true;
+        const us::QueryId first = rig.proxy->solve( "nat( $n );", some );
+        UT_CHECK_EQ( listing, us::RequestId( 5001 ) );   // after defineNat's define
+        UT_CHECK_EQ( first, us::QueryId( 5000 ) );
+        rig.settle();
+
+        // The first goes without closing, leaving its query on the core --
+        // as `unify-lens --connect` does when it quits -- and another
+        // comes, counting from the same start.
+        rig.proxy.reset();
+        UT_CHECK( eventually( [ & ]() { return rig.connect() == 0; } ) );
+        Rec rec;
+        rig.proxy->subscribe( rec, 0 );
+        us::QueryOptions all;
+        all.initialDemand = 100;
+        const us::QueryId second = rig.proxy->solve( "nat( $n );", all );
+        UT_CHECK_EQ( second, first );
+        rig.settle();
+        UT_CHECK_EQ( solutionsFor( rec, second ), std::size_t( 10 ) );
+
+        // The first front end's query, asked for more on the core: its
+        // answers are not put down to the second's query of the same number.
+        rig.local->demand( 1, us::Stream::Solutions, 5 );
+        rig.local->waitUntilQuiet();
+        rig.settle();
+        UT_CHECK_EQ( solutionsFor( rec, second ), std::size_t( 10 ) );
+        UT_CHECK_EQ( solutionsFor( rec, 1 | ur::kServerIdBit ), std::size_t( 5 ) );
+    } );
+
     registry.add( "a request sent again on a new connection is acknowledged, not done twice", []() {
         Rig rig;
         rig.proxy.reset();   // one client at a time: this test is the client

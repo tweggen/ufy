@@ -25,6 +25,7 @@
 #  include "../term/iterminal.hpp"
 #endif
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -77,6 +78,16 @@ struct Options {
      * which is exactly the coupling the golden corpus exists to avoid.
      */
     bool session = false;
+    bool noSession = false;
+
+    /**
+     * `--connect HOST:PORT`: the engine is the one `unify-lensd` serves
+     * there, not one of lens's own (gate G7). Everything else is the same;
+     * paths -- an IMAGE, a journal, `image.save` -- are the daemon's.
+     */
+    bool          connect = false;
+    std::string   connectHost;
+    std::uint16_t connectPort = 0;
 
     /**
      * The image named on the command line: loaded at start, and where the
@@ -130,6 +141,8 @@ void printUsage( std::FILE* out )
         "  --script FILE         replay a key script, dump the screen, exit\n"
         "  --spec FILE.ufy       run interaction cases written in Unify, exit\n"
         "  --session             start a Unify engine (default interactively)\n"
+        "  --connect HOST:PORT   use the engine unify-lensd serves there\n"
+        "                        instead; paths are then the daemon's\n"
         "  --welcome             open help at startup (default interactively)\n"
         "  --no-welcome          start without the help panel\n"
         "  --trace=model         after each step print where the selection\n"
@@ -173,6 +186,38 @@ bool parseGeometry( const std::string& text, int& out_w, int& out_h )
     out_w = std::atoi( text.substr( 0, x ).c_str() );
     out_h = std::atoi( text.substr( x + 1 ).c_str() );
     return out_w > 0 && out_h > 0;
+}
+
+
+/**
+ * `host:port`, or `[v6-address]:port`. The port is 1 to 65535: 0 would mean
+ * "any", which is a thing to listen on, not to connect to.
+ */
+bool parseHostPort( const std::string& text, std::string& out_host,
+                    std::uint16_t& out_port )
+{
+    std::string host;
+    std::string port;
+    if( !text.empty() && text[0] == '[' ) {
+        const std::string::size_type close = text.find( "]:" );
+        if( close == std::string::npos ) { return false; }
+        host = text.substr( 1, close - 1 );
+        port = text.substr( close + 2 );
+    } else {
+        const std::string::size_type colon = text.rfind( ':' );
+        if( colon == std::string::npos ) { return false; }
+        host = text.substr( 0, colon );
+        port = text.substr( colon + 1 );
+    }
+    if( host.empty() || port.empty() || port.size() > 5
+        || port.find_first_not_of( "0123456789" ) != std::string::npos ) {
+        return false;
+    }
+    const long n = std::atol( port.c_str() );
+    if( n < 1 || n > 65535 ) { return false; }
+    out_host = host;
+    out_port = static_cast<std::uint16_t>( n );
+    return true;
 }
 
 
@@ -246,6 +291,16 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             out.session = true;
         } else if( name == "--no-session" ) {
             out.session = false;
+            out.noSession = true;
+        } else if( name == "--connect" ) {
+            const char* v = nullptr;
+            if( !takeValue( v ) ) { out_error = "--connect needs HOST:PORT"; return false; }
+            if( !parseHostPort( v, out.connectHost, out.connectPort ) ) {
+                out_error = "--connect needs HOST:PORT, not '" + std::string( v ) + "'";
+                return false;
+            }
+            out.connect = true;
+            out.session = true;
         } else if( name == "--journal" ) {
             out.journal = true;
             out.journalNamed = true;
@@ -258,6 +313,10 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             out_error = "unknown option '" + arg + "'";
             return false;
         }
+    }
+    if( out.connect && out.noSession ) {
+        out_error = "--connect and --no-session contradict each other";
+        return false;
     }
     return true;
 }
@@ -466,6 +525,15 @@ std::string traceLine( const Model& model, const std::string& what )
 }
 
 
+/** Lens's own engine, or the daemon's. */
+std::string startSession( SessionBridge& bridge, const Options& options )
+{
+    return options.connect
+        ? bridge.connect( options.connectHost, options.connectPort )
+        : bridge.start();
+}
+
+
 int runScript( const Options& options )
 {
     /*
@@ -492,7 +560,7 @@ int runScript( const Options& options )
 
     SessionBridge bridge;
     if( options.session ) {
-        const std::string error = bridge.start();
+        const std::string error = startSession( bridge, options );
         if( !error.empty() ) {
             std::fprintf( stderr, "unify-lens: %s\n", error.c_str() );
             return 2;
@@ -505,8 +573,9 @@ int runScript( const Options& options )
      * about it, before the next step. A golden screen has to be a function
      * of the script rather than of how fast this machine is.
      */
+    bool lost = false;
     const auto settle = [ & ]() {
-        if( !options.session ) {
+        if( !options.session || lost ) {
             return;
         }
         /*
@@ -516,7 +585,15 @@ int runScript( const Options& options )
          * answers to THOSE have landed too.
          */
         for( int round = 0; round < 64; ++round ) {
-            bridge.settle();
+            if( !bridge.settle() ) {
+                /* A daemon that went away: the screen would be a function
+                 * of when, so the run says so and fails. */
+                std::fprintf( stderr, "unify-lens: the engine at %s:%u stopped answering\n",
+                              options.connectHost.c_str(),
+                              (unsigned) options.connectPort );
+                lost = true;
+                return;
+            }
             const std::vector<us::Event> events = bridge.drain();
             for( std::size_t i = 0; i < events.size(); ++i ) {
                 model.foldSession( events[i] );
@@ -613,12 +690,12 @@ int runScript( const Options& options )
     }
 
     if( !options.trace.empty() ) {
-        return 0;   /* you asked for the film, not the frame */
+        return lost ? 1 : 0;   /* you asked for the film, not the frame */
     }
 
     const CellGrid grid = view( model );
     std::fputs( grid.toText().c_str(), stdout );
-    return 0;
+    return lost ? 1 : 0;
 }
 
 
@@ -668,7 +745,7 @@ int runInteractive( const Options& options )
 
     SessionBridge bridge;
     if( options.session ) {
-        const std::string sessionError = bridge.start();
+        const std::string sessionError = startSession( bridge, options );
         if( !sessionError.empty() ) {
             std::fprintf( stderr, "unify-lens: %s\n", sessionError.c_str() );
             return 2;

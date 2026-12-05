@@ -183,8 +183,9 @@ us::Event at( us::Gen generation, us::EventBody body )
 } // namespace
 
 
-int main()
+int main( int argc, char** argv )
 {
+    lens_test::chooseSubject( argc, argv );
     Registry registry;
 
     // -- the commands --------------------------------------------------------

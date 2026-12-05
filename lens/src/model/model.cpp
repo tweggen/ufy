@@ -1917,8 +1917,8 @@ std::string Model::sessionStatus() const
     /*
      * G2.7: say "buffered" for a core without real demand, rather than
      * implying flow control that does not exist. The core reports this
-     * itself through describe(); LocalSession has said `demand` since
-     * engine item E11 landed, and nobody edited this line for it.
+     * itself through describe(); this engine's core has said `demand`
+     * since engine item E11 landed, and nobody edited this line for it.
      */
     os << " \xc2\xb7 " << ( m_caps.realDemand ? "demand" : "buffered" );
     if( !m_caps.realCancel ) {

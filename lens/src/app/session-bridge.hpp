@@ -20,10 +20,11 @@
 
 #include "../model/model.hpp"
 
-#include "vault-unify-local-session.hpp"
 #include "vault-unify-session.hpp"
 
+#include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,6 +39,17 @@ public:
 
     /** Start the engine and subscribe. Returns an error string, or empty. */
     std::string start();
+
+    /**
+     * Or: use the engine `unify-lensd` serves at `host`:`port` (gate G7).
+     * Everything past this is the same -- the bridge sees a `Session` either
+     * way, and nothing above it knows which. Returns an error, or empty.
+     */
+    std::string connect( const std::string& host, std::uint16_t port,
+                         const std::string& token = std::string() );
+
+    /** Whether the engine is another process's (set by connect()). */
+    bool remote() const { return m_remote; }
 
     /** What the core says it can do, for the model to tell the truth with. */
     const us::Capabilities& capabilities() const { return m_caps; }
@@ -70,13 +82,19 @@ public:
      * script rather than of how fast the machine is. The interactive loop
      * never calls it -- a UI that waited for the engine would be the design
      * ARCHITECTURE.md section 3.1 rejects.
+     *
+     * False if the answer never came: a daemon that went away (G7.3).
      */
-    void settle();
+    bool settle();
 
 private:
     class Sink;
 
-    std::unique_ptr<vault::unify::session::LocalSession> m_session;
+    void subscribe();
+
+    std::shared_ptr<us::Session> m_session;
+    std::function<bool()> m_quiet;   //!< the engine's sync point, local or remote
+    bool m_remote = false;
     std::unique_ptr<Sink> m_sink;
     us::Capabilities m_caps;
 

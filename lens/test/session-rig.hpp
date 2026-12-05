@@ -9,6 +9,12 @@
  * engine settle, fold what came back. Shared by the suites that hold the
  * pair (session-test.cpp, image-test.cpp); each asserts on the model,
  * never on a rendered grid -- rule 6 of the method.
+ *
+ * Each suite runs twice. Given `--remote` (chooseSubject()), the engine is
+ * across a socket: a SessionServer in front of it, in this process, and the
+ * bridge connected to it as `unify-lens --connect` connects to unify-lensd.
+ * The same assertions holding both ways is gate G7.8 -- "the screens are
+ * identical" asserted on the model, not only on a grid.
  */
 
 #include "../../unify/test/session/test-harness.hpp"
@@ -17,7 +23,13 @@
 #include "../src/app/session-bridge.hpp"
 #include "../src/model/model.hpp"
 
+#include "vault-unify-local-session.hpp"
+#include "vault-unify-remote.hpp"
+#include "vault-unify.hpp"
+
+#include <cstring>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -26,6 +38,28 @@ namespace lens_test {
 
 using namespace unify_test;
 using namespace lens;
+
+/** Whether this run's engine is across a socket. Set once, by main(). */
+inline bool& remoteSubject()
+{
+    static bool remote = false;
+    return remote;
+}
+
+/**
+ * `--remote` in argv makes every Rig of this run connect to its engine over
+ * loopback. Prints which, so a log says which subject failed.
+ */
+inline void chooseSubject( int argc, char** argv )
+{
+    for ( int i = 1; i < argc; ++i ) {
+        if ( std::strcmp( argv[ i ], "--remote" ) == 0 ) {
+            remoteSubject() = true;
+        }
+    }
+    std::cout << "subject: " << ( remoteSubject() ? "remote (over loopback)" : "local" )
+              << "\n";
+}
 
 /** A model wired to a live engine, the way the composition root wires it. */
 class Rig {
@@ -38,9 +72,34 @@ public:
         applyStockLayout( m_model, layout );
         m_model.rebuildHelp();
 
-        const std::string error = m_bridge.start();
+        std::string error;
+        if ( remoteSubject() ) {
+            /* What unify-lensd is, in this process. */
+            vault::unify::setDebugTraceEnabled( false );
+            m_local = std::make_shared<vault::unify::session::LocalSession>();
+            if ( m_local->start() != 0 ) {
+                UT_FAIL( "cannot start the engine behind the server" );
+            }
+            vault::unify::remote::SessionServer::Options serve;
+            const auto local = m_local;
+            serve.quiet = [ local ]() { local->waitUntilQuiet(); };
+            m_server = std::make_unique<vault::unify::remote::SessionServer>( m_local, serve );
+            if ( m_server->start() != 0 ) {
+                UT_FAIL( "cannot serve the engine: " << m_server->lastError() );
+            }
+            error = m_bridge.connect( "127.0.0.1", m_server->port() );
+        } else {
+            error = m_bridge.start();
+        }
         if ( !error.empty() ) {
             UT_FAIL( "cannot start the engine: " << error );
+        }
+        /* The subject is what it says: a run that meant to cross a socket
+         * and did not would pass for the remote half of G7.8. */
+        if ( m_bridge.capabilities().location
+             != ( remoteSubject() ? "remote:127.0.0.1" : "local" ) ) {
+            UT_FAIL( "the engine is " << m_bridge.capabilities().location
+                     << ", not what this run is for" );
         }
         m_model.setCapabilities( m_bridge.capabilities() );
         settle();
@@ -107,7 +166,9 @@ public:
     void settle()
     {
         for ( int round = 0; round < 64; ++round ) {
-            m_bridge.settle();
+            if ( !m_bridge.settle() ) {
+                UT_FAIL( "the engine's sync point never came back" );
+            }
             const std::vector<us::Event> events = m_bridge.drain();
             for ( const us::Event& event : events ) {
                 m_model.foldSession( event );
@@ -138,6 +199,18 @@ public:
     }
 
     SessionBridge& bridge() { return m_bridge; }
+
+    /**
+     * The engine itself, whichever side of a socket it is on -- for a test
+     * hook only a LocalSession has (stoppedJobs).
+     */
+    vault::unify::session::LocalSession& core()
+    {
+        if ( m_local ) {
+            return *m_local;
+        }
+        return dynamic_cast<vault::unify::session::LocalSession&>( m_bridge.session() );
+    }
 
     /** C-x o until a `kind` panel has focus (Tab completes in Source). */
     void focus( PanelKind kind )
@@ -183,6 +256,11 @@ public:
     }
 
 private:
+    /* Declared first, so they go last: the bridge lets go of the server
+     * before the server lets go of the engine. */
+    std::shared_ptr<vault::unify::session::LocalSession> m_local;
+    std::unique_ptr<vault::unify::remote::SessionServer> m_server;
+
     Model m_model;
     SessionBridge m_bridge;
     std::vector<CommandRequest> m_issued;

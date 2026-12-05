@@ -290,13 +290,19 @@ add_executable(lens-session-test
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
 target_link_libraries(lens-session-test PRIVATE lens-model lens-modreg lens-layout
-                                              vault-unify-core)
+                                              vault-unify-core vault-unify-remote)
 target_include_directories(lens-session-test PRIVATE "${LENS_UNIFY_DIR}/src")
 if(NOT MSVC)
     target_compile_options(lens-session-test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME lens-session COMMAND lens-session-test)
 set_tests_properties(lens-session PROPERTIES TIMEOUT 300)
+# G7.8: the same suite with the engine across a socket -- a SessionServer in
+# front of it and the bridge connected as `unify-lens --connect` connects.
+# The model-level half of "no panel behaves differently when remote": every
+# assertion here, on the model and never on a grid, holds both ways.
+add_test(NAME lens-session-remote COMMAND lens-session-test --remote)
+set_tests_properties(lens-session-remote PROPERTIES TIMEOUT 300)
 
 # Gate G4 from lens's side: save, load and insert through the commands, the
 # startup goal in the transcript, and the confirmation before a load over
@@ -311,13 +317,15 @@ add_executable(lens-debug-test
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
 target_link_libraries(lens-debug-test PRIVATE lens-model lens-modreg lens-layout
-                                            vault-unify-core)
+                                            vault-unify-core vault-unify-remote)
 target_include_directories(lens-debug-test PRIVATE "${LENS_UNIFY_DIR}/src")
 if(NOT MSVC)
     target_compile_options(lens-debug-test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME lens-debug COMMAND lens-debug-test)
 set_tests_properties(lens-debug PROPERTIES TIMEOUT 300)
+add_test(NAME lens-debug-remote COMMAND lens-debug-test --remote)
+set_tests_properties(lens-debug-remote PROPERTIES TIMEOUT 300)
 
 add_executable(lens-image-test
     "${CMAKE_CURRENT_SOURCE_DIR}/test/image-test.cpp"
@@ -327,13 +335,15 @@ add_executable(lens-image-test
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
 target_link_libraries(lens-image-test PRIVATE lens-model lens-modreg lens-layout
-                                            vault-unify-core)
+                                            vault-unify-core vault-unify-remote)
 target_include_directories(lens-image-test PRIVATE "${LENS_UNIFY_DIR}/src")
 if(NOT MSVC)
     target_compile_options(lens-image-test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME lens-image COMMAND lens-image-test)
 set_tests_properties(lens-image PROPERTIES TIMEOUT 300)
+add_test(NAME lens-image-remote COMMAND lens-image-test --remote)
+set_tests_properties(lens-image-remote PROPERTIES TIMEOUT 300)
 
 add_executable(lens-grid-test "${CMAKE_CURRENT_SOURCE_DIR}/test/grid-test.cpp")
 target_link_libraries(lens-grid-test PRIVATE lens-model)
@@ -401,7 +411,7 @@ add_executable(unify-lens
     "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
 )
 target_link_libraries(unify-lens PRIVATE lens-model lens-modreg lens-layout
-                                       vault-unify-core)
+                                       vault-unify-core vault-unify-remote)
 target_include_directories(unify-lens PRIVATE "${LENS_UNIFY_DIR}/src")
 if(LENS_BUILD_TERM)
     target_link_libraries(unify-lens PRIVATE lens-term)
@@ -409,6 +419,21 @@ if(LENS_BUILD_TERM)
 endif()
 if(NOT MSVC)
     target_compile_options(unify-lens PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
+# unify-lensd -- an engine on a socket, for `unify-lens --connect` (G7).
+#
+# A LocalSession with a SessionServer in front, and nothing of lens's: no
+# model, no terminal. Built here because it ships with lens; it would build
+# the same in the engine's tree.
+# ---------------------------------------------------------------------------
+
+add_executable(unify-lensd "${CMAKE_CURRENT_SOURCE_DIR}/src/daemon/main.cpp")
+target_link_libraries(unify-lensd PRIVATE vault-unify-core vault-unify-remote)
+target_include_directories(unify-lensd PRIVATE "${LENS_UNIFY_DIR}/src")
+if(NOT MSVC)
+    target_compile_options(unify-lensd PRIVATE -Wall -Wextra)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -617,6 +642,76 @@ if(BASH_PROGRAM)
             TIMEOUT 120
         )
     endforeach()
+
+    # G7.2: every session screen again, with the engine in unify-lensd and
+    # lens given --connect -- against the SAME golden. That the screen is
+    # identical is the assertion: no panel behaves differently when remote.
+    # The one exception is the one G7.5 asks for: the Image panel says
+    # whose filesystem its paths are on, so image-startup has a golden of
+    # its own, and lens-remote-image-label holds the two to differing in
+    # that line and nothing else.
+    foreach(LENS_SCREEN ${LENS_SESSION_SCREENS})
+        string(REPLACE "|" ";" PARTS "${LENS_SCREEN}")
+        list(GET PARTS 0 SCREEN_NAME)
+        list(GET PARTS 1 SCREEN_GEOMETRY)
+        list(GET PARTS 2 SCREEN_LAYOUT)
+        list(GET PARTS 3 SCREEN_SCRIPT)
+
+        set(SCREEN_GOLDEN "${LENS_GOLDEN_DIR}/${SCREEN_NAME}.expected")
+        if(SCREEN_NAME STREQUAL "image-startup")
+            set(SCREEN_GOLDEN "${LENS_GOLDEN_DIR}/${SCREEN_NAME}-remote.expected")
+        endif()
+        add_test(
+            NAME "lens-screen-remote-${SCREEN_NAME}"
+            COMMAND "${BASH_PROGRAM}" "${LENS_SCREEN_RUNNER}"
+                    "$<TARGET_FILE:unify-lens>"
+                    "${SCREEN_GEOMETRY}"
+                    "${SCREEN_LAYOUT}"
+                    "${LENS_SCREEN_DIR}/${SCREEN_SCRIPT}.keys"
+                    "${SCREEN_GOLDEN}"
+                    "remote"
+                    "$<TARGET_FILE:unify-lensd>"
+        )
+        set_tests_properties("lens-screen-remote-${SCREEN_NAME}" PROPERTIES
+            SKIP_RETURN_CODE 77
+            TIMEOUT 120
+        )
+    endforeach()
+
+    # G7.5: the remote Image panel differs from the local one by the line
+    # naming the daemon's filesystem, and by nothing else.
+    add_test(
+        NAME lens-remote-image-label
+        COMMAND "${BASH_PROGRAM}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test/check-remote-label.sh"
+                "${LENS_GOLDEN_DIR}/image-startup.expected"
+                "${LENS_GOLDEN_DIR}/image-startup-remote.expected"
+    )
+    set_tests_properties(lens-remote-image-label PROPERTIES TIMEOUT 60)
+
+    # G7: what unify-lensd and unify-lens --connect refuse, and that they
+    # say why.
+    add_test(
+        NAME lens-connect-cli
+        COMMAND "${BASH_PROGRAM}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test/check-connect-cli.sh"
+                "$<TARGET_FILE:unify-lens>"
+                "$<TARGET_FILE:unify-lensd>"
+                "${LENS_SCREEN_DIR}/empty.keys"
+    )
+    set_tests_properties(lens-connect-cli PROPERTIES TIMEOUT 120)
+
+    # G7.5: the image it saved is on the daemon's side; and G7.2: the world
+    # outlives the front end, for the next one to find.
+    add_test(
+        NAME lens-remote-daemon
+        COMMAND "${BASH_PROGRAM}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test/check-remote-daemon.sh"
+                "$<TARGET_FILE:unify-lens>"
+                "$<TARGET_FILE:unify-lensd>"
+                "${LENS_SCREEN_DIR}/image-startup.keys"
+    )
+    set_tests_properties(lens-remote-daemon PROPERTIES TIMEOUT 120)
 
     # G2.9: the transcript written to disk by the shipped binary with a real
     # engine. Not a golden screen, because the file is not on the screen.

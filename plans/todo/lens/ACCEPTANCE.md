@@ -15,12 +15,12 @@ by gates whose criteria are executable.
 > | **G4** Image | **CLOSED** 2026-12-02 | E6, the change log with `save`, E9, `load` (E13), `insert` (E12), lens's side, the journal and compaction; G4.1–G4.15 and H |
 > | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
-> | **G7** Remote | **IN PROGRESS** | step 1 of 3: the wire format, `ProxySession` and `SessionServer`; G7.1 passes |
+> | **G7** Remote | **IN PROGRESS** | steps 1 and 2 of 3: the wire, `ProxySession`, `SessionServer`, `unify-lensd` and `unify-lens --connect`; G7.1, G7.2, G7.5, G7.6, G7.8 pass |
 > | **G8–G9** | not started | |
 >
 > Engine items **E1, E2, E3, E4, E5, E6, E7, E9, E10, E11, E12, E13, E14,
 > E15, E16** are done; **E8** is not. `ctest` is 43/43 on `build/unify` and
-> 97/97 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
+> 113/113 on `build/lens`; CI additionally builds and tests on Windows/MSVC.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -1135,13 +1135,13 @@ Three harnesses, all in the repo's established golden style
 | # | Criterion |
 | --- | --- |
 | G7.1 **[done]** | The **unmodified** contract suite passes against `ProxySession` over loopback. *(2026-12-04, step 1: all 26 cases, the three transport-shaped ones included, which the in-process subject has to skip -- a connection dropped for real, a request the server refuses, a slow settle. See the note below.)* |
-| G7.2 | Two-process demo: `unify-lensd` on one port, `unify-lens --connect`; the G2, G3 and G4 golden screens reproduce identically over the socket. That the *screens* are identical is the assertion — it means no panel behaves differently when remote. |
+| G7.2 **[done]** | Two-process demo: `unify-lensd` on one port, `unify-lens --connect`; the G2, G3 and G4 golden screens reproduce identically over the socket. That the *screens* are identical is the assertion — it means no panel behaves differently when remote. *(2026-12-05, step 2: every screen recorded with an engine -- the G2 transcripts, the G3/G5 Inspector, the G4 image and load confirmation, the G6 debugger -- run again with the engine in `unify-lensd`, against the same golden. The status line's `local` is the one word allowed to differ, and must say `remote:127.0.0.1`. See the note below.)* |
 | G7.3 | Killing the daemon mid-query marks the session degraded in the status line; lens stays alive and interactive. |
 | G7.4 | Restarting the daemon and resubscribing either resumes at `seq` or reports expiry, and the world view is consistent either way. |
-| G7.5 | Image paths resolve on the daemon's filesystem, and the image panel labels them `remote:<host>` ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §6). |
-| G7.6 | No behavioural difference between local and remote appears anywhere in `model/` or `panels/` — asserted by those directories containing no reference to the session implementation. |
+| G7.5 **[done]** | Image paths resolve on the daemon's filesystem, and the image panel labels them `remote:<host>` ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §6). *(2026-12-05: `lens-remote-daemon` saves an image by a relative path with the daemon and lens in different directories -- it lands beside the daemon only; `lens-remote-image-label` holds the remote Image panel to differing from the local one by the "paths are on remote:127.0.0.1" row and nothing else.)* |
+| G7.6 **[done]** | No behavioural difference between local and remote appears anywhere in `model/` or `panels/` — asserted by those directories containing no reference to the session implementation. *(2026-12-05: `check-layering.sh` refuses any mention -- in a comment too -- of `LocalSession`, `ProxySession`, `SessionServer`, `FakeSession`, `ScriptedSession`, `SessionBridge` or `unify-lensd` in those layers, besides the include rule G1.6 already made. Two comments in `model/` named `LocalSession` and now do not. What the model may know is `Capabilities::location`, a fact describe() reports.)* |
 | G7.7 | **Security.** `unify-lensd` binds loopback by default; a non-loopback `--listen` without a credential refuses to start; an unauthenticated connect is rejected; `--help` documents SSH tunnelling as the supported remote transport and states that TLS is not implemented ([SESSION-API.md](SESSION-API.md) §7). |
-| G7.8 | G7.2's "identical screens" criterion is asserted at the **model** level as well as the grid level, so it does not silently depend on a total event order that a future concurrent core may relax to per-query order. |
+| G7.8 **[done]** | G7.2's "identical screens" criterion is asserted at the **model** level as well as the grid level, so it does not silently depend on a total event order that a future concurrent core may relax to per-query order. *(2026-12-05: lens's three model suites -- `lens-session`, `lens-image`, `lens-debug`, 86 cases on the model and none on a grid -- run a second time as `*-remote`, the engine behind a `SessionServer` and the bridge connected as `--connect` connects.)* |
 | **H** | Help topic for remote sessions covering path resolution and degraded state. |
 
 > **2026-12-04 — G7 step 1: a Session over a socket.** The maintainer chose
@@ -1265,6 +1265,89 @@ Three harnesses, all in the repo's established golden style
 > no daemon (G7.2) and no listen policy beyond the server's address
 > (G7.7); and a handshake that never comes holds its thread until the
 > server stops, bounded at eight.
+
+> **2026-12-05 — G7 step 2: `unify-lensd` and `unify-lens --connect`.**
+>
+> The daemon is `lens/src/daemon/main.cpp`: a `LocalSession` with a
+> `SessionServer` in front, and nothing of lens's -- no model, no terminal.
+> It listens on `--listen ADDRESS:PORT` (default `127.0.0.1:7411`; port 0
+> takes a free one), says `unify-lensd: listening on ADDRESS:PORT` once it
+> is, and serves until SIGINT or SIGTERM. Until a front end can be asked
+> for a credential (G7.7, step 3) it refuses an address that is not
+> loopback, and its `--help` already says to tunnel with SSH and that TLS
+> is not implemented. Paths a front end names are relative to the
+> directory it was started in.
+>
+> lens's side is one place: `SessionBridge` holds a `Session` rather than a
+> `LocalSession`, made by `start()` or by `connect()`, and its sync point
+> is the session's own (`waitUntilQuiet`, or the proxy's). `--connect
+> HOST:PORT` implies an engine and contradicts `--no-session`; nothing
+> above the bridge knows which it got but for `describe()`'s `location`,
+> which the status line and the Image panel show.
+>
+> **The world outlives the front end.** lens with `--connect` does not
+> `close()` the session when it quits: that would release the daemon's
+> world for everyone, and the world is why there is a daemon. It lets go
+> of the connection, and the next `unify-lens --connect` finds the world
+> as it was left. That made two things wrong that step 1 could not see,
+> since its tests had one front end per server:
+>
+> - **Query ids were shown to the user and were not the same.** The
+>   proxy counted requests and queries with one counter, so the first
+>   query of a remote lens was "query 11" in the Trace panel where the
+>   local one says "query 1" -- found by the debugger's goldens on the
+>   first remote run. It counts them apart now, as `LocalSession` does.
+> - **A second front end's ids were the first one's.** Every proxy
+>   numbers from the same start, and the server's id maps outlived the
+>   connection, so a query left running by a lens that quit would have
+>   had its answers put down to the next lens's query of the same number.
+>   The server forgets the maps when a different front end connects
+>   (the same one coming back keeps them); a query of the old one's then
+>   arrives with a server id, which the new one does not know. Case in
+>   `unify-remote-session`, which fails with either fix taken out.
+>
+> Tests, 16 new, all in `build/lens`:
+>
+> - `lens-screen-remote-*` (10): every session screen through
+>   `unify-lensd` -- started by the runner in a directory of its own on a
+>   free port -- against the same golden, image-startup excepted. Beyond
+>   the screen: the daemon writes nothing to stderr and stops cleanly on
+>   SIGTERM (POSIX; Git Bash's `kill` cannot ask a Windows process to),
+>   nothing appears beside lens, and the status line says
+>   `remote:127.0.0.1` where the golden says `local` -- the one word read
+>   back as `local` before the comparison, and a remote run that says
+>   `local` fails.
+> - `lens-remote-image-label`: image-startup's remote golden differs from
+>   the local one by the label row alone (the row pushes one blank row
+>   out of the tile). Proven able to fail by an edit to either.
+> - `lens-remote-daemon`: one daemon, two lens runs. The first saves an
+>   image by a relative path (G7.5: it lands beside the daemon, not lens);
+>   the second, after the first quit, asks `colour( $x )` and gets the
+>   first one's world and its own one answer. Fails if lens closes a
+>   remote session on exit.
+> - `lens-connect-cli`: what `unify-lensd` and `--connect` refuse, each
+>   with its reason -- a non-loopback address, a name that is not an
+>   address, a missing port, port 0, `--connect` with `--no-session`,
+>   nothing listening -- and the help texts.
+> - `lens-session-remote`, `lens-image-remote`, `lens-debug-remote`: G7.8.
+>   The rig takes `--remote` and checks the engine says the location it
+>   was meant to.
+>
+> Also checked by hand: an interactive `unify-lens --connect` on a pty
+> defines a clause, quits with status 0, and a second lens finds it.
+> Clean under ASan, UBSan and LeakSanitizer (the remote tests and every
+> session screen), the engine's remote tests under TSan three times, and
+> the remote tests ten rounds eight at a time without a failure. Mutated:
+> the daemon's loopback refusal, its sync point, the flush of its
+> "listening" line and its exit status, the bridge's detach, the proxy's
+> query counter and the server's map reset -- each caught.
+>
+> Not yet, step 3's: the front end is still not told when the daemon goes
+> (G7.3 -- with `--script` the run fails saying the engine stopped
+> answering; interactively nothing says so yet), restarts (G7.4), a
+> credential and the listen policy (G7.7), and the help topic (H). A
+> query lens retained when it quit stays retained in the daemon; the
+> next lens never knew it, and only the daemon's end frees it.
 
 ## G8 — Platform
 

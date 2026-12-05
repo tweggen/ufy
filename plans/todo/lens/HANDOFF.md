@@ -16,7 +16,8 @@ caveat, because it still governs the parts nobody has reached yet.
 
 **Gates G0, G1, G2, G4, G5 and G6 are CLOSED (G4 on 2026-12-02, G6 on
 2026-12-04; see items 2 and 3 below). G3 is done but for G3.7. G7 is
-under way: step 1 of 3, the remote session itself, passes G7.1 (item 6).
+under way: steps 1 and 2 of 3 -- the remote session, `unify-lensd` and
+`unify-lens --connect` -- pass G7.1, G7.2, G7.5, G7.6 and G7.8 (item 6).
 G8 and G9 are untouched. Engine item E11, real demand, is done (item 4),
 and E15 is closed as already done (item 5).**
 
@@ -34,10 +35,14 @@ ctest --test-dir build/unify --output-on-failure        # 43/43
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 97/97 -- see below
+ctest --test-dir build/lens --output-on-failure         # 113/113 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
+
+# or with its engine in another process (G7)
+./build/lens/unify-lensd &                     # listens on 127.0.0.1:7411
+./build/lens/unify-lens --connect 127.0.0.1:7411
 ```
 
 If either is not green on your machine, stop and fix that first. Every gate
@@ -167,8 +172,18 @@ Bindings now cross the boundary as trees rather than as strings.
    G7 note before step 2: ids are mapped by the server, `seq` is the
    server's, requests are acknowledged and sent again on a new
    connection, and one front end is served at a time -- another is
-   refused, the same one coming back takes over. What
-   step 3 must add is listed at the end of that note.
+   refused, the same one coming back takes over.
+
+   Step 2 (2026-12-05) is `unify-lensd` (`lens/src/daemon/`) and
+   `--connect`, which goes through `SessionBridge` and nowhere else. The
+   session screens run again through the daemon against the same goldens,
+   and lens's three model suites run again with `--remote`. Read its note:
+   a lens that quits leaves the daemon's world for the next one rather
+   than closing it, which is why the proxy now counts query ids apart
+   from request ids (the user sees them) and the server forgets its id
+   maps when a different front end connects. What step 3 must add --
+   telling the user the daemon went, restarts, a credential, the help
+   topic -- is listed at the end of that note.
 
 Everything else — G8, G9, engine item E8 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
