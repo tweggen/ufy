@@ -16,7 +16,8 @@ by gates whose criteria are executable.
 > | **G6** Debug | **CLOSED** 2026-12-04 | all three steps: the engine's trace and per-query pause, the session's `debug` verb and trace demand, lens's Trace panel, step keys, Source mark and help; G6.1–G6.4 and H |
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
-> | **G8–G9** | not started | |
+> | **G8** Platform | **PARTIAL** | step 1 (CI on Linux, macOS and Windows; lens under the sanitizers): G8.1, G8.5 |
+> | **G9** Extension | not started | |
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
@@ -1519,6 +1520,40 @@ Three harnesses, all in the repo's established golden style
 | G8.4 | Monochrome tier is legible and every selection visible; asserted by the goldens being colour-independent by construction. |
 | G8.5 | Clean under `UNIFY_SANITIZE=address,undefined` on Linux and macOS, with zero leaks on a scripted session — matching the engine's zero-leak bar. |
 | **H** | Platform notes topic, including the Git Bash limitation, shipped in the built-in help. |
+
+> **Progress note (2026-12-05). G8, step 1: the platforms in CI.**
+> G8.1 and G8.5 are done; G8.2–G8.4 and H are step 2.
+>
+> - **G8.1.** GitHub runs the suite on all three platforms: `lens-linux`,
+>   `lens-macos` (Apple clang, Boost and readline from Homebrew) and
+>   `windows-msvc`, each building the engine as lens's subproject and so
+>   running both suites. Windows now runs the *whole* suite: the engine
+>   goldens, informational until now and green on every run, gate there
+>   too. "Windows 11" is met as GitHub can meet it -- `windows-latest` is
+>   Windows Server 2025, build 10.0.26100, the same build, console host
+>   and ConPTY as Windows 11 24H2; there is no hosted Windows 11 client
+>   image, and the job comment says so. The Forgejo twin gains
+>   `lens-sanitize-linux`, so every Linux job is twinned, and its header
+>   names macOS and Windows as the platforms its runners cannot cover.
+> - **G8.5.** `lens-sanitize-linux`: ASan+UBSan with `detect_leaks=1`
+>   over every lens test. Each golden screen is a scripted session (the
+>   session ones with an engine behind them), and `run-screen-test.sh`
+>   fails a golden on any stderr, so a leak report fails the golden that
+>   leaked. `lens-sanitize-macos`: ASan+UBSan over the whole suite --
+>   Apple's toolchain refuses `detect_leaks`, so leaks on macOS are
+>   checked by `leaks(1)` instead, in `lens-macos`, over the nine
+>   scripted sessions the session goldens use
+>   (`lens/test/check-scripted-leaks.sh`): 0 leaks for 0 bytes in each.
+>
+> **What the first macOS run found** -- three bugs, all in test
+> harnesses, none in lens: the pty harness set the window size on the
+> master only, which macOS drops when the slave is opened (lens laid out
+> at 80x24 in a 120x40 case, and the G4.13 case timed out looking for text
+> beyond column 80); `check-remote-label.sh` used GNU `diff`'s
+> `--*-line-format`; and `check-header-hygiene.sh` used `\b`, which BSD
+> `sed` does not know, so `*this` read as a raw pointer. The first
+> `lens-sanitize-linux` run was cancelled mid-compile by an unbounded
+> `make -j`; the sanitizer and macOS builds now name their `-j`.
 
 ## G9 — Extension
 
