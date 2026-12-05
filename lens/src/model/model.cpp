@@ -147,6 +147,12 @@ std::string Model::contextualTopicId() const
         return HelpBook::defaultTopicId();
     }
 
+    /* G7.3: while the engine cannot be reached, that is the question. */
+    if( m_degraded && focused->kind != PanelKind::Help
+        && focused->kind != PanelKind::Palette ) {
+        return "remote";
+    }
+
     switch( focused->kind ) {
     case PanelKind::Help:       return "help";
     case PanelKind::Palette:    return "keys";
@@ -490,6 +496,144 @@ void Model::setCapabilities( const us::Capabilities& caps )
     if( !caps.coreName.empty() ) {
         refreshCatalogue();
     }
+}
+
+
+namespace {
+CommandRequest journalRequest( const std::string& path, std::uint64_t found );
+} // namespace
+
+
+void Model::sessionLost( const std::string& why )
+{
+    m_degradedWhy = why;
+    if( m_degraded ) {
+        return;
+    }
+    m_degraded = true;
+    if( Buffer* buffer = transcript() ) {
+        TranscriptEntry entry;
+        entry.kind = TranscriptEntry::Kind::Diagnostic;
+        entry.text = "-- lost the engine (" + m_caps.location + "): " + why
+                   + " \xc2\xb7 lens goes on, and reconnects when it can";
+        buffer->transcript.entries.push_back( entry );
+    }
+    m_message = "lost the engine (" + m_caps.location + "): " + why + " \xc2\xb7 reconnecting";
+}
+
+
+void Model::sessionBack( SessionReturn how, const us::Capabilities& caps )
+{
+    m_caps = caps;
+    m_degraded = false;
+    m_degradedWhy.clear();
+
+    std::string text;
+    switch( how ) {
+    case SessionReturn::Resumed:
+        text = "-- the engine (" + m_caps.location + ") is back";
+        break;
+    case SessionReturn::Expired:
+        text = "-- what the engine said while lens was away is lost: lens asks again "
+               "for what it shows";
+        break;
+    case SessionReturn::Replaced:
+        text = "-- the engine (" + m_caps.location + ") is back, but a new one: the world, "
+               "queries and breakpoints of the one lost are gone";
+        break;
+    }
+    if( Buffer* buffer = transcript() ) {
+        TranscriptEntry entry;
+        entry.kind = how == SessionReturn::Resumed ? TranscriptEntry::Kind::Status
+                                                   : TranscriptEntry::Kind::Diagnostic;
+        entry.text = text;
+        buffer->transcript.entries.push_back( entry );
+    }
+    m_message = text.substr( 3 );
+
+    if( how != SessionReturn::Resumed ) {
+        resyncSession( how == SessionReturn::Replaced );
+    }
+}
+
+
+void Model::resyncSession( bool replaced )
+{
+    /*
+     * The live query: what it said while lens was away is not known, and
+     * with a new session it is not there at all. Ended as the core would
+     * end it, through the one path every query's end takes -- so the
+     * transcript, the Solutions panel and the debugger all agree it is over.
+     * With the same session it is asked to stop, since lens no longer shows
+     * all of it.
+     */
+    Buffer* buffer = transcript();
+    if( buffer && buffer->transcript.liveQuery != us::kNoQuery
+        && !buffer->transcript.finished ) {
+        const us::QueryId lost = buffer->transcript.liveQuery;
+        if( !replaced ) {
+            CommandRequest cancel;
+            cancel.kind = "cancel";
+            cancel.handle = lost;
+            m_outbox.push_back( cancel );
+        }
+        us::QueryStatus status;
+        status.state = us::QueryStatus::State::Aborted;
+        status.produced = buffer->transcript.produced;
+        status.detail = replaced ? "lost with the engine" : "some answers were lost";
+        us::Event end;
+        end.header.query = lost;
+        end.body = status;
+        foldSession( end );
+    }
+
+    if( replaced ) {
+        if( buffer ) {
+            buffer->transcript.detached.clear();
+        }
+        /* Results, the Inspector and the debugger showed the old one's queries. */
+        m_results = ResultsState();
+        m_inspector = InspectorState();
+        m_debug = DebugState();
+
+        /* As a load does (UI.md section 8): undo does not cross worlds. */
+        m_undo.entries.clear();
+        m_undo.capture = UndoCapture();
+        m_undo.knownGeneration = 0;
+        if( m_sourceShows == SourceShows::Definition ) {
+            m_definition = SourceDefinition();
+            m_sourceShows = SourceShows::Nothing;
+        }
+
+        /*
+         * The image session begins again, as at start: the journal the lost
+         * core kept -- where, if it died rather than stopped, its world can
+         * be recovered from (G4.13) -- and then the image it had.
+         */
+        const ImageState old = m_image;
+        m_image = ImageState();
+        m_image.policy = old.policy;
+        m_image.insertPath = old.insertPath;
+        m_image.journalHome = old.journalHome;
+        const std::string image = !old.path.empty() && !old.pathNew ? old.path
+                                                                    : old.startImage;
+        if( !old.journal.empty() && m_caps.journal ) {
+            m_image.startImage = image;
+            m_outbox.push_back( journalRequest( old.journal, 0 ) );
+        } else if( !image.empty() && m_caps.images ) {
+            CommandRequest load;
+            load.kind = "load";
+            load.path = image;
+            m_image.startLoading = image;
+            m_outbox.push_back( load );
+        }
+    }
+
+    /* What the catalogue lists may have changed unseen; a listing asked of
+     * the old session may never be answered. */
+    m_catalogue.listingPending = false;
+    m_catalogue.incoming.clear();
+    refreshCatalogue();
 }
 
 
@@ -1899,6 +2043,12 @@ std::string Model::sessionStatus() const
 
     std::ostringstream os;
     os << "gen 0 \xc2\xb7 ";
+
+    if( m_degraded ) {
+        /* G7.3: before anything else, since nothing else can be trusted. */
+        os << "degraded \xc2\xb7 " << m_caps.location << " unreachable, reconnecting";
+        return os.str();
+    }
 
     if( m_debug.halted && !m_debug.finished ) {
         /* G6: a query waiting at a halt is not running, whatever it is. */

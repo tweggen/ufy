@@ -209,6 +209,7 @@ struct SessionServer::Impl : public us::EventSink {
     std::list<std::thread>  workers;       //!< one per accepted connection
     std::vector<std::thread::id> finished; //!< workers done, to be joined
     bool                    failNext = false;
+    bool                    held = false;    //!< holdConnections()
 
     // ---------------------------------------------------------------------------
     // Ids
@@ -487,8 +488,10 @@ struct SessionServer::Impl : public us::EventSink {
         std::string payload;
         std::string problem;
         ClientMessage first;
+        conn.link.setDeadline( std::chrono::steady_clock::now() + opt.handshakeTimeout );
         const bool read = readFrame( conn.link, payload, problem )
                           && decode( payload, first, problem );
+        conn.link.clearDeadline();
         {
             std::lock_guard<std::mutex> g( m );
             handshaking.erase( &conn.link );
@@ -508,7 +511,8 @@ struct SessionServer::Impl : public us::EventSink {
             return;
         }
         if ( !sameSecret( hello->token, opt.token ) ) {
-            refuse( conn.link.socket(), "the token is wrong" );
+            refuse( conn.link.socket(), hello->token.empty() ? "this server requires a token"
+                                                             : "the token is wrong" );
             return;
         }
 
@@ -532,6 +536,11 @@ struct SessionServer::Impl : public us::EventSink {
             // this one waits for it to be gone, so that only one is current.
             // Another client is refused -- asked again after every wait,
             // since the one current may have changed meanwhile.
+            if ( held ) {
+                g.unlock();
+                refuse( conn.link.socket(), "the server is not taking connections" );
+                return;
+            }
             for ( ;; ) {
                 if ( current && current->client != conn.client && !stopping ) {
                     g.unlock();
@@ -751,6 +760,15 @@ void SessionServer::failNextRequest()
 {
     std::lock_guard<std::mutex> g( m_impl->m );
     m_impl->failNext = true;
+}
+
+void SessionServer::holdConnections( bool held )
+{
+    std::lock_guard<std::mutex> g( m_impl->m );
+    m_impl->held = held;
+    if ( held && m_impl->current ) {
+        m_impl->current->link.cancel();
+    }
 }
 
 } // namespace remote

@@ -32,10 +32,13 @@
 #include "../../unify/test/session/test-harness.hpp"
 
 #include <cerrno>
+#include <functional>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -60,6 +63,9 @@ std::string g_lensBinary;
 /** unify-run, from argv[2], and whether it was built with readline (argv[3]). */
 std::string g_unifyRunBinary;
 bool g_unifyRunHasReadline = false;
+
+/** unify-lensd, for the G7 cases; empty skips them. */
+std::string g_lensdBinary;
 
 /**
  * Everything a terminal emulator sends that is not text.
@@ -246,7 +252,7 @@ public:
     /** Read whatever arrives for `ms`, appending to the transcript. */
     void drainFor( int ms )
     {
-        waitFor( std::string(), ms );
+        waitUntil( nullptr, ms );
     }
 
     /**
@@ -255,16 +261,72 @@ public:
      */
     bool waitFor( const std::string& needle, int ms )
     {
+        return waitUntil( [ & ]() {
+            return !needle.empty() && m_text.find( needle ) != std::string::npos;
+        }, ms );
+    }
+
+    /**
+     * Read until `answer` is drawn under the last `input` drawn: on one of
+     * the rows that follow it -- a "yes" or a solution may come first --
+     * before the next prompt or the tile's edge.
+     *
+     * lens redraws the whole frame, so whatever an earlier line answered is
+     * on screen at once -- "-- 1 solution" after the second of two queries
+     * that each have one was found before the second had run, and a test
+     * that killed lens on seeing it killed it before the change was done.
+     * What is under THIS input is the answer to this input.
+     */
+    bool waitForBelow( const std::string& input, const std::string& answer, int ms )
+    {
+        return waitUntil( [ & ]() {
+            const std::string::size_type at = m_text.rfind( input );
+            if( at == std::string::npos ) {
+                return false;
+            }
+            const std::string edge = "\xe2\x94\x82";   /* a tile's left edge */
+            std::string::size_type row = m_text.find( '\n', at );
+            while( row != std::string::npos ) {
+                ++row;
+                while( row < m_text.size() && m_text[ row ] == '\r' ) {
+                    ++row;
+                }
+                if( m_text.compare( row, edge.size(), edge ) != 0 ) {
+                    return false;   /* the tile ended */
+                }
+                row += edge.size();
+                if( m_text.compare( row, answer.size(), answer ) == 0 ) {
+                    return true;
+                }
+                if( m_text.compare( row, 2, "?-" ) == 0 ) {
+                    return false;   /* the next input: not answered yet */
+                }
+                row = m_text.find( '\n', row );
+            }
+            return false;
+        }, ms );
+    }
+
+    /** Read until `done()`, or `ms` elapses. A null `done` reads the whole time. */
+    bool waitUntil( const std::function<bool()>& done, int ms )
+    {
         const int kSliceMs = 25;
-        int waited = 0;
+        /*
+         * By the clock, not by counting slices: a poll that returns at once
+         * because output is waiting took no 25 ms, and counting it as if it
+         * had made a test that types a lot fall seconds behind lens -- which
+         * draws a whole frame per key -- and time out reading frames long
+         * since drawn. Found by the G7 case, which types thirty lines.
+         */
+        const auto deadline = std::chrono::steady_clock::now()
+                            + std::chrono::milliseconds( ms );
 
         for( ;; ) {
-            if( !needle.empty() && m_text.find( needle ) != std::string::npos ) {
+            if( done && done() ) {
                 return true;
             }
-            if( waited >= ms ) {
-                return !needle.empty()
-                       && m_text.find( needle ) != std::string::npos;
+            if( std::chrono::steady_clock::now() >= deadline ) {
+                return done && done();
             }
 
             struct pollfd pfd;
@@ -273,10 +335,9 @@ public:
             pfd.revents = 0;
 
             const int ready = ::poll( &pfd, 1, kSliceMs );
-            waited += kSliceMs;
 
             if( ready > 0 ) {
-                char buffer[ 4096 ];
+                char buffer[ 65536 ];
                 const ssize_t got = ::read( m_master, buffer, sizeof( buffer ) );
                 if( got > 0 ) {
                     m_raw.append( buffer, (std::size_t) got );
@@ -284,8 +345,7 @@ public:
                 } else if( got == 0 || ( got < 0 && errno == EIO ) ) {
                     /* The child closed the slave: EOF, EIO on Linux. */
                     m_eof = true;
-                    return !needle.empty()
-                           && m_text.find( needle ) != std::string::npos;
+                    return done && done();
                 }
             }
         }
@@ -367,6 +427,67 @@ const char* const kWelcomeMarker = "Catalogue";
 const char* const kMenuMarker = "Enter Open  Esc Close";
 
 /** A fresh directory to stand in for $HOME; removed by the caller. */
+/**
+ * unify-lensd, started in `dir` on 127.0.0.1:`port` (0: any free one), its
+ * first line read for the port it took. Killed with SIGKILL -- as a crash
+ * would -- by kill() or at the end of the scope.
+ */
+class Daemon {
+public:
+    Daemon( const std::string& dir, int port )
+    {
+        int out[ 2 ];
+        if( ::pipe( out ) != 0 ) {
+            UT_FAIL( "pipe failed" );
+        }
+        m_pid = ::fork();
+        if( m_pid < 0 ) {
+            UT_FAIL( "fork failed" );
+        }
+        if( m_pid == 0 ) {
+            ::dup2( out[ 1 ], STDOUT_FILENO );
+            ::close( out[ 0 ] );
+            ::close( out[ 1 ] );
+            if( ::chdir( dir.c_str() ) != 0 ) {
+                ::_exit( 126 );
+            }
+            const std::string listen = "--listen=127.0.0.1:" + std::to_string( port );
+            ::execl( g_lensdBinary.c_str(), g_lensdBinary.c_str(), listen.c_str(),
+                     (char*) nullptr );
+            ::_exit( 127 );
+        }
+        ::close( out[ 1 ] );
+        std::string line;
+        char c = 0;
+        while( ::read( out[ 0 ], &c, 1 ) == 1 && c != '\n' ) {
+            line += c;
+        }
+        ::close( out[ 0 ] );
+        const std::string::size_type colon = line.rfind( ':' );
+        if( line.find( "listening on" ) == std::string::npos || colon == std::string::npos ) {
+            UT_FAIL( "unify-lensd did not start: '" << line << "'" );
+        }
+        m_port = std::atoi( line.c_str() + colon + 1 );
+    }
+    ~Daemon() { kill(); }
+
+    int port() const { return m_port; }
+
+    void kill()
+    {
+        if( m_pid > 0 ) {
+            ::kill( m_pid, SIGKILL );
+            int status = 0;
+            ::waitpid( m_pid, &status, 0 );
+            m_pid = -1;
+        }
+    }
+
+private:
+    pid_t m_pid = -1;
+    int   m_port = 0;
+};
+
 std::string makeTemporaryHome()
 {
     char pattern[] = "/tmp/lens-history-XXXXXX";
@@ -466,6 +587,12 @@ int main( int argc, char** argv )
     }
     if( argc >= 4 ) {
         g_unifyRunHasReadline = std::string( argv[3] ) == "readline";
+    }
+    if( argc >= 5 ) {
+        /* Absolute: the daemon is started in a directory of its own. */
+        char* resolved = ::realpath( argv[4], nullptr );
+        g_lensdBinary = resolved ? resolved : argv[4];
+        std::free( resolved );
     }
 
     Registry registry;
@@ -620,16 +747,17 @@ int main( int argc, char** argv )
 
             /* Each line, and what the screen says it did, before the next. */
             const std::pair<const char*, const char*> steps[] = {
-                { "colour( red );\r", "-- defined colour/1" },
-                { "assert( colour( blue ) )\r", "-- 1 solution" },
-                { "colour( green );\r", "-- defined colour/1" },
-                { "retract( colour( red ) )\r", "-- 1 solution" },
+                { "colour( red );", "-- defined colour/1" },
+                { "assert( colour( blue ) )", "-- 1 solution" },
+                { "colour( green );", "-- defined colour/1" },
+                { "retract( colour( red ) )", "-- 1 solution" },
             };
             for( const auto& step : steps ) {
                 lens.drainFor( 100 );
                 lens.clear();
-                lens.send( step.first );
-                UT_CHECK_MSG( lens.waitFor( step.second, 10000 ),
+                lens.send( std::string( step.first ) + "\r" );
+                UT_CHECK_MSG( lens.waitForBelow( std::string( "?- " ) + step.first, step.second,
+                                                 10000 ),
                               step.first << " never showed " << step.second << ":\n"
                                          << tail( lens.text() ) );
             }
@@ -660,15 +788,16 @@ int main( int argc, char** argv )
             /* Which two: a terminal is sent only the cells that changed, so
              * each fact is asked on its own and its count read. */
             const std::pair<const char*, const char*> asks[] = {
-                { "colour( blue )\r", "-- 1 solution" },
-                { "colour( green )\r", "-- 1 solution" },
-                { "colour( red )\r", "-- no solutions" },
+                { "colour( blue )", "-- 1 solution" },
+                { "colour( green )", "-- 1 solution" },
+                { "colour( red )", "-- no solutions" },
             };
             for( const auto& ask : asks ) {
                 lens.drainFor( 100 );
                 lens.clear();
-                lens.send( ask.first );
-                UT_CHECK_MSG( lens.waitFor( ask.second, 10000 ),
+                lens.send( std::string( ask.first ) + "\r" );
+                UT_CHECK_MSG( lens.waitForBelow( std::string( "?- " ) + ask.first, ask.second,
+                                                 10000 ),
                               ask.first << " did not answer " << ask.second << ":\n"
                                         << tail( lens.text() ) );
             }
@@ -686,6 +815,74 @@ int main( int argc, char** argv )
         UT_CHECK( !readFile( image ).empty() );
         UT_CHECK_MSG( readFile( journal ).empty(), "the journal outlived the save" );
 
+    } );
+
+    registry.add( "G7.3/G7.4 the daemon killed mid-query, then restarted: lens says so, and goes on", []() {
+        if( g_lensdBinary.empty() ) {
+            UT_SKIP( "no unify-lensd given" );
+        }
+        const std::string home = makeTemporaryHome();
+        struct Cleanup {
+            std::string home;
+            ~Cleanup() { removeTemporaryHome( home ); }
+        } cleanup{ home };
+
+        std::unique_ptr<Daemon> daemon( new Daemon( home, 0 ) );
+        const int port = daemon->port();
+        const std::vector<std::string> args = {
+            "--no-welcome", "--no-journal", "--layout", "run",
+            "--connect", "127.0.0.1:" + std::to_string( port ) };
+        LensOnPty lens( 120, 40, g_lensBinary, args, home );
+        UT_CHECK_MSG( lens.waitFor( "remote:127.0.0.1", 10000 ),
+                      "lens did not connect:\n" << tail( lens.text() ) );
+
+        /* Mid-query: thirty answers, twenty shown, the rest waiting. */
+        for( int i = 0; i < 30; ++i ) {
+            lens.drainFor( 20 );
+            lens.clear();
+            const std::string line = "d( " + std::to_string( i ) + " );";
+            lens.send( line + "\r" );
+            UT_CHECK_MSG( lens.waitForBelow( "?- " + line, "-- defined d/1", 10000 ),
+                          tail( lens.text() ) );
+        }
+        lens.drainFor( 100 );
+        lens.clear();
+        lens.send( "d( $x )\r" );
+        UT_CHECK_MSG( lens.waitFor( "20 so far", 10000 ), tail( lens.text() ) );
+
+        /* G7.3: the daemon dies. */
+        daemon->kill();
+        UT_CHECK_MSG( lens.waitFor( "lost the engine", 10000 ),
+                      "lens did not say the engine was lost:\n" << tail( lens.text() ) );
+        /* Still interactive: a line is typed, and the status line -- once
+         * the message has been read -- says the session is degraded. */
+        lens.drainFor( 100 );
+        lens.clear();
+        lens.send( "colour( red );" );
+        UT_CHECK_MSG( lens.waitFor( "degraded", 5000 ) && lens.waitFor( "colour( red );", 5000 ),
+                      tail( lens.text() ) );
+        lens.send( "\r" );   /* waits for an engine */
+        lens.drainFor( 300 );
+        UT_CHECK( !lens.eof() );
+
+        /* G7.4: a new daemon on the same port is another session. */
+        daemon.reset( new Daemon( home, port ) );
+        UT_CHECK_MSG( lens.waitFor( "is back, but a new one", 10000 ),
+                      "lens did not see the new engine:\n" << tail( lens.text() ) );
+        UT_CHECK_MSG( lens.waitFor( "-- aborted (lost with the engine)", 5000 ),
+                      tail( lens.text() ) );
+        /* The line typed while it was away went to the new one. */
+        UT_CHECK_MSG( lens.waitFor( "-- defined colour/1", 10000 ), tail( lens.text() ) );
+        lens.drainFor( 100 );
+        lens.clear();
+        lens.send( "d( $x )\r" );
+        UT_CHECK_MSG( lens.waitForBelow( "?- d( $x )", "-- no solutions", 10000 ),
+                      "the new engine answered as the old:\n" << tail( lens.text() ) );
+
+        lens.send( kQuit );
+        int status = 0;
+        UT_CHECK( lens.waitExit( 10000, status ) );
+        UT_CHECK_MSG( WIFEXITED( status ) && WEXITSTATUS( status ) == 0, status );
     } );
 
     return registry.run( "lens on a real pseudo-terminal" ) == 0 ? 0 : 1;

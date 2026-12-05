@@ -149,6 +149,11 @@ void drawStatusLine( CellGrid& grid, const Model& model )
     std::string text = model.message().empty() ? model.status() : model.message();
     if( model.message().empty() && !model.capabilities().coreName.empty() ) {
         text = model.sessionStatus();
+        if( model.sessionDegraded() ) {
+            /* G7.3: the one standing state that is a warning. */
+            attr.colour = Colour::Warning;
+            attr.bold = true;
+        }
     }
 
     /*

@@ -92,6 +92,44 @@ public:
     /** Lose the connection, as a network would. The next request makes a new one. */
     void dropConnection();
 
+    /**
+     * What happened to the connection -- for a front end to say so (lens
+     * gate G7.3) and to know when what it shows may no longer be the
+     * core's (G7.4). Not events of the session: they come from no core,
+     * and have no place in its `seq` order.
+     */
+    struct LinkChange {
+        enum class Kind {
+            /** The connection went. Requests made now wait for it, as do
+             *  the subscription's events; the proxy keeps trying. */
+            Lost,
+            /** Back, to the same session: what was missed is replayed --
+             *  unless an Expired follows. */
+            Resumed,
+            /** Back, to the same session, but what was missed is gone: it
+             *  answered "resume point expired". The core is the same; what
+             *  a front end learnt from the events missed is not known. */
+            Expired,
+            /** Back, to a different session -- the daemon was restarted.
+             *  Nothing the old one had is there: no world, no queries. */
+            Replaced,
+        };
+        Kind        kind = Kind::Lost;
+        std::string problem;   //!< for Lost: why
+    };
+
+    /**
+     * Be told of each LinkChange, on one of the proxy's threads and without
+     * its locks held. Ordered with the events: a Resumed or Replaced comes
+     * before any event of the new connection, an Expired before any event
+     * after the resume point the server refused. Set it before subscribe(),
+     * and not again; the first connect() is not a change.
+     */
+    void setLinkObserver( std::function<void( const LinkChange& )> observer );
+
+    /** Whether a connection is up now. */
+    bool connected() const;
+
     // -- Session -------------------------------------------------------------
 
     us::Capabilities describe() const override;
@@ -138,6 +176,13 @@ public:
         std::uint32_t resumeBuffer = 4096;   //!< events kept for a reconnect
 
         /**
+         * How long a new connection has to say hello. One that has not is
+         * let go: eight silent connections would otherwise hold every place
+         * there is to shake hands, for as long as the server runs.
+         */
+        std::chrono::milliseconds handshakeTimeout{ 10000 };
+
+        /**
          * Let the session finish what it can, for a Sync with `quiet`
          * (LocalSession::waitUntilQuiet). Without it, such a Sync is a ping.
          */
@@ -166,6 +211,14 @@ public:
      * contract suite's injected infrastructure failure.
      */
     void failNextRequest();
+
+    /**
+     * Test hook: while held, let the connected front end go and refuse
+     * every new one -- a server out of reach without being replaced, as
+     * behind a network that is down. Its session goes on meanwhile, and
+     * what it says is kept for a resume as usual.
+     */
+    void holdConnections( bool held );
 
     struct Impl;
 

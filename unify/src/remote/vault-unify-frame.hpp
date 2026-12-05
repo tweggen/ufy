@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <string>
 
 #if !defined( _WIN32 )
@@ -116,11 +117,25 @@ public:
 
     bool cancelled() const { return m_cancelled; }
 
+    /**
+     * Reads after `when` fail, as if cancelled -- for a peer that must say
+     * something by then. Set before reading, from the reading thread.
+     */
+    void setDeadline( std::chrono::steady_clock::time_point when )
+    {
+        m_deadline = when;
+        m_hasDeadline = true;
+    }
+    void clearDeadline() { m_hasDeadline = false; }
+
     /** Wait until there is something to read, or the link is cancelled. */
     bool waitReadable()
     {
         const auto fd = m_socket.native_handle();
         while ( !m_cancelled ) {
+            if ( m_hasDeadline && std::chrono::steady_clock::now() >= m_deadline ) {
+                return false;
+            }
 #if defined( _WIN32 )
             WSAPOLLFD p;
             p.fd = fd;
@@ -164,6 +179,8 @@ public:
 private:
     tcp::socket       m_socket;
     std::atomic<bool> m_cancelled{ false };
+    bool              m_hasDeadline = false;
+    std::chrono::steady_clock::time_point m_deadline;
 };
 
 inline bool writeFrame( Link& link, const std::string& payload, std::string& error )

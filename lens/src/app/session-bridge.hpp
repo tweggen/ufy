@@ -72,8 +72,13 @@ public:
     /** Issue one request. Unknown kinds are reported, never ignored. */
     void issue( Model& model, const CommandRequest& request );
 
-    /** Move every event received so far out of the queue. */
-    std::vector<us::Event> drain();
+    /**
+     * Fold everything received so far into `model`, in the order it came:
+     * the session's events, and -- for a remote engine -- what happened to
+     * the connection (Model::sessionLost / sessionBack, gate G7.3/G7.4).
+     * Returns how many there were.
+     */
+    std::size_t deliver( Model& model );
 
     /**
      * Block until the engine is quiet and every event has been delivered.
@@ -98,8 +103,17 @@ private:
     std::unique_ptr<Sink> m_sink;
     us::Capabilities m_caps;
 
+    /** One thing the session's threads hand to the UI thread. */
+    struct Item {
+        bool        link = false;   //!< a change of the connection, not an event
+        us::Event   event;
+        bool        lost = false;   //!< link: lost, or back...
+        Model::SessionReturn how = Model::SessionReturn::Resumed;   //!< ...how
+        std::string why;            //!< link, lost: why
+    };
+
     mutable std::mutex m_mutex;
-    std::deque<us::Event> m_events;
+    std::deque<Item> m_events;
 };
 
 } // namespace lens

@@ -116,6 +116,40 @@ struct ProxySession::Impl {
     std::uint64_t nextSyncToken = 0;
     std::uint64_t settledUpTo = 0;
 
+    // -- what the front end is told of the connection, under m -----------------
+    std::function<void( const LinkChange& )> observer;   //!< called without m
+    bool    announcedLost = false;   //!< a Lost was told, and no return yet
+    bool    welcomedBack = false;    //!< this connection resumed its session
+    us::Seq markerFrom = 0;          //!< the resume point the marker answers
+    bool    markerResumes = false;   //!< ...and whether the proxy resumed by itself
+
+    /** Tell the observer, if there is one. Without m. */
+    void tell( const LinkChange& change )
+    {
+        std::function<void( const LinkChange& )> o;
+        {
+            std::lock_guard<std::mutex> g( m );
+            o = observer;
+        }
+        if ( o ) {
+            o( change );
+        }
+    }
+
+    /**
+     * The connection is gone: say so once, unless the proxy is going too.
+     * Under m; returns whether to tell, which the caller does without it.
+     */
+    bool loseLocked()
+    {
+        connected = false;
+        if ( announcedLost || closed || stopping ) {
+            return false;
+        }
+        announcedLost = true;
+        return true;
+    }
+
     // ---------------------------------------------------------------------------
 
     void adoptCapabilities( const us::Capabilities& from )
@@ -127,13 +161,15 @@ struct ProxySession::Impl {
     }
 
     /** A Subscribe, which awaits its marker if it resumes. Under m. */
-    Outgoing subscription( us::Seq from, bool resume )
+    Outgoing subscription( us::Seq from, bool resume, bool automatic = false )
     {
         Subscribe sub;
         sub.token = ++nextSubscribeToken;
         sub.resumeFrom = from;
         sub.resume = resume;
         markerToken = sub.token;
+        markerFrom = from;
+        markerResumes = resume && automatic;
         awaitingMarker = resume;
         Outgoing o;
         o.kind = Outgoing::Kind::Subscribe;
@@ -201,8 +237,13 @@ struct ProxySession::Impl {
             return false;
         }
 
-        std::lock_guard<std::mutex> g( m );
+        std::unique_lock<std::mutex> g( m );
         adoptCapabilities( welcome->caps );
+        // Back from a loss: to the session it had, or to another one.
+        const bool returning = announcedLost;
+        const bool replaced = returning && sessionId != 0 && sessionId != welcome->session;
+        announcedLost = false;
+        welcomedBack = welcome->resumed;
         sessionId = welcome->session;
         knownSeq = welcome->seq;
 
@@ -210,7 +251,7 @@ struct ProxySession::Impl {
         // has not had, the sync points not answered -- then what was queued.
         std::deque<Outgoing> fresh;
         if ( sink && !closed ) {
-            fresh.push_back( subscription( resumePoint, haveResumePoint ) );
+            fresh.push_back( subscription( resumePoint, haveResumePoint, true ) );
         }
         for ( Outgoing& o : unacked ) {
             if ( o.number > welcome->received ) {
@@ -238,8 +279,17 @@ struct ProxySession::Impl {
         socket = std::move( s );
         connected = true;
         Link* live = socket.get();
-        reader = std::thread( [ this, live ]() { readLoop( *live ); } );
         cv.notify_all();
+
+        // Told before the reader starts, so before any event it delivers.
+        if ( returning ) {
+            g.unlock();
+            LinkChange change;
+            change.kind = replaced ? LinkChange::Kind::Replaced : LinkChange::Kind::Resumed;
+            tell( change );
+            g.lock();
+        }
+        reader = std::thread( [ this, live ]() { readLoop( *live ); } );
         return true;
     }
 
@@ -298,26 +348,52 @@ struct ProxySession::Impl {
                 askedSyncs.erase( askedSyncs.begin(), askedSyncs.upper_bound( settledUpTo ) );
                 cv.notify_all();
             } else if ( const Subscribed* sub = std::get_if<Subscribed>( &message ) ) {
-                std::lock_guard<std::mutex> g( m );
-                if ( sub->token == markerToken ) {
-                    awaitingMarker = false;
-                    if ( !haveResumePoint || provisional ) {
-                        resumePoint = sub->from;
-                        haveResumePoint = true;
-                        provisional = false;
+                bool expired = false;
+                {
+                    std::lock_guard<std::mutex> g( m );
+                    if ( sub->token == markerToken ) {
+                        const bool awaitingResume = awaitingMarker;
+                        awaitingMarker = false;
+                        // A resume the server honoured begins where it was
+                        // asked to; one it refused, at its own seq. Told for
+                        // the session it had only: one replaced was told so.
+                        const bool refused = awaitingResume && sub->from != markerFrom;
+                        expired = refused && markerResumes && welcomedBack;
+                        // A refused resume begins the subscription where the
+                        // server says; the old point is another stream's, or
+                        // one it no longer has.
+                        if ( !haveResumePoint || provisional || refused ) {
+                            resumePoint = sub->from;
+                            haveResumePoint = true;
+                            provisional = false;
+                        }
                     }
+                }
+                if ( expired ) {
+                    LinkChange change;
+                    change.kind = LinkChange::Kind::Expired;
+                    tell( change );
                 }
             } else {
                 // A second Welcome, or a Refused, mid-conversation.
                 break;
             }
         }
-        std::lock_guard<std::mutex> g( m );
-        if ( socket.get() == &s ) {
-            connected = false;
-            s.cancel();
+        bool lost = false;
+        {
+            std::lock_guard<std::mutex> g( m );
+            if ( socket.get() == &s ) {
+                lost = loseLocked();
+                s.cancel();
+            }
+            cv.notify_all();
         }
-        cv.notify_all();
+        if ( lost ) {
+            LinkChange change;
+            change.kind = LinkChange::Kind::Lost;
+            change.problem = problem;
+            tell( change );
+        }
     }
 
     void deliver( const us::Event& event )
@@ -398,11 +474,18 @@ struct ProxySession::Impl {
             }
             std::string problem;
             const bool written = writeFrame( *s, frame, problem );
-            std::lock_guard<std::mutex> g( m );
+            std::unique_lock<std::mutex> g( m );
             if ( !written ) {
                 // Left at the front, and sent again on the next connection.
-                connected = false;
+                const bool lost = loseLocked();
                 error = problem;
+                if ( lost ) {
+                    g.unlock();
+                    LinkChange change;
+                    change.kind = LinkChange::Kind::Lost;
+                    change.problem = problem;
+                    tell( change );
+                }
                 continue;
             }
             Outgoing sent = std::move( queue.front() );
@@ -492,6 +575,18 @@ bool ProxySession::waitUntilQuiet( std::chrono::milliseconds timeout )
     return p.cv.wait_for( g, timeout, [ &p, token ]() {
         return p.settledUpTo >= token || p.closed;
     } ) && p.settledUpTo >= token;
+}
+
+void ProxySession::setLinkObserver( std::function<void( const LinkChange& )> observer )
+{
+    std::lock_guard<std::mutex> g( m_impl->m );
+    m_impl->observer = std::move( observer );
+}
+
+bool ProxySession::connected() const
+{
+    std::lock_guard<std::mutex> g( m_impl->m );
+    return m_impl->connected;
 }
 
 void ProxySession::dropConnection()

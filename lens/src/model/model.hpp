@@ -547,6 +547,36 @@ public:
     void setCapabilities( const us::Capabilities& caps );
     const us::Capabilities& capabilities() const { return m_caps; }
 
+    // -- the session's reach (gate G7.3, G7.4) ---------------------------------
+
+    /**
+     * How a session that was out of reach came back. The model does not
+     * know why a session can be out of reach -- a socket, a crashed core --
+     * only what the composition root tells it, here.
+     */
+    enum class SessionReturn {
+        Resumed,    //!< the same session; nothing it said was missed
+        Expired,    //!< the same session, but what it said meanwhile is lost
+        Replaced,   //!< another session: nothing of the old one's is there
+    };
+
+    /**
+     * The session cannot be reached. Lens goes on -- every request made
+     * meanwhile waits for it -- and the status line says "degraded".
+     */
+    void sessionLost( const std::string& why );
+
+    /**
+     * It can again. Expired and Replaced each make what lens shows
+     * consistent with the session as it now is: the live query is ended,
+     * the catalogue listed again; Replaced also forgets the old world's
+     * undo, results and debugger, and begins the image session again -- the
+     * journal the lost core kept, then the image it had -- as at start.
+     */
+    void sessionBack( SessionReturn how, const us::Capabilities& caps );
+
+    bool sessionDegraded() const { return m_degraded; }
+
     CommandTable&       commands()       { return m_commands; }
     const CommandTable& commands() const { return m_commands; }
 
@@ -662,6 +692,12 @@ private:
     BufferId         m_confirmBuffer = kNoBuffer;
 
     us::Capabilities m_caps;
+
+    bool        m_degraded = false;
+    std::string m_degradedWhy;
+
+    /** sessionBack()'s half for Expired and Replaced. */
+    void resyncSession( bool replaced );
 };
 
 /**

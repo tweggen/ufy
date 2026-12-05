@@ -408,6 +408,15 @@ differently and merging them is the usual mistake:
 | **Infrastructure** — connection lost, engine crashed, request rejected | `Failed` (`fatal` distinguishes "this request" from "this session") | Status line; session marked degraded |
 
 A no-solutions query is not an error; a dropped socket is not a diagnostic.
+
+*(2026-12-05, G7 step 3.)* A connection lost is not a `Failed` after all:
+an event has a place in the session's `seq` order, and the loss comes
+from no core -- it happens while the order is interrupted. `ProxySession`
+tells it beside the stream instead (`setLinkObserver`: `Lost`, then
+`Resumed`, `Expired` or `Replaced`), ordered with the events, and the
+front end marks the session degraded from that. A refused request is
+still a `Failed`, and so is an expired resume point, which the server
+puts in the stream as before.
 `UnifyError` maps to `Diagnostic{Severity::Error}` and increments the
 query's error count without aborting it — matching what `unify-run` already
 does with `getErrorCount()`.
@@ -442,6 +451,14 @@ Until the credential exists (step 3), `unify-lensd` refuses every address
 that is not loopback rather than accept one without it. A front end that
 quits does not `close()` a daemon's session: closing releases the world
 for everyone, and keeping it is what the daemon is for.
+
+*(2026-12-05, G7 step 3.)* The credential is a token: the first line of a
+file named with `--token-file`, or `$UNIFY_LENSD_TOKEN`, on both sides. A
+non-loopback `--listen` without one refuses to start; with one, the daemon
+warns that TLS is not implemented. A Hello without the token is refused
+("this server requires a token"), and one with a wrong token ("the token
+is wrong"). A connection that has not said hello within
+`SessionServer::Options::handshakeTimeout` (10 s) is let go.
 
 ## 8. Contract suite (D7)
 

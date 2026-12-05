@@ -345,6 +345,24 @@ set_tests_properties(lens-image PROPERTIES TIMEOUT 300)
 add_test(NAME lens-image-remote COMMAND lens-image-test --remote)
 set_tests_properties(lens-image-remote PROPERTIES TIMEOUT 300)
 
+# G7.3 and G7.4: the engine across a socket going out of reach, and coming
+# back -- the same session, one that expired, one replaced. Remote only.
+add_executable(lens-remote-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/remote-test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/layouts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app/session-bridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/model.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/view.cpp"
+)
+target_link_libraries(lens-remote-test PRIVATE lens-model lens-modreg lens-layout
+                                             vault-unify-core vault-unify-remote)
+target_include_directories(lens-remote-test PRIVATE "${LENS_UNIFY_DIR}/src")
+if(NOT MSVC)
+    target_compile_options(lens-remote-test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME lens-remote COMMAND lens-remote-test)
+set_tests_properties(lens-remote PROPERTIES TIMEOUT 300)
+
 add_executable(lens-grid-test "${CMAKE_CURRENT_SOURCE_DIR}/test/grid-test.cpp")
 target_link_libraries(lens-grid-test PRIVATE lens-model)
 if(NOT MSVC)
@@ -500,6 +518,7 @@ if(UNIX AND LENS_BUILD_TERM)
         NAME lens-pty-interaction
         COMMAND lens-pty-interaction-test "$<TARGET_FILE:unify-lens>"
                 "$<TARGET_FILE:unify-run>" "${LENS_UNIFY_RUN_READLINE}"
+                "$<TARGET_FILE:unify-lensd>"
     )
     set_tests_properties(lens-pty-interaction PROPERTIES
         SKIP_RETURN_CODE 77

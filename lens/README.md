@@ -186,6 +186,7 @@ unify-lens [options]
   --script FILE         replay a key script, dump the screen, exit
   --session             start a Unify engine (default interactively)
   --connect HOST:PORT   use the engine unify-lensd serves there instead
+  --token-file FILE     the daemon's token (or $UNIFY_LENSD_TOKEN)
   --welcome             open help at startup (default interactively)
   --history FILE        keep transcript history in FILE
   --no-session / --no-welcome / --no-history
@@ -212,10 +213,18 @@ and the Image panel says so. The world is the daemon's too: quitting lens
 leaves it there for the next `unify-lens --connect`. Stop the daemon with
 Ctrl-C.
 
-The connection is neither encrypted nor authenticated, so the daemon only
-listens on loopback. For an engine on another machine, tunnel to it:
-`ssh -N -L 7411:127.0.0.1:7411 HOST`, then connect to `127.0.0.1:7411`
-here.
+If the daemon cannot be reached, the status line says **degraded** and
+lens goes on; what you ask meanwhile is sent when it is back. A daemon
+that was restarted is a new engine: lens ends the query that was running,
+shows the new world, and offers to recover the old one from its journal.
+F1 while degraded, or the help topic *A remote engine*, says more.
+
+The daemon listens on loopback unless told otherwise. Any other address
+needs a token -- the first line of a file given to both programs with
+`--token-file`, or `UNIFY_LENSD_TOKEN` -- and even then nothing is
+encrypted: TLS is not implemented. For an engine on another machine,
+tunnel to it: `ssh -N -L 7411:127.0.0.1:7411 HOST`, then connect to
+`127.0.0.1:7411` here.
 
 ### The transcript
 

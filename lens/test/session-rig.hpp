@@ -46,6 +46,13 @@ inline bool& remoteSubject()
     return remote;
 }
 
+/** Events a remote subject's server keeps for a resume (G7.4's tests shrink it). */
+inline std::uint32_t& remoteResumeBuffer()
+{
+    static std::uint32_t events = 4096;
+    return events;
+}
+
 /**
  * `--remote` in argv makes every Rig of this run connect to its engine over
  * loopback. Prints which, so a log says which subject failed.
@@ -76,18 +83,8 @@ public:
         if ( remoteSubject() ) {
             /* What unify-lensd is, in this process. */
             vault::unify::setDebugTraceEnabled( false );
-            m_local = std::make_shared<vault::unify::session::LocalSession>();
-            if ( m_local->start() != 0 ) {
-                UT_FAIL( "cannot start the engine behind the server" );
-            }
-            vault::unify::remote::SessionServer::Options serve;
-            const auto local = m_local;
-            serve.quiet = [ local ]() { local->waitUntilQuiet(); };
-            m_server = std::make_unique<vault::unify::remote::SessionServer>( m_local, serve );
-            if ( m_server->start() != 0 ) {
-                UT_FAIL( "cannot serve the engine: " << m_server->lastError() );
-            }
-            error = m_bridge.connect( "127.0.0.1", m_server->port() );
+            serveEngine();
+            error = m_bridge.connect( "127.0.0.1", m_port );
         } else {
             error = m_bridge.start();
         }
@@ -138,7 +135,7 @@ public:
                     m_lastQuery = transcript().liveQuery;
                 }
             }
-            if ( !m_issued.empty() ) {
+            if ( !m_issued.empty() && m_autoSettle ) {
                 settle();
             }
         }
@@ -169,12 +166,9 @@ public:
             if ( !m_bridge.settle() ) {
                 UT_FAIL( "the engine's sync point never came back" );
             }
-            const std::vector<us::Event> events = m_bridge.drain();
-            for ( const us::Event& event : events ) {
-                m_model.foldSession( event );
-            }
+            const std::size_t delivered = m_bridge.deliver( m_model );
             const std::vector<CommandRequest> asked = m_model.takeRequests();
-            if ( asked.empty() && events.empty() ) {
+            if ( asked.empty() && delivered == 0 ) {
                 break;
             }
             for ( const CommandRequest& request : asked ) {
@@ -199,6 +193,37 @@ public:
     }
 
     SessionBridge& bridge() { return m_bridge; }
+
+    // -- a remote subject's daemon (G7.3, G7.4) --------------------------------
+
+    vault::unify::remote::SessionServer& server() { return *m_server; }
+
+    /**
+     * The daemon restarted: its engine and server gone, a new engine served
+     * on the same port. Nothing of the old one's is left but its files.
+     */
+    void replaceEngine()
+    {
+        m_server.reset();
+        m_local.reset();
+        serveEngine();
+    }
+
+    /**
+     * Fold what has arrived and issue what it asks for, without waiting
+     * for the engine -- which, while it is out of reach, would not answer.
+     */
+    void pump()
+    {
+        m_bridge.deliver( m_model );
+        for ( const CommandRequest& request : m_model.takeRequests() ) {
+            ++m_asked[ request.kind ];
+            m_bridge.issue( m_model, request );
+        }
+    }
+
+    /** Whether a key that issued requests waits for the engine after it. */
+    void setAutoSettle( bool on ) { m_autoSettle = on; }
 
     /**
      * The engine itself, whichever side of a socket it is on -- for a test
@@ -260,6 +285,27 @@ private:
      * before the server lets go of the engine. */
     std::shared_ptr<vault::unify::session::LocalSession> m_local;
     std::unique_ptr<vault::unify::remote::SessionServer> m_server;
+    std::uint16_t m_port = 0;   //!< the same across replaceEngine()
+    bool m_autoSettle = true;
+
+    /** What unify-lensd is, in this process: on m_port once one was chosen. */
+    void serveEngine()
+    {
+        m_local = std::make_shared<vault::unify::session::LocalSession>();
+        if ( m_local->start() != 0 ) {
+            UT_FAIL( "cannot start the engine behind the server" );
+        }
+        vault::unify::remote::SessionServer::Options serve;
+        serve.port = m_port;
+        serve.resumeBuffer = remoteResumeBuffer();
+        const auto local = m_local;
+        serve.quiet = [ local ]() { local->waitUntilQuiet(); };
+        m_server = std::make_unique<vault::unify::remote::SessionServer>( m_local, serve );
+        if ( m_server->start() != 0 ) {
+            UT_FAIL( "cannot serve the engine: " << m_server->lastError() );
+        }
+        m_port = m_server->port();
+    }
 
     Model m_model;
     SessionBridge m_bridge;

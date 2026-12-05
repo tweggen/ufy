@@ -90,6 +90,13 @@ struct Options {
     std::uint16_t connectPort = 0;
 
     /**
+     * The daemon's token (G7.7): the first line of this file, or else
+     * $UNIFY_LENSD_TOKEN -- never an argument, which every user of the
+     * machine can read.
+     */
+    std::string   tokenFile;
+
+    /**
      * The image named on the command line: loaded at start, and where the
      * journal is kept, beside it (G4.13). Empty for a fresh world.
      */
@@ -143,6 +150,8 @@ void printUsage( std::FILE* out )
         "  --session             start a Unify engine (default interactively)\n"
         "  --connect HOST:PORT   use the engine unify-lensd serves there\n"
         "                        instead; paths are then the daemon's\n"
+        "  --token-file FILE     the daemon's token, in FILE's first line\n"
+        "                        (default: $UNIFY_LENSD_TOKEN, if set)\n"
         "  --welcome             open help at startup (default interactively)\n"
         "  --no-welcome          start without the help panel\n"
         "  --trace=model         after each step print where the selection\n"
@@ -301,6 +310,10 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             }
             out.connect = true;
             out.session = true;
+        } else if( name == "--token-file" ) {
+            const char* v = nullptr;
+            if( !takeValue( v ) ) { out_error = "--token-file needs a file"; return false; }
+            out.tokenFile = v;
         } else if( name == "--journal" ) {
             out.journal = true;
             out.journalNamed = true;
@@ -313,6 +326,10 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             out_error = "unknown option '" + arg + "'";
             return false;
         }
+    }
+    if( !out.tokenFile.empty() && !out.connect ) {
+        out_error = "--token-file is for --connect";
+        return false;
     }
     if( out.connect && out.noSession ) {
         out_error = "--connect and --no-session contradict each other";
@@ -528,9 +545,27 @@ std::string traceLine( const Model& model, const std::string& what )
 /** Lens's own engine, or the daemon's. */
 std::string startSession( SessionBridge& bridge, const Options& options )
 {
-    return options.connect
-        ? bridge.connect( options.connectHost, options.connectPort )
-        : bridge.start();
+    if( !options.connect ) {
+        return bridge.start();
+    }
+    std::string token;
+    if( !options.tokenFile.empty() ) {
+        std::ifstream in( options.tokenFile.c_str(), std::ios::binary );
+        if( !in ) {
+            return "cannot read the token file '" + options.tokenFile + "'";
+        }
+        std::getline( in, token );
+        while( !token.empty() && ( token.back() == '\r' || token.back() == ' '
+                                   || token.back() == '\t' ) ) {
+            token.pop_back();
+        }
+        if( token.empty() ) {
+            return "the token file '" + options.tokenFile + "' has no token in its first line";
+        }
+    } else if( const char* fromEnvironment = std::getenv( "UNIFY_LENSD_TOKEN" ) ) {
+        token = fromEnvironment;
+    }
+    return bridge.connect( options.connectHost, options.connectPort, token );
 }
 
 
@@ -594,12 +629,9 @@ int runScript( const Options& options )
                 lost = true;
                 return;
             }
-            const std::vector<us::Event> events = bridge.drain();
-            for( std::size_t i = 0; i < events.size(); ++i ) {
-                model.foldSession( events[i] );
-            }
+            const std::size_t delivered = bridge.deliver( model );
             const std::vector<CommandRequest> asked = model.takeRequests();
-            if( asked.empty() && events.empty() ) {
+            if( asked.empty() && delivered == 0 ) {
                 break;
             }
             for( std::size_t i = 0; i < asked.size(); ++i ) {
@@ -769,10 +801,7 @@ int runInteractive( const Options& options )
          * carries on, which is the rule the whole boundary was shaped
          * around.
          */
-        const std::vector<us::Event> events = bridge.drain();
-        for( std::size_t i = 0; i < events.size(); ++i ) {
-            model.foldSession( events[i] );
-        }
+        ( void ) bridge.deliver( model );
         /* What those events asked for -- see Model::takeRequests(). */
         const std::vector<CommandRequest> asked = model.takeRequests();
         for( std::size_t i = 0; i < asked.size(); ++i ) {

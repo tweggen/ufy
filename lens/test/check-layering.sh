@@ -102,14 +102,15 @@ done
 # since a comment that needs the name is where such a branch would start.
 # What they may know is what describe() says: Capabilities::location, a
 # fact about the core like any other, which the status line and the Image
-# panel show (SESSION-API.md section 7).
+# panel show (SESSION-API.md section 7). The help may name the programs --
+# unify-lensd is something a user runs -- but not the classes behind them.
 
 for LAYER in model panels; do
     if [ ! -d "${SRC}/${LAYER}" ]; then
         continue
     fi
     IMPL_HITS="$(grep -rnw --include='*.hpp' --include='*.cpp' \
-        -E 'LocalSession|ProxySession|SessionServer|FakeSession|ScriptedSession|SessionBridge|unify-lensd' \
+        -E 'LocalSession|ProxySession|SessionServer|FakeSession|ScriptedSession|SessionBridge' \
         "${SRC}/${LAYER}" 2>/dev/null || true)"
     if [ -n "$IMPL_HITS" ]; then
         report "G7.6: ${LAYER}/ names a session implementation:"
