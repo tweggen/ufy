@@ -98,7 +98,10 @@ private:
     std::map<KeySeq, std::string> m_bindings;
 };
 
-/** The stock bindings of UI.md section 2 and its hint line. */
+/**
+ * The shell's own stock bindings -- UI.md section 2. The panels bind theirs
+ * (Module::bindKeys); installDefaults() in model/ assembles the whole map.
+ */
 Keymap defaultKeymap();
 
 } // namespace lens

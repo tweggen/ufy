@@ -59,7 +59,7 @@ if [ -n "$FTXUI_HITS" ]; then
     printf '%s\n' "$FTXUI_HITS" | sed 's/^/    /' >&2
 fi
 
-# --- G1.6: model/ and panels/ see no engine header -------------------------
+# --- G1.6: model/, panels/ and modules/ see no engine header -------------------------
 #
 # Matched on the include line, not on any mention of the name, so a comment
 # explaining why an engine type must not appear here does not trip the gate.
@@ -67,7 +67,7 @@ fi
 # and for the same reason: the rule has to be explainable in the file that
 # obeys it.
 
-for LAYER in model panels; do
+for LAYER in model panels modules; do
     if [ ! -d "${SRC}/${LAYER}" ]; then
         continue
     fi
@@ -93,7 +93,7 @@ for LAYER in model panels; do
     fi
 done
 
-# --- G7.6: model/ and panels/ do not know which session they have ---------
+# --- G7.6: model/, panels/ and modules/ do not know which session they have ---------
 #
 # Whether the engine is lens's own or across a socket is the bridge's
 # business (app/session-bridge.cpp); a panel that behaved differently when
@@ -105,7 +105,7 @@ done
 # panel show (SESSION-API.md section 7). The help may name the programs --
 # unify-lensd is something a user runs -- but not the classes behind them.
 
-for LAYER in model panels; do
+for LAYER in model panels modules; do
     if [ ! -d "${SRC}/${LAYER}" ]; then
         continue
     fi
@@ -115,6 +115,28 @@ for LAYER in model panels; do
     if [ -n "$IMPL_HITS" ]; then
         report "G7.6: ${LAYER}/ names a session implementation:"
         printf '%s\n' "$IMPL_HITS" | sed 's/^/    /' >&2
+    fi
+done
+
+# --- G9.3: model/, panels/ and modules/ perform no I/O and do not block ------
+#
+# A module's `view` performs no I/O and its `fold` does not block (UI.md
+# section 7.2) -- and neither does anything else on this side of the app.
+# What can be checked without running anything is that the headers I/O and
+# waiting need are not there: files, streams to the outside, the C stdio,
+# the filesystem, the OS, threads and sleeping. String streams are not I/O
+# and stay allowed. What a module wants read or written it asks the app for,
+# as a request; the answer comes back as an event.
+for LAYER in model panels modules; do
+    if [ ! -d "${SRC}/${LAYER}" ]; then
+        continue
+    fi
+    IO_HITS="$(grep -rn --include='*.hpp' --include='*.cpp' \
+        -E '#[[:space:]]*include[[:space:]]*<(fstream|iostream|cstdio|stdio\.h|filesystem|unistd\.h|windows\.h|io\.h|fcntl\.h|thread|mutex|condition_variable|future|chrono)>' \
+        "${SRC}/${LAYER}" 2>/dev/null || true)"
+    if [ -n "$IO_HITS" ]; then
+        report "G9.3: ${LAYER}/ includes a header for I/O or waiting:"
+        printf '%s\n' "$IO_HITS" | sed 's/^/    /' >&2
     fi
 done
 
@@ -138,6 +160,6 @@ for LAYER in layout modreg; do
 done
 
 if [ "$STATUS" -eq 0 ]; then
-    echo "G1.5/G1.6/G7.6: lens layering is clean."
+    echo "G1.5/G1.6/G7.6/G9.3: lens layering is clean."
 fi
 exit "$STATUS"

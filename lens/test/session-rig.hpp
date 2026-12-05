@@ -74,8 +74,7 @@ public:
     explicit Rig( const char* layout = "run", int w = 120, int h = 40 )
     {
         m_model.setGeometry( w, h );
-        registerShellCommands( m_model );
-        m_model.keymap() = defaultKeymap();
+        installDefaults( m_model );
         applyStockLayout( m_model, layout );
         m_model.rebuildHelp();
 

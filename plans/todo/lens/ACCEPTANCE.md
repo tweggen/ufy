@@ -17,11 +17,11 @@ by gates whose criteria are executable.
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
 > | **G8** Platform | **CLOSED** 2026-12-05 | both steps: CI on Linux, macOS and Windows with lens under the sanitizers; the Git Bash refusal, VT on, the screen read back on a pty and on ConPTY, monochrome checked on every golden frame; G8.1–G8.5 and H |
-> | **G9** Extension | not started | |
+> | **G9** Extension | **PARTIAL** | step 1 of 3: the module interface, the nine panels ported onto it, the conformance test |
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
-> 115/115 on `build/lens`; CI builds and tests on Linux, macOS and
+> 116/116 on `build/lens`; CI builds and tests on Linux, macOS and
 > Windows/MSVC, with lens under the sanitizers on Linux and macOS.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
@@ -1621,6 +1621,51 @@ Three harnesses, all in the repo's established golden style
 | G9.4 | Its golden screens at 80×24 and 120×40 are recorded by the standard harness with no harness change. |
 | G9.5 | Removing the module's `CMakeLists.txt` line builds cleanly and its commands, menu entries and help topics all disappear. |
 | **H** | Its help topics are reachable via `F1` and appear in the generated command page — obtained from the interface, not written into lens. |
+
+> **Progress note (2026-12-05). G9, step 1 of 3: the interface, and the
+> nine panels on it.** G9 needs lens to have what a module plugs into
+> before a module can be added without touching lens; this step builds it.
+> Step 2 is the config file (G9.2's rebinding) and the path a module's I/O
+> takes; step 3 is the test-runner module, the gate PR itself.
+>
+> - **The interface.** `lens/src/model/module.hpp`: a `Module` gives
+>   commands, default key bindings, help topics, panels, and sees every
+>   session event; a `Panel` is `fold` and `view` plus its title, its F1
+>   topic and how its viewport follows its cursor. Registered statically
+>   (`LENS_MODULE`), linked as object libraries (`lens_module()` in
+>   lens/CMakeLists.txt) so the self-registration cannot be dropped, and
+>   ordered by `ModuleInfo::order`. A module of its own keeps state in a
+>   slot of the Model (`makeState()`, `Model::moduleState()`), since
+>   modules are singletons and `view` must stay a function of the model.
+>   UI.md section 7.1 has a dated note on how this differs from its sketch.
+> - **The nine panels are modules** (`lens/src/panels/`), as UI.md section
+>   3 always said -- "none is privileged in the code". Each owns its view,
+>   its keys, its scrolling, its F1 topic, its commands, its default
+>   bindings and its help pages; `model.cpp` and `view.cpp` reach every one
+>   through the registry, and keep only the shell's own tiles (the palette,
+>   the confirmation dialog, the placeholder). `PanelKind` became a name, so
+>   a module can add a kind. What the panels show stays in the Model's own
+>   members, folded from the session by the Model, because they share it.
+>   **All 42 golden screens are byte-identical across the port**, and
+>   every model, interaction, session and pty test passed unchanged but for
+>   construction: each built its model with the same two lines, which are
+>   now one, `installDefaults()`. The default keymap lost the panels'
+>   bindings to the panels; its test says so.
+> - **G9.3, ahead of the module it is for.** `lens-module` runs the
+>   conformance test over every module linked in -- the nine, and any
+>   added later, with no edit to the test: the same model draws the same
+>   grid and drawing changes nothing; two equal models given the same keys
+>   ask for the same things and end equal; no fold takes long enough to be
+>   blocking. Checked to fail on a `view` that is not a function of the
+>   model. "No I/O" is checked where it can be without running anything:
+>   the layering gate now forbids `model/`, `panels/` and `modules/` the
+>   headers I/O and waiting need, and knows `modules/` as a layer.
+> - **G9.2, rehearsed.** The same test defines a probe module lens has
+>   never heard of, in the test binary only. With no lens change it gets a
+>   menu entry, a hint-line key (F6, which works), an `M-x` entry, a tile
+>   that draws and takes keys, session events, and help topics reachable by
+>   F1 and listed on the generated command page. The config-file rebinding
+>   is step 2's.
 
 ---
 

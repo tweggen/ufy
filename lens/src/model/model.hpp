@@ -38,6 +38,7 @@
 #include "transcript.hpp"
 
 #include <functional>
+#include <map>
 #include <memory>
 
 #include <string>
@@ -49,23 +50,47 @@ namespace lens {
  * Which panel a buffer is.
  *
  * The shell knows about tiles, not about what is in them -- UI.md section 3:
- * "none is privileged in the code". This enum is how a tile decides which
- * fold and which view to use, not a list of things the shell special-cases.
+ * "none is privileged in the code". A kind is a name, not an enumerator, so a
+ * module lens has never heard of can add one (module.hpp, gate G9); the
+ * shell finds the panel that draws a kind in the registry, panelFor(). The
+ * names below are the kinds lens ships -- its own three (Placeholder, and
+ * the two dialogs) and the nine panels of src/panels/.
  */
-enum class PanelKind {
-    Placeholder,   //!< a named box, until the real panel arrives
-    Help,
-    Palette,
-    Transcript,
-    Solutions,     //!< G5.1
-    Inspector,     //!< G5.2
-    Diagnostics,   //!< G5.3
-    Source,        //!< G5.3's target, and G3.2's definition view
-    Catalogue,     //!< G3.1
-    Image,         //!< G4: the image, its startup goal, save/load/insert
-    Confirm,       //!< G4.12: "load over unsaved changes?" -- a dialog tile
-    Trace          //!< G6: goal stack, breakpoints, the trace
+class PanelKind {
+public:
+    constexpr explicit PanelKind( const char* id ) : m_id( id ) {}
+
+    const char* id() const { return m_id; }
+
+    bool operator == ( const PanelKind& o ) const;
+    bool operator != ( const PanelKind& o ) const { return !( *this == o ); }
+
+    static const PanelKind Placeholder;   //!< a named box, until the real panel arrives
+    static const PanelKind Help;
+    static const PanelKind Palette;
+    static const PanelKind Transcript;
+    static const PanelKind Solutions;     //!< G5.1
+    static const PanelKind Inspector;     //!< G5.2
+    static const PanelKind Diagnostics;   //!< G5.3
+    static const PanelKind Source;        //!< G5.3's target, and G3.2's definition view
+    static const PanelKind Catalogue;     //!< G3.1
+    static const PanelKind Image;         //!< G4: the image, its startup goal, save/load/insert
+    static const PanelKind Confirm;       //!< G4.12: "load over unsaved changes?" -- a dialog tile
+    static const PanelKind Trace;         //!< G6: goal stack, breakpoints, the trace
+
+private:
+    const char* m_id;
 };
+
+/* Defined in module.cpp -- constant-initialised, so usable from any static
+ * initialiser, a module's registrar included. */
+
+/** A module's own state, kept in the Model -- module.hpp says why there. */
+class ModuleState {
+public:
+    virtual ~ModuleState() = default;
+};
+
 
 /** The Help panel's own state (UI.md section 5.3). */
 struct HelpState {
@@ -149,6 +174,9 @@ struct Buffer {
     HelpState       help;
     PaletteState    palette;
     TranscriptState transcript;
+
+    /** A module panel's own per-tile state, if it keeps any (module.hpp). */
+    std::shared_ptr<ModuleState> panelState;
 };
 
 /** Terminal events and session events, folded through one function. */
@@ -426,6 +454,16 @@ public:
      */
     std::vector<CommandRequest> takeRequests();
 
+    /** Ask for `request` from a session fold -- a module's onSessionEvent. */
+    void queueRequest( const CommandRequest& request ) { m_outbox.push_back( request ); }
+
+    /**
+     * A module's state, made by its makeState() the first time it is asked
+     * for; null for a module that keeps none, or one not registered.
+     */
+    ModuleState*       moduleState( const std::string& moduleId );
+    const ModuleState* moduleState( const std::string& moduleId ) const;
+
     /** Ask for a fresh listing, unless one is already on its way. */
     void refreshCatalogue();
 
@@ -612,6 +650,9 @@ private:
     friend std::vector<CommandRequest> fold( Model&, const Event& );
     friend std::vector<CommandRequest> acceptPrompt( Model& );
 
+    /** foldSession() before the modules have their turn. */
+    void foldSessionShell( const us::Event& event );
+
     /** The results half of foldSession(): tables, trees, diagnostics. */
     void foldResults( const us::Event& event );
 
@@ -698,6 +739,9 @@ private:
 
     us::Capabilities m_caps;
 
+    /* mutable: made on first use, by a const reader as much as by fold. */
+    mutable std::map<std::string, std::unique_ptr<ModuleState>> m_moduleStates;
+
     bool        m_degraded = false;
     std::string m_degradedWhy;
 
@@ -723,8 +767,19 @@ std::vector<CommandRequest> submitTranscriptLine( Model& model, Buffer& buffer,
                                                   const std::string& line,
                                                   bool traced = false );
 
-/** Register the shell's own commands. Called once, by the composition root. */
+/**
+ * Register the shell's own commands and every module's -- in that order,
+ * but for the shell's last few, which close the table (module.hpp).
+ */
 void registerShellCommands( Model& model );
+
+/**
+ * What every model starts with: the commands (registerShellCommands), the
+ * default key bindings -- the shell's and every module's -- and the help
+ * built from both. The composition root and every test that wants "lens as
+ * shipped" call this one function, so none of them can forget a module.
+ */
+void installDefaults( Model& model );
 
 } // namespace lens
 

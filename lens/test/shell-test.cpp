@@ -21,6 +21,7 @@
 
 #include "../src/app/layouts.hpp"
 #include "../src/model/model.hpp"
+#include "../src/model/module.hpp"
 #include "../src/model/transcript.hpp"
 #include "../src/modreg/help.hpp"
 #include "../src/model/view.hpp"
@@ -37,8 +38,7 @@ Model makeModel( const char* layout = "browse", int w = 120, int h = 40 )
 {
     Model model;
     model.setGeometry( w, h );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, layout );
     model.rebuildHelp();
     return model;
@@ -165,6 +165,79 @@ int main()
             }
         }
         UT_CHECK_MSG( linked, "getting-started does not link to [[platform]]" );
+    } );
+
+    // -- G9: modules ----------------------------------------------------------
+
+    registry.add( "G9 the nine panels are modules, and nothing else draws them", []() {
+        const char* const expected[] = { "transcript", "solutions", "inspector",
+                                         "source", "image", "catalogue",
+                                         "diagnostics", "trace", "help" };
+        std::vector<std::string> ids;
+        for ( const Module* module : modules() ) {
+            ids.push_back( module->info().id );
+        }
+        for ( const char* id : expected ) {
+            UT_CHECK_MSG( std::find( ids.begin(), ids.end(), id ) != ids.end(),
+                          "no module '" << id << "' is registered" );
+        }
+        /* Every panel kind but the shell's own three has a panel. */
+        for ( const PanelKind& kind : { PanelKind::Help, PanelKind::Transcript,
+                                        PanelKind::Solutions, PanelKind::Inspector,
+                                        PanelKind::Diagnostics, PanelKind::Source,
+                                        PanelKind::Catalogue, PanelKind::Image,
+                                        PanelKind::Trace } ) {
+            UT_CHECK_MSG( panelFor( kind ) != NULL, "nothing draws " << kind.id() );
+        }
+        for ( const PanelKind& kind : { PanelKind::Placeholder, PanelKind::Palette,
+                                        PanelKind::Confirm } ) {
+            UT_CHECK_MSG( panelFor( kind ) == NULL, kind.id() << " is the shell's" );
+        }
+    } );
+
+    registry.add( "G9 the assembled keymap has the shell's keys and every module's", []() {
+        Model model = makeModel();
+        struct Expected { const char* keys; const char* command; };
+        const Expected expected[] = {
+            { "C-x 2", "window.split-rows" },     /* the shell's */
+            { "F1",    "help.contextual" },
+            { "F2",    "image.save" },            /* Image */
+            { "F3",    "source.redefine" },       /* Source */
+            { "Tab",   "edit.complete" },
+            { "C-x C-z", "world.undo" },
+            { "F5",    "transcript.rerun" },      /* Transcript */
+            { "C-c",   "query.cancel" },          /* Solutions */
+            { "F9",    "debug.trace" },           /* Trace */
+            { "F4",    "debug.continue" },
+        };
+        for ( const Expected& e : expected ) {
+            KeySeq seq;
+            UT_CHECK( parseKeySeq( e.keys, seq ) );
+            UT_CHECK_MSG( model.keymap().lookup( seq ) == e.command,
+                          "'" << e.keys << "' should run " << e.command << ", got '"
+                              << model.keymap().lookup( seq ) << "'" );
+        }
+    } );
+
+    registry.add( "G9 the modules' commands keep the order the menus were made in", []() {
+        Model model = makeModel();
+        std::vector<std::string> ids;
+        for ( const Command& c : model.commands().all() ) {
+            ids.push_back( c.id() );
+        }
+        const auto at = [ & ]( const char* id ) {
+            return std::find( ids.begin(), ids.end(), id ) - ids.begin();
+        };
+        /* The shell's first, the panels' in their order, and Quit last. */
+        UT_CHECK( at( "app.abort" ) < at( "transcript.rerun" ) );
+        UT_CHECK( at( "transcript.write-file" ) < at( "query.cancel" ) );
+        UT_CHECK( at( "view.solutions" ) < at( "view.inspector" ) );
+        UT_CHECK( at( "view.inspector" ) < at( "source.redefine" ) );
+        UT_CHECK( at( "world.undo" ) < at( "view.image" ) );
+        UT_CHECK( at( "image.recover" ) < at( "view.catalogue" ) );
+        UT_CHECK( at( "view.catalogue" ) < at( "view.diagnostics" ) );
+        UT_CHECK( at( "view.diagnostics" ) < at( "debug.trace" ) );
+        UT_CHECK_EQ( ids.back(), std::string( "app.quit" ) );
     } );
 
     registry.add( "H F1 opens help, and never does nothing", []() {

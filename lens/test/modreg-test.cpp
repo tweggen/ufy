@@ -177,6 +177,8 @@ int main()
                       "a complete binding is not a prefix of itself" );
     } );
 
+    /* The shell's own. The panels bind theirs as modules -- F2, F3, Tab and
+     * the rest; shell-test checks the assembled map (G9). */
     registry.add( "the default keymap binds the tiling commands of UI.md", []() {
         const Keymap map = defaultKeymap();
 
@@ -186,7 +188,6 @@ int main()
             { "C-x 3", "window.split-columns" },
             { "C-x 0", "window.close" },
             { "C-x 1", "window.maximise" },
-            { "Tab",   "edit.complete" },     /* completes in Source; next tile elsewhere */
             { "C-x o", "window.focus-next" },
             { "S-Tab", "window.focus-prev" },
             { "F1",    "help.contextual" },

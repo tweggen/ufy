@@ -478,12 +478,8 @@ bool readKeyScript( const std::string& path, std::vector<ScriptStep>& out_steps,
 void buildModel( Model& model, const Options& options, int width, int height )
 {
     model.setGeometry( width, height );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, options.layout );
-
-    /* After both, so the generated keymap page reflects real bindings. */
-    model.rebuildHelp();
 
     if( options.welcome ) {
         model.openHelp( HelpBook::welcomeTopicId(), /* takeLargestTile */ true );

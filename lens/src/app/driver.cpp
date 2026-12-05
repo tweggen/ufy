@@ -16,10 +16,8 @@ namespace lens {
 Driver::Driver( const std::string& layout, int width, int height )
 {
     m_model.setGeometry( width, height );
-    registerShellCommands( m_model );
-    m_model.keymap() = defaultKeymap();
+    installDefaults( m_model );
     applyStockLayout( m_model, layout );
-    m_model.rebuildHelp();
     record( "<start>" );
 }
 
@@ -88,19 +86,14 @@ void Driver::record( const std::string& key )
     if( m_model.menuActive() ) {
         step.focusedPanel = "Menu";
     } else if( focused ) {
-        switch( focused->kind ) {
-        case PanelKind::Help:        step.focusedPanel = "Help"; break;
-        case PanelKind::Palette:     step.focusedPanel = "Palette"; break;
-        case PanelKind::Transcript:  step.focusedPanel = "Transcript"; break;
-        case PanelKind::Solutions:
-        case PanelKind::Inspector:
-        case PanelKind::Diagnostics:
-        case PanelKind::Source:
-        case PanelKind::Catalogue:
-        case PanelKind::Image:
-        case PanelKind::Confirm:
-        case PanelKind::Trace:
-        case PanelKind::Placeholder: step.focusedPanel = focused->title; break;
+        if( focused->kind == PanelKind::Help ) {
+            step.focusedPanel = "Help";
+        } else if( focused->kind == PanelKind::Palette ) {
+            step.focusedPanel = "Palette";
+        } else if( focused->kind == PanelKind::Transcript ) {
+            step.focusedPanel = "Transcript";
+        } else {
+            step.focusedPanel = focused->title;
         }
     }
 

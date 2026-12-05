@@ -30,8 +30,7 @@ Model makeModel( const char* layout = "debug", int w = 120, int h = 40 )
 {
     Model model;
     model.setGeometry( w, h );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, layout );
     model.rebuildHelp();
     return model;

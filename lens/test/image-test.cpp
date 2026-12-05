@@ -162,8 +162,7 @@ Model engineless()
 {
     Model model;
     model.setGeometry( 120, 40 );
-    registerShellCommands( model );
-    model.keymap() = defaultKeymap();
+    installDefaults( model );
     applyStockLayout( model, "run" );
     model.rebuildHelp();
     us::Capabilities caps;
