@@ -522,7 +522,8 @@ void Model::sessionLost( const std::string& why )
 }
 
 
-void Model::sessionBack( SessionReturn how, const us::Capabilities& caps )
+void Model::sessionBack( SessionReturn how, const us::Capabilities& caps,
+                         const std::vector<us::QueryId>& starting )
 {
     m_caps = caps;
     m_degraded = false;
@@ -552,13 +553,18 @@ void Model::sessionBack( SessionReturn how, const us::Capabilities& caps )
     m_message = text.substr( 3 );
 
     if( how != SessionReturn::Resumed ) {
-        resyncSession( how == SessionReturn::Replaced );
+        resyncSession( how == SessionReturn::Replaced, starting );
     }
 }
 
 
-void Model::resyncSession( bool replaced )
+void Model::resyncSession( bool replaced, const std::vector<us::QueryId>& starting )
 {
+    const auto isStarting = [ &starting ]( us::QueryId q ) {
+        return q != us::kNoQuery
+               && std::find( starting.begin(), starting.end(), q ) != starting.end();
+    };
+
     /*
      * The live query: what it said while lens was away is not known, and
      * with a new session it is not there at all. Ended as the core would
@@ -569,7 +575,8 @@ void Model::resyncSession( bool replaced )
      */
     Buffer* buffer = transcript();
     if( buffer && buffer->transcript.liveQuery != us::kNoQuery
-        && !buffer->transcript.finished ) {
+        && !buffer->transcript.finished
+        && !isStarting( buffer->transcript.liveQuery ) ) {
         const us::QueryId lost = buffer->transcript.liveQuery;
         if( !replaced ) {
             CommandRequest cancel;
@@ -591,10 +598,15 @@ void Model::resyncSession( bool replaced )
         if( buffer ) {
             buffer->transcript.detached.clear();
         }
-        /* Results, the Inspector and the debugger showed the old one's queries. */
-        m_results = ResultsState();
-        m_inspector = InspectorState();
-        m_debug = DebugState();
+        /* Results, the Inspector and the debugger showed the old one's
+         * queries -- unless theirs is one the new session is about to run. */
+        if( !isStarting( m_results.query ) ) {
+            m_results = ResultsState();
+            m_inspector = InspectorState();
+        }
+        if( !isStarting( m_debug.query ) ) {
+            m_debug = DebugState();
+        }
 
         /* As a load does (UI.md section 8): undo does not cross worlds. */
         m_undo.entries.clear();

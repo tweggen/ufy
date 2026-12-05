@@ -43,6 +43,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vault {
 namespace unify {
@@ -67,6 +68,19 @@ public:
          * server passed on without mapping it cannot match by luck.
          */
         std::uint64_t firstId = 1;
+
+        /**
+         * A server that vanishes without closing -- a machine switched off,
+         * a cable pulled -- sends nothing more, and TCP says nothing for
+         * hours. So when the proxy has heard nothing for `heartbeat` it
+         * asks for a sync point (not a quiet one: an answer, not a wait),
+         * and when it has heard nothing for `deadAfter` it lets the
+         * connection go, as lost. Not while a quiet sync point is
+         * outstanding, which a busy core may take its time over. 0 turns
+         * it off.
+         */
+        std::chrono::milliseconds heartbeat{ 5000 };
+        std::chrono::milliseconds deadAfter{ 15000 };
     };
 
     ProxySession();
@@ -116,6 +130,15 @@ public:
         };
         Kind        kind = Kind::Lost;
         std::string problem;   //!< for Lost: why
+
+        /**
+         * For Resumed and Replaced: queries whose `solve` the session had
+         * not received -- asked while the proxy was away, or written to a
+         * connection that died unheard -- and which go to it now. They
+         * begin in the session it came back to, and are answered there:
+         * a front end that ends what it can no longer trust keeps these.
+         */
+        std::vector<us::QueryId> starting;
     };
 
     /**
@@ -181,6 +204,14 @@ public:
          * there is to shake hands, for as long as the server runs.
          */
         std::chrono::milliseconds handshakeTimeout{ 10000 };
+
+        /**
+         * How long a connected front end may say nothing before it is let
+         * go -- a proxy pings every few seconds while idle, so this is
+         * one that vanished without closing. Without it, it would stay the
+         * one front end connected, and every other be refused. 0: never.
+         */
+        std::chrono::milliseconds clientTimeout{ 30000 };
 
         /**
          * Let the session finish what it can, for a Sync with `quiet`

@@ -110,7 +110,11 @@ private:
         bool        lost = false;   //!< link: lost, or back...
         Model::SessionReturn how = Model::SessionReturn::Resumed;   //!< ...how
         std::string why;            //!< link, lost: why
+        std::vector<us::QueryId> starting;   //!< link, back: sent to it now
     };
+
+    /** The last return's `starting`, for the Expired that may follow it. */
+    std::vector<us::QueryId> m_starting;
 
     mutable std::mutex m_mutex;
     std::deque<Item> m_events;

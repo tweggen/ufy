@@ -226,6 +226,32 @@ int main( int argc, char** argv )
         UT_CHECK( !rig.model().sessionDegraded() );
     } );
 
+    registry.add( "G7.4 a query asked while the daemon was down is answered by the new one", []() {
+        Rig rig;
+        rig.setAutoSettle( false );
+        rig.stopEngine();
+        UT_CHECK( until( rig, [ & ]() { return rig.model().sessionDegraded(); } ) );
+        // Typed while it is down: a definition, then a query over it.
+        rig.submit( "colour( red );" );
+        rig.submit( "colour( $x )" );
+        const us::QueryId q = rig.lastQuery();
+        UT_CHECK( q != us::kNoQuery );
+
+        rig.startEngine();
+        UT_CHECK( until( rig, [ & ]() {
+            return hasLine( rig, "is back, but a new one" ) && !rig.model().sessionDegraded();
+        } ) );
+        rig.setAutoSettle( true );
+        rig.settle();
+
+        // Not ended as lost: the new engine ran it, after the definition.
+        UT_CHECK_MSG( !hasLine( rig, "lost with the engine" ), rig.dump() );
+        UT_CHECK_MSG( hasLine( rig, "$x = red" ), rig.dump() );
+        UT_CHECK_EQ( solutionsOf( rig, q ), std::size_t( 1 ) );
+        UT_CHECK_EQ( rig.model().results().query, q );
+        UT_CHECK_EQ( rig.model().results().solutions.size(), std::size_t( 1 ) );
+    } );
+
     registry.add( "G7.4 a resume past what the daemon kept: the query ended, the rest asked again", []() {
         remoteResumeBuffer() = 3;
         Rig rig;

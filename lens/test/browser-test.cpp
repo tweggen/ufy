@@ -461,18 +461,42 @@ int main()
          * the worst keystroke, not the average -- lag is what the worst one
          * feels like.
          */
+        /*
+         * Each keystroke timed in three runs of the filter, and its fastest
+         * kept: a machine shared with others (load 50 when this was
+         * written) stalls any one of them now and then, which is the
+         * machine, not lens. A keystroke that is really slow is slow every
+         * time, so the worst of the fastest still finds it.
+         */
         const auto budget = std::chrono::milliseconds( 50 );
+        const std::string typed = "pred_42_";
+        std::vector<std::chrono::steady_clock::duration> fastest(
+            typed.size(), std::chrono::steady_clock::duration::max() );
+        for ( int run = 0; run < 3; ++run ) {
+            for ( std::size_t k = 0; k < typed.size(); ++k ) {
+                const auto start = std::chrono::steady_clock::now();
+                Event event;
+                event.kind = Event::Kind::Key;
+                event.key = Key::character( (char32_t) typed[ k ] );
+                ( void ) fold( model, event );
+                ( void ) view( model );
+                fastest[ k ] = std::min( fastest[ k ], std::chrono::steady_clock::now() - start );
+            }
+            if ( run < 2 ) {
+                for ( std::size_t k = 0; k < typed.size(); ++k ) {
+                    Event erase;
+                    erase.kind = Event::Kind::Key;
+                    erase.key = Key::named( Key::Code::Backspace );
+                    ( void ) fold( model, erase );
+                }
+            }
+        }
         std::chrono::steady_clock::duration worst{};
-        for ( const char c : std::string( "pred_42_" ) ) {
-            const auto start = std::chrono::steady_clock::now();
-            Event event;
-            event.kind = Event::Kind::Key;
-            event.key = Key::character( (char32_t) c );
-            ( void ) fold( model, event );
-            ( void ) view( model );
-            worst = std::max( worst, std::chrono::steady_clock::now() - start );
+        for ( const auto& d : fastest ) {
+            worst = std::max( worst, d );
         }
         UT_CHECK_MSG( !model.catalogueRows().empty(), "the filter matched nothing" );
+        UT_CHECK_EQ( model.catalogue().filter, typed );   // the runs erased what they typed
         UT_CHECK_MSG( worst < budget,
                       "the slowest keystroke took "
                           << std::chrono::duration_cast<std::chrono::milliseconds>(

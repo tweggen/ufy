@@ -460,6 +460,12 @@ warns that TLS is not implemented. A Hello without the token is refused
 is wrong"). A connection that has not said hello within
 `SessionServer::Options::handshakeTimeout` (10 s) is let go.
 
+*(2026-12-05, after G7.)* Both ends notice a peer that vanished without
+closing: the proxy asks for a sync point after 5 s of silence and gives
+the connection up after 15 s (`ProxySession::Options::heartbeat`,
+`deadAfter`), and the server lets a front end go after 30 s of silence
+(`clientTimeout`) -- else a vanished one would keep every other out.
+
 ## 8. Contract suite (D7)
 
 One suite, three subjects: `LocalSession`, `FakeSession`, `ProxySession`.

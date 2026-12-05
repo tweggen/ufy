@@ -572,8 +572,14 @@ public:
      * the catalogue listed again; Replaced also forgets the old world's
      * undo, results and debugger, and begins the image session again -- the
      * journal the lost core kept, then the image it had -- as at start.
+     *
+     * `starting`: queries the session had not received, sent to it now --
+     * asked while it was out of reach. They begin in the session it came
+     * back to and will be answered there, so they are not ended, and what
+     * shows them is kept.
      */
-    void sessionBack( SessionReturn how, const us::Capabilities& caps );
+    void sessionBack( SessionReturn how, const us::Capabilities& caps,
+                      const std::vector<us::QueryId>& starting = {} );
 
     bool sessionDegraded() const { return m_degraded; }
 
@@ -697,7 +703,7 @@ private:
     std::string m_degradedWhy;
 
     /** sessionBack()'s half for Expired and Replaced. */
-    void resyncSession( bool replaced );
+    void resyncSession( bool replaced, const std::vector<us::QueryId>& starting );
 };
 
 /**

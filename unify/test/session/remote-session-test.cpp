@@ -98,6 +98,9 @@ public:
             static const char* names[] = { "Lost", "Resumed", "Expired", "Replaced" };
             std::lock_guard<std::mutex> g( m_m );
             m_lines.push_back( names[ static_cast<int>( c.kind ) ] );
+            for ( us::QueryId q : c.starting ) {
+                m_starting.push_back( q );
+            }
             if ( c.kind == ur::ProxySession::LinkChange::Kind::Lost && c.problem.empty() ) {
                 m_lines.push_back( "(a Lost without a reason)" );
             }
@@ -119,6 +122,13 @@ public:
         }
         return out;
     }
+    /** Every query told as starting, in order. */
+    std::vector<us::QueryId> starting() const
+    {
+        std::lock_guard<std::mutex> g( m_m );
+        return m_starting;
+    }
+
     /** Where `what` first is, or -1. */
     int find( const std::string& what ) const
     {
@@ -134,6 +144,7 @@ public:
 private:
     mutable std::mutex       m_m;
     std::vector<std::string> m_lines;
+    std::vector<us::QueryId> m_starting;
 };
 
 us::Origin transcript()
@@ -955,6 +966,110 @@ int main()
         rig.proxy->subscribe( other, 1 );
         rig.settle();
         UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed Expired" ) );
+    } );
+
+    registry.add( "a query asked while the server was out of reach is told as starting", []() {
+        Rig rig;
+        Log log;
+        rig.proxy->setLinkObserver( log.observer() );
+        rig.proxy->subscribe( log, 0 );
+        rig.defineNat( 3 );
+        const us::QueryId before = rig.proxy->solve( "nat( $n );", us::QueryOptions() );
+        rig.settle();
+
+        rig.server->holdConnections( true );
+        UT_CHECK( eventually( [ & ]() { return log.changes() == "Lost"; } ) );
+        const us::QueryId away = rig.proxy->solve( "nat( $n );", us::QueryOptions() );
+        rig.server->holdConnections( false );
+        rig.settle();
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed" ) );
+        // Only the one the session had not had.
+        UT_CHECK( log.starting() == std::vector<us::QueryId>{ away } );
+        UT_CHECK( before != away );
+
+        // And a daemon replaced: what was asked meanwhile goes to the new one.
+        rig.server.reset();
+        UT_CHECK( eventually( [ & ]() { return log.changes() == "Lost Resumed Lost"; } ) );
+        const us::QueryId later = rig.proxy->solve( "nat( $n );", us::QueryOptions() );
+        rig.local = std::make_shared<us::LocalSession>();
+        UT_CHECK_EQ( rig.local->start(), 0 );
+        rig.serve();
+        rig.settle();
+        UT_CHECK_EQ( log.changes(), std::string( "Lost Resumed Lost Replaced" ) );
+        UT_CHECK( log.starting() == ( std::vector<us::QueryId>{ away, later } ) );
+    } );
+
+    registry.add( "a server that goes silent without closing is found by the heartbeat", []() {
+        // Shakes hands, then reads everything and answers nothing: a
+        // machine switched off, as far as TCP can tell.
+        DeafServer deaf( []( const ur::ClientMessage& ) { return false; } );
+        ur::ProxySession proxy;
+        ur::ProxySession::Options o;
+        o.port = deaf.port;
+        o.heartbeat = std::chrono::milliseconds( 50 );
+        o.deadAfter = std::chrono::milliseconds( 300 );
+        UT_CHECK_EQ( proxy.connect( o ), 0 );
+        std::string why;
+        std::mutex  whyLock;
+        proxy.setLinkObserver( [ & ]( const ur::ProxySession::LinkChange& c ) {
+            if ( c.kind == ur::ProxySession::LinkChange::Kind::Lost ) {
+                std::lock_guard<std::mutex> g( whyLock );
+                why = c.problem;
+            }
+        } );
+        const auto began = std::chrono::steady_clock::now();
+        UT_CHECK( eventually( [ & ]() {
+            std::lock_guard<std::mutex> g( whyLock );
+            return !why.empty();
+        } ) );
+        UT_CHECK( std::chrono::steady_clock::now() - began >= std::chrono::milliseconds( 250 ) );
+        std::lock_guard<std::mutex> g( whyLock );
+        UT_CHECK_MSG( why.find( "nothing heard from 127.0.0.1:" ) != std::string::npos, why );
+    } );
+
+    registry.add( "a front end that goes silent is let go, and another is served", []() {
+        auto local = std::make_shared<us::LocalSession>();
+        UT_CHECK_EQ( local->start(), 0 );
+        ur::SessionServer::Options so;
+        so.clientTimeout = std::chrono::milliseconds( 300 );
+        auto core = local;
+        so.quiet = [ core ]() { core->waitUntilQuiet(); };
+        ur::SessionServer server( local, so );
+        UT_CHECK_EQ( server.start(), 0 );
+
+        // Connected, then nothing more -- not even a close.
+        RawClient silent( server.port() );
+        ur::Hello hello;
+        hello.client = 42;
+        silent.send( ur::ClientMessage( hello ) );
+        silent.receiveA<ur::Welcome>();
+        const auto began = std::chrono::steady_clock::now();
+        UT_CHECK( silent.closedByPeer() );
+        UT_CHECK( std::chrono::steady_clock::now() - began >= std::chrono::milliseconds( 250 ) );
+
+        // Another front end, which a vanished one would have kept out.
+        ur::ProxySession proxy;
+        ur::ProxySession::Options o;
+        o.port = server.port();
+        o.heartbeat = std::chrono::milliseconds( 50 );
+        UT_CHECK_EQ( proxy.connect( o ), 0 );
+        Rec rec;
+        proxy.subscribe( rec, 0 );
+
+        // And one that is idle but alive stays: its heartbeat is something
+        // said, well inside the server's patience.
+        std::atomic<bool> lost{ false };
+        proxy.setLinkObserver( [ &lost ]( const ur::ProxySession::LinkChange& c ) {
+            if ( c.kind == ur::ProxySession::LinkChange::Kind::Lost ) {
+                lost = true;
+            }
+        } );
+        std::this_thread::sleep_for( std::chrono::milliseconds( 1000 ) );
+        UT_CHECK( proxy.connected() );
+        proxy.listing( us::ListingFilter() );
+        UT_CHECK( proxy.waitUntilQuiet( std::chrono::seconds( 30 ) ) );
+        UT_CHECK_EQ( rec.all<us::Listing>().size(), std::size_t( 1 ) );
+        UT_CHECK( !lost );
     } );
 
     registry.add( "a server replaced by another is told as Replaced, and the stream goes on", []() {

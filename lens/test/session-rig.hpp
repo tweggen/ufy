@@ -204,10 +204,17 @@ public:
      */
     void replaceEngine()
     {
+        stopEngine();
+        startEngine();
+    }
+
+    /** replaceEngine() in two halves, for what happens between them. */
+    void stopEngine()
+    {
         m_server.reset();
         m_local.reset();
-        serveEngine();
     }
+    void startEngine() { serveEngine(); }
 
     /**
      * Fold what has arrived and issue what it asks for, without waiting

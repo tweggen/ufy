@@ -575,6 +575,11 @@ struct SessionServer::Impl : public us::EventSink {
 
         for ( ;; ) {
             ClientMessage message;
+            // A front end that says nothing for this long vanished without
+            // closing; it would otherwise keep every other one out.
+            if ( opt.clientTimeout.count() > 0 ) {
+                conn.link.setDeadline( std::chrono::steady_clock::now() + opt.clientTimeout );
+            }
             if ( !readFrame( conn.link, payload, problem )
                  || !decode( payload, message, problem ) ) {
                 break;

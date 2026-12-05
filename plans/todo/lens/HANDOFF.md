@@ -195,6 +195,12 @@ Bindings now cross the boundary as trees rather than as strings.
    loopback it is required. The help topic is `remote`. The G7 notes in
    ACCEPTANCE.md list what is known and left.
 
+   A cleanup followed (2026-12-05): a query asked while the daemon was
+   away is no longer ended when it comes back; proxy and server each
+   notice a peer that vanished without closing (a heartbeat, and a
+   client timeout); and `lens-browser`'s frame budget no longer fails on
+   a loaded machine.
+
 Everything else — G8, G9, engine item E8 — is
 untouched. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
