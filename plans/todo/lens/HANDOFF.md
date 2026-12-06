@@ -14,12 +14,11 @@ caveat, because it still governs the parts nobody has reached yet.
 
 ## 0. Where this actually stands
 
-**Gates G0, G1, G2, G4, G5, G6, G7 and G8 are CLOSED (G4 on 2026-12-02,
-G6 on 2026-12-04, G7 and G8 on 2026-12-05; see items 2, 3 and 6 below).
-G3 is done but for G3.7. G9 is under way: steps 1 and 2 of 3 -- the
-module interface with the nine panels ported onto it, the conformance
-test, lens.toml and a module's I/O path -- are done; the test-runner
-module follows. Every engine item is done: E11, real demand
+**Every gate is CLOSED but G3.7: G0, G1, G2, G4, G5, G6, G7, G8 and G9
+(G4 on 2026-12-02, G6 on 2026-12-04, G7 and G8 on 2026-12-05, G9 on
+2026-12-06; see items 2, 3 and 6 below). G3 is done but for G3.7, whose
+bounds are agreed and whose gate is deferred to the engine's next shape.
+Every engine item is done: E11, real demand
 (item 4), E15 (item 5), and E8, honest cancel, last (2026-12-05).**
 
 *(Revised 2026-11-28.)* PR #1 (G0's engine items), PR #2 (the menu bar)
@@ -36,7 +35,7 @@ ctest --test-dir build/unify --output-on-failure        # 43/43
 # lens, which builds the engine as a subproject
 cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build/lens --parallel
-ctest --test-dir build/lens --output-on-failure         # 114/114 -- see below
+ctest --test-dir build/lens --output-on-failure         # 121/121 -- see below
 
 # and the thing itself
 ./build/lens/unify-lens
@@ -211,9 +210,11 @@ test harnesses. Its second closed it: the Git Bash refusal on
 `GetConsoleMode`, VT processing switched on by lens, the C-c of `C-x C-c`
 a key rather than a signal on a Windows console, real-terminal screen
 tests on a pty and on ConPTY, and every golden frame checked for meaning
-carried by colour alone. G9 step 1 made the nine panels modules on an
-interface a new one can plug into without touching lens (ACCEPTANCE.md's
-G9 note). Engine item E8, honest
+carried by colour alone. G9 (2026-12-06) made the nine panels modules on an
+interface a new one plugs into without touching lens, added `lens.toml`
+and the path a module's I/O takes, and proved it with the test-runner
+module -- one new directory and one line in `lens/CMakeLists.txt`
+(ACCEPTANCE.md's G9 notes; `lens/README.md`, "Adding a module"). Engine item E8, honest
 cancel, is done (2026-12-05): a running goal stops at its next step,
 whether or not it ever finds a solution; see ACCEPTANCE.md's E8 note. E9 and E12 both turned out smaller than this file used to warn.
 `resetWorld()` needs no Engine shutdown, because jobs own their world. The
@@ -382,8 +383,8 @@ either confirmed or corrected — and the corrections are recorded next to
 the claims, in [ACCEPTANCE.md](ACCEPTANCE.md)'s dated notes and in
 [E7-STRUCTURED-VALUES.md](E7-STRUCTURED-VALUES.md)'s per-phase findings.
 
-**The caveat still applies to everything nobody has reached.** G3.7, G8
-and G9 are still described by
+**The caveat still applies to everything nobody has reached.** G3.7 is
+still described by
 documents written from reading. Treat those claims the way the first
 handoff asked: as hypotheses with a `file:line`, not as facts.
 
