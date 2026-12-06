@@ -445,9 +445,9 @@ jobs:
       # backend that uses it is off on Windows (unify/CMakeLists.txt).
       - name: Install Boost (vcpkg)
         run: |
-          VCPKG="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")"
-          echo "VCPKG=$VCPKG" >> "$GITHUB_ENV"
-          "$VCPKG/vcpkg.exe" install --triplet x64-windows \
+          VCPKG_ROOT="$(cygpath -m "$VCPKG_INSTALLATION_ROOT")"
+          echo "VCPKG_ROOT=$VCPKG_ROOT" >> "$GITHUB_ENV"
+          "$VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows \
             boost-spirit boost-thread boost-filesystem boost-asio
 
       # The default generator on this image is a multi-config Visual Studio
@@ -460,12 +460,26 @@ jobs:
       # grep fails it if the toolchain came from anywhere else.
       - name: Configure
         run: |
-          export VCPKG_ROOT="$VCPKG"
           cmake -S lens -B build/lens \
                 -A x64 \
                 -DVCPKG_TARGET_TRIPLET=x64-windows \
                 -DLENS_BUILD_TERM=ON | tee configure.log
           grep -q "Using vcpkg from VCPKG_ROOT" configure.log
+
+      # The other way lens/README.md offers: no VCPKG_ROOT, and vcpkg in
+      # ../vcpkg beside the checkout (a junction to the runner's here).
+      # Configure only: the build below shows that this vcpkg's Boost
+      # builds; this step shows that the default finds it.
+      - name: Configure with vcpkg in ../vcpkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Junction -Path ..\vcpkg -Target $env:VCPKG_INSTALLATION_ROOT | Out-Null
+          Remove-Item Env:VCPKG_ROOT
+          cmake -S unify -B build/unify-default -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows | Tee-Object -FilePath default.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Quiet -SimpleMatch "Using vcpkg from ../vcpkg beside the checkout" default.log)) {
+            Write-Error "the toolchain did not come from ../vcpkg"; exit 1
+          }
 
       - name: Build
         run: |

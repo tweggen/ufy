@@ -23,16 +23,24 @@ cmake_minimum_required(VERSION 3.16)
 
 # ---------------------------------------------------------------------------
 # Windows: Boost comes from vcpkg, whose toolchain file CMake does not look
-# for by itself. If none was named and VCPKG_ROOT points at a vcpkg, use it,
-# so the same `cmake -S ... -B ...` line works on every platform. Must come
-# before project(). (The same block is in unify/CMakeLists.txt.)
+# for by itself. If none was named, use the vcpkg that VCPKG_ROOT names --
+# or, without it, the one in ../vcpkg beside this checkout -- so the same
+# `cmake -S ... -B ...` line works on every platform. Must come before
+# project(). (The same block is in unify/CMakeLists.txt.)
 # ---------------------------------------------------------------------------
-if(CMAKE_HOST_WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
-    file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}" _unify_vcpkg_root)
+if(CMAKE_HOST_WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+    if(DEFINED ENV{VCPKG_ROOT})
+        file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}" _unify_vcpkg_root)
+        set(_unify_vcpkg_from "VCPKG_ROOT")
+    else()
+        get_filename_component(_unify_vcpkg_root
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../vcpkg" ABSOLUTE)
+        set(_unify_vcpkg_from "../vcpkg beside the checkout")
+    endif()
     if(EXISTS "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake")
         set(CMAKE_TOOLCHAIN_FILE "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
-            CACHE FILEPATH "vcpkg's toolchain file, found through VCPKG_ROOT")
-        message(STATUS "Using vcpkg from VCPKG_ROOT: ${_unify_vcpkg_root}")
+            CACHE FILEPATH "vcpkg's toolchain file (${_unify_vcpkg_from})")
+        message(STATUS "Using vcpkg from ${_unify_vcpkg_from}: ${_unify_vcpkg_root}")
     endif()
 endif()
 

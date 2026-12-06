@@ -22,7 +22,8 @@ works today; the short version is that the shell exists, no panel does yet.
   on Windows (see [Windows 11, with vcpkg](#windows-11-with-vcpkg)).
 - **Boost** — inherited from the engine, which lens builds as a subproject.
   See [`../unify/README.md`](../unify/README.md). On Windows this comes from
-  vcpkg via `VCPKG_ROOT`.
+  vcpkg: the one in `../vcpkg` beside the checkout, or the one `VCPKG_ROOT`
+  names.
 - **bash** — for the golden-screen and layering harnesses. CMake skips
   those tests with a warning if it is missing; the C++ tests still run. Git
   Bash counts.
@@ -46,24 +47,31 @@ repository; each module builds on its own, the way `unify/` does.
 CI's `windows-msvc` job builds and runs the whole suite this way, from Git
 Bash, on every push (`.github/workflows/unify-ci.yml`).
 
-Boost comes from vcpkg. If you have none, `git clone
-https://github.com/microsoft/vcpkg` and run its `bootstrap-vcpkg.bat` once.
-(The vcpkg that ships inside Visual Studio only does manifest mode, so it
-cannot `install` the ports below.) Then:
+Boost comes from vcpkg, and lens looks for it in `../vcpkg`, beside the
+checkout — so from the repository root, once:
 
 ```sh
-export VCPKG_ROOT="C:/path/to/vcpkg"      # or set it in Windows' environment
-"$VCPKG_ROOT/vcpkg" install --triplet x64-windows \
+git clone https://github.com/microsoft/vcpkg ../vcpkg
+../vcpkg/bootstrap-vcpkg.bat
+../vcpkg/vcpkg install --triplet x64-windows \
     boost-spirit boost-thread boost-filesystem boost-asio
+```
 
+and then, as on any platform:
+
+```sh
 cmake -S lens -B build/lens
 cmake --build build/lens --config RelWithDebInfo --parallel
 ctest --test-dir build/lens -C RelWithDebInfo --output-on-failure
 ```
 
-With `VCPKG_ROOT` set, both CMakeLists use vcpkg's toolchain file on their
-own; `-DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"`
-does the same explicitly, and wins if given. `CMAKE_BUILD_TYPE` does nothing
+A vcpkg elsewhere is found through `VCPKG_ROOT` (`export
+VCPKG_ROOT="C:/path/to/vcpkg"`, or set it in Windows' environment), which
+wins over `../vcpkg`; `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`
+wins over both. The configure output says which one it used: `Using vcpkg
+from …`. (The vcpkg that ships inside Visual Studio only does manifest mode,
+so it cannot `install` the ports above; Developer Command Prompts point
+`VCPKG_ROOT` at it, so unset it there.) `CMAKE_BUILD_TYPE` does nothing
 here: the Visual Studio generator is multi-config, so the configuration is
 chosen by `--config` and `-C`. `boost-asio` is for the remote session (G7).
 
@@ -76,7 +84,8 @@ Git Bash a Windows-style `VCPKG_ROOT` (`C:\vcpkg`) is fine — CMake accepts
 mixed separators — but quote the variable, because a path containing
 `Program Files` will otherwise split.
 
-Check `VCPKG_ROOT` is actually set *in the shell you are using*: a Windows
+If you pass `-DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/…"` yourself, check
+`VCPKG_ROOT` is actually set *in the shell you are using*: a Windows
 environment variable does not necessarily reach Git Bash, and if it is empty
 the argument becomes `/scripts/buildsystems/vcpkg.cmake`, which Git Bash
 rewrites to the Git installation prefix. The error then names a path under
@@ -129,7 +138,7 @@ Three things specific to this codebase on Windows:
   unnecessary, which is what two of them turned out to be.
 
 The engine builds on its own the same way, if that is all you want:
-`cmake -S unify -B build/unify`, with `VCPKG_ROOT` set.
+`cmake -S unify -B build/unify`.
 
 #### MSYS2, if you would rather have GCC
 

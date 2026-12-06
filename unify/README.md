@@ -48,13 +48,14 @@ brew install readline            # optional, for the REPL
 sudo apt-get install -y build-essential cmake libboost-all-dev
 sudo apt-get install -y libreadline-dev                # optional, for the REPL
 
-# Windows (Visual Studio with "Desktop development with C++", and vcpkg)
-vcpkg install --triplet x64-windows boost-spirit boost-thread boost-filesystem boost-asio
-export VCPKG_ROOT=C:/path/to/vcpkg     # Git Bash; or set it in Windows
+# Windows (Visual Studio with "Desktop development with C++"), from the
+# repository root in Git Bash: vcpkg in ../vcpkg, beside the checkout
+git clone https://github.com/microsoft/vcpkg ../vcpkg && ../vcpkg/bootstrap-vcpkg.bat
+../vcpkg/vcpkg install --triplet x64-windows boost-spirit boost-thread boost-filesystem boost-asio
 ```
 
 On Windows, CMake finds Boost through vcpkg's toolchain file, which it uses
-automatically when `VCPKG_ROOT` is set (or pass
+automatically: the vcpkg `VCPKG_ROOT` names, or else `../vcpkg` (or pass
 `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`). The
 build is multi-config there, so it is `cmake --build … --config
 RelWithDebInfo` and `ctest -C RelWithDebInfo`. `lens/README.md`,
