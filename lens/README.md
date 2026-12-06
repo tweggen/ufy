@@ -43,23 +43,33 @@ repository; each module builds on its own, the way `unify/` does.
 
 ### Windows 11, with vcpkg
 
-> **Untested.** CI runs on Linux only, and everything below was written for
-> Windows rather than verified on it. Treat it as a starting point, not as a
-> recipe known to work — and please correct this section when you find out
-> what actually happens.
+CI's `windows-msvc` job builds and runs the whole suite this way, from Git
+Bash, on every push (`.github/workflows/unify-ci.yml`).
 
-Boost comes from vcpkg. `VCPKG_ROOT` is not read by CMake on its own, so
-point `CMAKE_TOOLCHAIN_FILE` at it explicitly:
+Boost comes from vcpkg. If you have none, `git clone
+https://github.com/microsoft/vcpkg` and run its `bootstrap-vcpkg.bat` once.
+(The vcpkg that ships inside Visual Studio only does manifest mode, so it
+cannot `install` the ports below.) Then:
 
 ```sh
-"$VCPKG_ROOT/vcpkg" install boost-spirit boost-thread boost-filesystem
+export VCPKG_ROOT="C:/path/to/vcpkg"      # or set it in Windows' environment
+"$VCPKG_ROOT/vcpkg" install --triplet x64-windows \
+    boost-spirit boost-thread boost-filesystem boost-asio
 
-cmake -S lens -B build/lens \
-      -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-      -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -S lens -B build/lens
 cmake --build build/lens --config RelWithDebInfo --parallel
 ctest --test-dir build/lens -C RelWithDebInfo --output-on-failure
 ```
+
+With `VCPKG_ROOT` set, both CMakeLists use vcpkg's toolchain file on their
+own; `-DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"`
+does the same explicitly, and wins if given. `CMAKE_BUILD_TYPE` does nothing
+here: the Visual Studio generator is multi-config, so the configuration is
+chosen by `--config` and `-C`. `boost-asio` is for the remote session (G7).
+
+**A build directory configured without Boost keeps failing after Boost is
+installed.** CMake reads the toolchain file only on the first configure of a
+directory, so delete it (`rm -rf build/lens`) and configure again.
 
 This works from Git Bash, PowerShell or `cmd`; only the quoting changes. In
 Git Bash a Windows-style `VCPKG_ROOT` (`C:\vcpkg`) is fine — CMake accepts
@@ -76,6 +86,10 @@ A Windows path with forward slashes sidesteps the translation entirely.
 vcpkg's Boost is modular, so if a header turns up missing, install the
 matching `boost-<lib>` port rather than reaching for anything larger. The
 sledgehammer, `vcpkg install boost`, works and takes a long time.
+
+CMake's warning about policy `CMP0167` ("The FindBoost module is removed")
+is harmless: it is addressed to this project's developers, and vcpkg's
+Boost is found either way.
 
 Three things specific to this codebase on Windows:
 
@@ -114,8 +128,8 @@ Three things specific to this codebase on Windows:
   include is wrong — but check first that the include is not simply
   unnecessary, which is what two of them turned out to be.
 
-The same toolchain file builds the engine on its own, if that is all you
-want: `cmake -S unify -B build/unify -DCMAKE_TOOLCHAIN_FILE=…`.
+The engine builds on its own the same way, if that is all you want:
+`cmake -S unify -B build/unify`, with `VCPKG_ROOT` set.
 
 #### MSYS2, if you would rather have GCC
 

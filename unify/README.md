@@ -47,7 +47,18 @@ brew install readline            # optional, for the REPL
 # Debian / Ubuntu
 sudo apt-get install -y build-essential cmake libboost-all-dev
 sudo apt-get install -y libreadline-dev                # optional, for the REPL
+
+# Windows (Visual Studio with "Desktop development with C++", and vcpkg)
+vcpkg install --triplet x64-windows boost-spirit boost-thread boost-filesystem boost-asio
+export VCPKG_ROOT=C:/path/to/vcpkg     # Git Bash; or set it in Windows
 ```
+
+On Windows, CMake finds Boost through vcpkg's toolchain file, which it uses
+automatically when `VCPKG_ROOT` is set (or pass
+`-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`). The
+build is multi-config there, so it is `cmake --build … --config
+RelWithDebInfo` and `ctest -C RelWithDebInfo`. `lens/README.md`,
+"Windows 11, with vcpkg", has the rest.
 
 ---
 
@@ -213,9 +224,8 @@ parse or hit a unification error.
 
 ## Platform notes
 
-macOS is supported and tested by hand, but **CI is Linux-only** — a Boost
-upgrade that breaks the macOS build will not be caught automatically. Two
-known rough edges, neither macOS-specific:
+CI builds and tests on Linux, macOS and Windows (MSVC, Boost from vcpkg,
+from Git Bash). Two known rough edges, neither platform-specific:
 
 - The build is not warning-clean under clang (`-Wmismatched-tags`,
   `-Wdeprecated-copy-with-user-provided-copy`, and libc++ on Spirit's

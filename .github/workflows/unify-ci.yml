@@ -453,13 +453,19 @@ jobs:
       # The default generator on this image is a multi-config Visual Studio
       # one, so the configuration is chosen at build time (--config), not
       # here; CMAKE_BUILD_TYPE would be ignored.
+      #
+      # No CMAKE_TOOLCHAIN_FILE: VCPKG_ROOT alone, which the CMakeLists turn
+      # into vcpkg's toolchain file, because that is what lens/README.md
+      # tells a Windows user to do -- so this job is that recipe, and the
+      # grep fails it if the toolchain came from anywhere else.
       - name: Configure
         run: |
+          export VCPKG_ROOT="$VCPKG"
           cmake -S lens -B build/lens \
                 -A x64 \
-                -DCMAKE_TOOLCHAIN_FILE="$VCPKG/scripts/buildsystems/vcpkg.cmake" \
                 -DVCPKG_TARGET_TRIPLET=x64-windows \
-                -DLENS_BUILD_TERM=ON
+                -DLENS_BUILD_TERM=ON | tee configure.log
+          grep -q "Using vcpkg from VCPKG_ROOT" configure.log
 
       - name: Build
         run: |

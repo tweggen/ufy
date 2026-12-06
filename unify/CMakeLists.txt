@@ -34,6 +34,22 @@
 #
 
 cmake_minimum_required(VERSION 3.16)
+
+# ---------------------------------------------------------------------------
+# Windows: Boost comes from vcpkg, whose toolchain file CMake does not look
+# for by itself. If none was named and VCPKG_ROOT points at a vcpkg, use it,
+# so the same `cmake -S ... -B ...` line works on every platform. Must come
+# before project(). (The same block is in lens/CMakeLists.txt.)
+# ---------------------------------------------------------------------------
+if(CMAKE_HOST_WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
+    file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}" _unify_vcpkg_root)
+    if(EXISTS "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
+            CACHE FILEPATH "vcpkg's toolchain file, found through VCPKG_ROOT")
+        message(STATUS "Using vcpkg from VCPKG_ROOT: ${_unify_vcpkg_root}")
+    endif()
+endif()
+
 project(vault-unify CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -92,8 +108,27 @@ endif()
 # on a perfectly good Boost. Ask for it optionally and link the imported
 # target only if this Boost still provides one; the header-only Boost.System
 # comes in via Boost::thread / Boost::filesystem regardless.
-find_package(Boost REQUIRED COMPONENTS thread filesystem
+#
+# Not REQUIRED, so a missing Boost fails with what to do about it rather than
+# only with FindBoost's list of variables it could not set.
+find_package(Boost COMPONENTS thread filesystem
                    OPTIONAL_COMPONENTS system)
+if(NOT Boost_FOUND)
+    if(WIN32)
+        message(FATAL_ERROR
+            "Boost was not found. On Windows it comes from vcpkg:\n"
+            "  vcpkg install --triplet x64-windows boost-spirit boost-thread boost-filesystem boost-asio\n"
+            "then either set VCPKG_ROOT to that vcpkg, or pass\n"
+            "  -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake\n"
+            "and configure into a NEW build directory: CMake reads the toolchain\n"
+            "only the first time, so delete this one first (${CMAKE_BINARY_DIR}).\n"
+            "lens/README.md, \"Windows 11, with vcpkg\", has the details.")
+    else()
+        message(FATAL_ERROR
+            "Boost (thread, filesystem) was not found; unify/README.md lists the "
+            "packages to install per platform.")
+    endif()
+endif()
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
