@@ -20,6 +20,22 @@
 #
 
 cmake_minimum_required(VERSION 3.16)
+
+# ---------------------------------------------------------------------------
+# Windows: Boost comes from vcpkg, whose toolchain file CMake does not look
+# for by itself. If none was named and VCPKG_ROOT points at a vcpkg, use it,
+# so the same `cmake -S ... -B ...` line works on every platform. Must come
+# before project(). (The same block is in unify/CMakeLists.txt.)
+# ---------------------------------------------------------------------------
+if(CMAKE_HOST_WIN32 AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
+    file(TO_CMAKE_PATH "$ENV{VCPKG_ROOT}" _unify_vcpkg_root)
+    if(EXISTS "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "${_unify_vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
+            CACHE FILEPATH "vcpkg's toolchain file, found through VCPKG_ROOT")
+        message(STATUS "Using vcpkg from VCPKG_ROOT: ${_unify_vcpkg_root}")
+    endif()
+endif()
+
 project(unify-lens CXX)
 
 set(CMAKE_CXX_STANDARD 17)

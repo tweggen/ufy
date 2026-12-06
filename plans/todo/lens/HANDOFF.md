@@ -45,6 +45,9 @@ ctest --test-dir build/lens --output-on-failure         # 121/121 -- see below
 ./build/lens/unify-lens --connect 127.0.0.1:7411
 ```
 
+On Windows, Boost comes from vcpkg and the build is multi-config:
+`lens/README.md`, "Windows 11, with vcpkg".
+
 If either is not green on your machine, stop and fix that first. Every gate
 below rests on the suites being the regression net.
 
