@@ -1,0 +1,12 @@
+# G9.4: the test runner over a corpus of its own (see CMakeLists.txt): name
+# it with M-x tests.corpus, which opens the panel and runs it; make the
+# panel the only tile; and choose the stale screen, so the row that differs
+# shows below the list.
+M-x
+type tests.corpus
+Enter
+C-u
+type @FIXTURE_DIR@
+Enter
+C-x 1
+Down

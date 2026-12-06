@@ -1,0 +1,8 @@
+# lens's real corpus, run in the test runner: see check-corpus.sh.
+M-x
+type tests.corpus
+Enter
+C-u
+type @LENS_SOURCE_DIR@
+Enter
+C-x 1
