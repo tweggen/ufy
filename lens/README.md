@@ -427,7 +427,10 @@ whole grid per step when you need the film rather than the summary.
 | `lens-screen-*` | Twenty-five golden screens: four stock layouts at 120×40 and 80×24, plus tiling gestures, maximise, a resize round trip, an unfinished chord, help and the welcome page at both geometries, the palette open and filtered, the menu bar, and three transcripts against a real engine. |
 | `lens-too-small` | That lens refuses below 80×24 — and renders at exactly 80×24, so the gate is not an off-by-one. |
 | `lens-resize-roundtrip` | That shrinking to 80×24 and back restores the screen *exactly*, not merely to something valid. |
-| `lens-layering` | That FTXUI stays inside `src/term/`, and that `model/` and `panels/` include no engine header. |
+| `lens-layering` | That FTXUI stays inside `src/term/`, and that `model/`, `panels/` and `modules/` include no engine header and no header for I/O or waiting. |
+| `lens-module` | Gate G9.3 over every module linked in: `view` a function of the model, `fold` deterministic and quick. And a probe module lens has never heard of, getting everything G9.2 lists. |
+| `lens-config` | `lens.toml` through the real binary: a rebinding, an unbinding, the hint line following it, and every mistake named with its line. |
+| `lens-test-runner*` | The test-runner module (gate G9), from its own directory: what it gets through the interface, its goldens over a fixture corpus, and a run over the real corpus with nothing failing. |
 
 Regenerate the golden screens after a deliberate change:
 
@@ -495,7 +498,7 @@ no Boost, no FTXUI, and no header for I/O or waiting.
 
 ## Status
 
-*Last updated 2026-11-28.*
+*Last updated 2026-12-06.*
 
 Gate **G0** (the session boundary) is closed; see
 [`../plans/todo/lens/ACCEPTANCE.md`](../plans/todo/lens/ACCEPTANCE.md), and
@@ -530,7 +533,13 @@ keys, world undo, and the editor's text undo and kill ring. The editor's
 width handling and completion are still to come; the growth bounds are agreed and their gate deferred (ACCEPTANCE.md
 G3.7).
 
-Gates **G4 and G6–G9** have not started.
+Gates **G4** (the image), **G6** (debugging), **G7** (remote: the engine
+in another process, `unify-lensd`), **G8** (Linux, macOS and Windows, with
+lens under the sanitizers) and **G9** (extension) are closed. G9's proof is
+the test-runner module, `src/modules/test-runner/`: a panel that replays
+lens's golden screens inside lens, added as one directory and one line in
+`lens/CMakeLists.txt` — see "Adding a module" above. Every gate is closed
+but G3.7.
 
 On a fresh start lens opens the **first-steps** help page in the main working
 area — the keys that matter, and a worked example to type. `C-x 0` dismisses

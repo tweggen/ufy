@@ -4,7 +4,7 @@ Companion to [`../lens-text-mode-environment.md`](../lens-text-mode-environment.
 Plan requirement (e): development is test-driven, and progress is measured
 by gates whose criteria are executable.
 
-> ## Where the gates stand — 2026-11-28
+> ## Where the gates stand — 2026-12-06
 >
 > | Gate | | |
 > | --- | --- | --- |
@@ -17,11 +17,14 @@ by gates whose criteria are executable.
 > | **G3** Browser | **PARTIAL** | G3.1–G3.6, G3.8 and H done; G3.7 (growth) bounds agreed, gate deferred to the engine's next shape |
 > | **G7** Remote | **CLOSED** 2026-12-05 | all three steps: the wire, `ProxySession`, `SessionServer`, `unify-lensd`, `unify-lens --connect`, degraded state, restarts and the daemon's credential; G7.1–G7.8 and H |
 > | **G8** Platform | **CLOSED** 2026-12-05 | both steps: CI on Linux, macOS and Windows with lens under the sanitizers; the Git Bash refusal, VT on, the screen read back on a pty and on ConPTY, monochrome checked on every golden frame; G8.1–G8.5 and H |
-> | **G9** Extension | **PARTIAL** | steps 1 and 2 of 3: the module interface with the nine panels on it, the conformance test; lens.toml and a module's I/O path |
+> | **G9** Extension | **CLOSED** 2026-12-06 | all three steps: the module interface with the nine panels on it and the conformance test; lens.toml and a module's I/O path; the test-runner module, one directory and one line; G9.1–G9.5 and H |
+>
+> Every gate is closed but G3.7, whose bounds are agreed and whose gate
+> waits on the engine's next shape.
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
-> 117/117 on `build/lens`; CI builds and tests on Linux, macOS and
+> 121/121 on `build/lens`; CI builds and tests on Linux, macOS and
 > Windows/MSVC, with lens under the sanitizers on Linux and macOS.
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
@@ -1695,6 +1698,49 @@ Three harnesses, all in the repo's established golden style
 > - **The probe** (`lens-module`) now also gets a config-file rebinding of
 >   its command and a file read and listed for it -- the whole G9.2 list,
 >   for a module lens has never heard of.
+
+> **Progress note (2026-12-06). G9 IS CLOSED: step 3, the test-runner
+> module.** `lens/src/modules/test-runner/` -- a "Golden tests" panel that
+> replays lens's own golden corpus inside lens and compares each frame with
+> its recorded screen. Over the real corpus it reports 22 ok, 0 failed, and
+> 10 that need an engine (the transcripts and the like, which `--script
+> --no-session` cannot draw either) -- agreeing with ctest on every screen
+> it can replay.
+>
+> - **G9.1.** PR #36 is 11 files, +1098 −0. The one existing file it
+>   touches is `lens/CMakeLists.txt`, by one line:
+>   `add_subdirectory(src/modules/test-runner)`. No golden, harness, source
+>   or document changed; this note is a separate PR so that diff stays
+>   exactly the gate.
+> - **G9.2.** `lens-test-runner`, in the module's own directory, checks
+>   each item through the interface alone: Help > Golden tests and
+>   `M-x tests.*`; F6 "Run tests" on the hint line -- while its tile has
+>   focus, and only then, since a key on every screen would have changed
+>   every golden lens has; a `lens.toml` binding (`"C-x t" =
+>   "tests.open"`); a tile that draws and takes keys; and session events,
+>   counted on the panel. Its corpus is read through `file.read` requests
+>   the app performs (step 2), never by the module.
+> - **G9.3.** `lens-module`'s conformance test picked the module up with no
+>   edit, as step 1 said it would. The layering gate holds the whole
+>   module directory to `model/`'s rules -- its test included, which it
+>   caught when that test first included `<cstdio>`.
+> - **G9.4.** `lens-screen-tests-80x24` and `-120x40` are recorded by the
+>   standard harness (`LENS_SCREEN_RUNNER`, unchanged), over a small
+>   fixture corpus that shows each outcome: a pass, a failure with its first
+>   differing row, an unreadable screen, and one that needs an engine.
+>   `lens-test-runner-corpus` runs it over the real corpus and fails on any
+>   failure.
+> - **G9.5.** Checked by hand, because no test can live outside the
+>   directory whose absence it checks: in a separate build tree with the
+>   line removed, lens builds with no warning, `M-x tests` matches nothing,
+>   the Help menu has only "Help F1", the binary holds no `tests.corpus`
+>   string, and every remaining test passes.
+> - **H.** A `tests` topic, F1 on the tile, and `tests.run` on the
+>   generated command page -- from `Module::helpTopics()` and the command
+>   table, not written into lens.
+>
+> `ctest` is 121/121 on `build/lens`; ASan-clean; all 14 CI checks pass on
+> Linux, macOS and Windows.
 
 ---
 
