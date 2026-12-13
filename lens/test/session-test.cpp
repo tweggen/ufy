@@ -686,6 +686,102 @@ int main( int argc, char** argv )
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
     } );
 
+    // -- source.new: a predicate begun in the Source panel -------------------
+
+    registry.add( "source.new: typed in Source, F3 defines it, and Source then "
+                  "holds it", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.press( "M-x" );
+        rig.type( "source.new" );
+        rig.press( "Enter" );
+        const Buffer* focused = rig.model().focusedBuffer();
+        UT_CHECK( focused && focused->kind == PanelKind::Source );
+        UT_CHECK( rig.model().sourceDefinition().fresh );
+
+        rig.type( "shade( dark );" );
+        rig.press( "Enter" );
+        rig.type( "shade( light );" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 2 ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "defined shade/1" ),
+                      "message: " << rig.model().message() );
+
+        /* Fetched back: an ordinary definition now, as Enter would open it. */
+        const SourceDefinition& d = rig.model().sourceDefinition();
+        UT_CHECK( !d.fresh );
+        UT_CHECK( !d.dirty );
+        UT_CHECK_EQ( d.key.name, std::string( "shade" ) );
+        UT_CHECK_EQ( d.key.arity, std::uint32_t( 1 ) );
+        UT_CHECK( d.lines() == ( std::vector<std::string>{ "shade( dark );",
+                                                           "shade( light );" } ) );
+
+        /* And C-x C-z takes it away again, under its own name. */
+        rig.press( "C-x C-z" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "undone: shade/1 defined" ),
+                      "message: " << rig.model().message() );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
+    } );
+
+    registry.add( "source.new: a name that exists is replaced only on a second F3",
+                  []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.press( "M-x" );
+        rig.type( "source.new" );
+        rig.press( "Enter" );
+        rig.type( "colour( blue );" );
+        rig.press( "F3" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "already defined: colour/1" ),
+                      "message: " << rig.model().message() );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "its definition now" )
+                          && mentions( rig.model().message(), "cannot be undone" ),
+                      "message: " << rig.model().message() );
+        UT_CHECK( rig.model().sourceDefinition().lines()
+                  == ( std::vector<std::string>{ "colour( blue );" } ) );
+    } );
+
+    registry.add( "source.new: append keeps a name's clauses, and says so", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.press( "M-x" );
+        rig.type( "source.new" );
+        rig.press( "Enter" );
+        rig.type( "colour( blue );" );
+        rig.press( "Up" );
+        rig.press( "Left" );
+        rig.press( "Down" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "already existed" ),
+                      "message: " << rig.model().message() );
+        /* Source shows all of it now, not only what was typed: a replace
+         * from here must not lose colour( red ). */
+        UT_CHECK_MSG( rig.model().sourceDefinition().lines()
+                          == ( std::vector<std::string>{ "colour( red );",
+                                                         "colour( blue );" } ),
+                      "Source shows only the typed clause" );
+    } );
+
+    registry.add( "source.new: text that does not parse defines nothing and stays",
+                  []() {
+        Rig rig( "browse", 120, 40 );
+        rig.press( "M-x" );
+        rig.type( "source.new" );
+        rig.press( "Enter" );
+        rig.type( "shade( dark ); shade( ;" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
+        const SourceDefinition& d = rig.model().sourceDefinition();
+        UT_CHECK( d.fresh );
+        UT_CHECK( d.dirty );
+        UT_CHECK_MSG( mentions( rig.model().message(), "not defined" ),
+                      "message: " << rig.model().message() );
+    } );
+
     registry.add( "G3.8 an entry whose text ran a query is marked, and undo "
                   "stops at it", []() {
         Rig rig( "browse", 120, 40 );

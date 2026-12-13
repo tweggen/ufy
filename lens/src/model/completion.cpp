@@ -1,6 +1,7 @@
 #include "completion.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <set>
 #include <sstream>
@@ -236,6 +237,75 @@ Completion completeAt( const std::string& text, std::size_t point,
     }
     out.common = commonPrefix( out.candidates, out.prefix );
     return out;
+}
+
+std::vector<us::PredicateKey> clauseHeads( const std::string& text )
+{
+    /*
+     * Comments become spaces and string contents an `x`, so what is left
+     * can be read with no state: a string argument is still one argument,
+     * and a comma in one separates nothing.
+     */
+    std::string code = text;
+    enum class In { Code, String, LineComment, BlockComment } in = In::Code;
+    for ( std::size_t i = 0; i < code.size(); ++i ) {
+        const char c = text[i];
+        const char next = i + 1 < text.size() ? text[i + 1] : '\0';
+        switch ( in ) {
+        case In::String:
+            if ( c == '\\' && i + 1 < code.size() ) { code[i] = code[i + 1] = 'x'; ++i; }
+            else if ( c == '"' ) { in = In::Code; }
+            else { code[i] = 'x'; }
+            break;
+        case In::LineComment:
+            if ( c == '\n' ) { in = In::Code; } else { code[i] = ' '; }
+            break;
+        case In::BlockComment:
+            if ( c == '*' && next == '/' ) { code[i] = code[i + 1] = ' '; ++i; in = In::Code; }
+            else if ( c != '\n' ) { code[i] = ' '; }
+            break;
+        case In::Code:
+            if ( c == '"' ) { in = In::String; }
+            else if ( c == '/' && next == '/' ) { code[i] = code[i + 1] = ' '; ++i; in = In::LineComment; }
+            else if ( c == '/' && next == '*' ) { code[i] = code[i + 1] = ' '; ++i; in = In::BlockComment; }
+            break;
+        }
+    }
+
+    std::vector<us::PredicateKey> heads;
+    std::size_t begin = 0;
+    std::vector<std::size_t> ends = scan( text, std::string::npos ).clauseEnds;
+    ends.push_back( text.size() );
+    for ( std::size_t end : ends ) {
+        std::size_t i = begin;
+        begin = end;
+        while ( i < end && std::isspace( (unsigned char) code[i] ) ) { ++i; }
+        if ( i >= end || digit( code[i] ) || !nameChar( code[i] ) ) { continue; }
+        const std::size_t nameBegin = i;
+        while ( i < end && nameChar( code[i] ) ) { ++i; }
+        us::PredicateKey key;
+        key.name = code.substr( nameBegin, i - nameBegin );
+        if ( key.name == "query" ) { continue; }
+        while ( i < end && std::isspace( (unsigned char) code[i] ) ) { ++i; }
+        if ( i < end && code[i] == '(' ) {
+            int depth = 0;
+            bool any = false;
+            std::uint32_t commas = 0;
+            bool closed = false;
+            for ( ++i; i < end; ++i ) {
+                const char c = code[i];
+                if ( c == '(' || c == '[' || c == '{' ) { ++depth; }
+                else if ( ( c == ')' || c == ']' || c == '}' ) && depth > 0 ) { --depth; }
+                else if ( c == ')' ) { closed = true; break; }
+                else if ( c == ',' && depth == 0 ) { ++commas; }
+                if ( !std::isspace( (unsigned char) c ) ) { any = true; }
+            }
+            if ( !closed ) { continue; }
+            key.arity = any ? commas + 1 : 0;
+        }
+        heads.push_back( key );
+    }
+    return heads;
 }
 
 } // namespace lens

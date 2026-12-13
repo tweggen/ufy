@@ -683,6 +683,7 @@ private:
 
     /** The results half of foldSession(): tables, trees, diagnostics. */
     void foldResults( const us::Event& event );
+    void foldNewDefinition( const us::Defined& defined );
 
     /** G3.8: the undo stack's half -- attribution and invalidation. */
     void foldUndo( const us::Event& event );

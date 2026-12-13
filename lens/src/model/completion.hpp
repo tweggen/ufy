@@ -79,6 +79,16 @@ Completion completeAt( const std::string& text, std::size_t point,
 std::vector<std::string> variablesInScope( const std::string& text,
                                            std::size_t point );
 
+/**
+ * The `name/arity` each top-level clause of `text` defines, in order,
+ * repeats included; `query { ... }` blocks define nothing. The same scan as
+ * completion's, so a `;` in a string or a comment ends no clause. A head
+ * the scan cannot read -- text half typed -- is left out: this is for
+ * `source.new`'s "that name exists" check, which the engine's own answer
+ * backs, not a parser.
+ */
+std::vector<us::PredicateKey> clauseHeads( const std::string& text );
+
 } // namespace lens
 
 #endif // _LENS_MODEL_COMPLETION_HPP

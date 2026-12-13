@@ -442,6 +442,26 @@ int main()
         UT_CHECK( focusedKind( other ) != PanelKind::Source );
     } );
 
+    registry.add( "clauseHeads: what each clause defines, as source.new checks it", []() {
+        const auto heads = []( const std::string& text ) {
+            std::string out;
+            for ( const us::PredicateKey& k : clauseHeads( text ) ) {
+                out += ( out.empty() ? "" : " " ) + k.name + "/" + std::to_string( k.arity );
+            }
+            return out;
+        };
+        UT_CHECK_EQ( heads( "colour( red );\ncolour( green );" ),
+                     std::string( "colour/1 colour/1" ) );
+        UT_CHECK_EQ( heads( "warm( $c ) { colour( $c ); $c = red; }" ), std::string( "warm/1" ) );
+        UT_CHECK_EQ( heads( "edge( a, f( b, c ), [ 1, 2 ] );" ), std::string( "edge/3" ) );
+        UT_CHECK_EQ( heads( "say( \"a, b; c\" );" ), std::string( "say/1" ) );
+        UT_CHECK_EQ( heads( "// note( x );\n/* old( y ); */ new( z );" ), std::string( "new/1" ) );
+        UT_CHECK_EQ( heads( "go( );\nquery { go(); }\nstop;" ), std::string( "go/0 stop/0" ) );
+        /* Half typed: left out, not guessed at. */
+        UT_CHECK_EQ( heads( "colour( red );\nshade( dark" ), std::string( "colour/1" ) );
+        UT_CHECK_EQ( heads( "" ), std::string( "" ) );
+    } );
+
     return registry.run( "lens completion: predicates, builtins, variables (G3.6)" ) == 0
                ? 0 : 1;
 }

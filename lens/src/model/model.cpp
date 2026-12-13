@@ -776,6 +776,11 @@ void Model::captureRedefinition( const std::string& newText )
     c.oldText = d.text;
     c.oldOrigin = d.origin;
     c.newText = newText;
+    c.fresh = d.fresh;
+    if( c.fresh ) {
+        /* Nothing was there: what it defines, undo takes away (below). */
+        return;
+    }
 
     /*
      * Known not to be enough before anything is sent. An asserted clause
@@ -818,6 +823,13 @@ void Model::recordRedefinition( const us::Defined& defined )
     entry.label = keyName( c.key ) + " redefined";
     entry.touched = defined.replaced;
     entry.touched.insert( entry.touched.end(), defined.added.begin(), defined.added.end() );
+    if( c.fresh ) {
+        std::string names;
+        for( const us::PredicateKey& k : entry.touched ) {
+            names += ( names.empty() ? "" : ", " ) + keyName( k );
+        }
+        entry.label = names + " defined";
+    }
 
     bool restored = false;
     std::vector<UndoInverse> undefines;
@@ -845,8 +857,10 @@ void Model::recordRedefinition( const us::Defined& defined )
             undefines.push_back( inverse );
         } else if( entry.undoable ) {
             entry.undoable = false;
-            entry.reason = "the edit also redefined " + keyName( k )
-                         + ", whose old clauses lens had not fetched";
+            entry.reason = c.fresh
+                ? keyName( k ) + " already had clauses, which lens had not fetched"
+                : "the edit also redefined " + keyName( k )
+                      + ", whose old clauses lens had not fetched";
         }
     }
     /* Removals first, so the restore is the last thing the core does. */
@@ -1017,6 +1031,74 @@ void Model::foldUndo( const us::Event& event )
 }
 
 
+/**
+ * The core's answer to F3 on `source.new`'s text. A predicate it defined is
+ * then fetched, as Enter in the Catalogue fetches one: shown as the core
+ * holds it -- which, for a name that already had clauses, is more than was
+ * typed -- and an ordinary definition from then on.
+ */
+void Model::foldNewDefinition( const us::Defined& defined )
+{
+    SourceDefinition& d = m_definition;
+    std::ostringstream os;
+    std::vector<us::PredicateKey> keys = defined.replaced;
+    keys.insert( keys.end(), defined.added.begin(), defined.added.end() );
+    if( defined.errorCount > 0 ) {
+        os << "not defined: " << defined.errorCount
+           << ( defined.errorCount == 1 ? " error" : " errors" );
+        if( keys.empty() ) {
+            os << "; nothing changed, and the text stays here to fix";
+        } else {
+            /* Append is not all-or-nothing: the parser appends as it reads. */
+            os << "; under append, what came before the first was defined anyway:";
+            for( std::size_t i = 0; i < keys.size(); ++i ) {
+                os << ( i ? ", " : " " ) << keyName( keys[i] );
+            }
+        }
+        m_message = os.str();
+        return;
+    }
+    if( keys.empty() ) {
+        m_message = "nothing defined: the text has no clause";
+        return;
+    }
+
+    d.baseline = d.editor.text();
+    d.dirty = false;
+    if( keys.size() == 1 ) {
+        const us::PredicateKey& key = keys.front();
+        const bool existed = !defined.replaced.empty() || clausesOf( m_catalogue, key ) > 0;
+        if( !existed ) {
+            os << "defined " << keyName( key );
+        } else if( d.policy == kPolicyAppend ) {
+            os << keyName( key ) << " already existed: your clauses follow its own";
+        } else {
+            os << keyName( key ) << " already existed, and this is its definition now";
+        }
+        d.pending = true;
+        d.pendingKey = key;
+        CommandRequest request;
+        request.kind = "source";
+        request.text = key.name;
+        request.index = key.arity;
+        request.handle = (std::uint64_t) key.module;
+        m_outbox.push_back( request );
+    } else {
+        os << "defined ";
+        for( std::size_t i = 0; i < keys.size(); ++i ) {
+            os << ( i ? ", " : "" ) << keyName( keys[i] );
+        }
+        os << " -- Enter on one in the Catalogue to edit it";
+    }
+    /* G3.8: said when it happens. recordRedefinition ran first (foldUndo). */
+    if( !m_undo.entries.empty() && !m_undo.entries.back().undoable
+        && m_undo.entries.back().key.name.empty() ) {
+        os << "; this cannot be undone: " << m_undo.entries.back().reason;
+    }
+    m_message = os.str();
+}
+
+
 void Model::foldResults( const us::Event& event )
 {
     if( const us::Diagnostic* diagnostic =
@@ -1030,6 +1112,10 @@ void Model::foldResults( const us::Event& event )
         /* An insert's answer is not F3's, whatever is outstanding. */
         if( d.redefinePending && !m_image.pending.count( defined->req ) ) {
             d.redefinePending = false;
+            if( d.fresh ) {
+                foldNewDefinition( *defined );
+                return;
+            }
             std::ostringstream os;
             os << d.key.name << "/" << d.key.arity;
             if( defined->errorCount > 0 ) {
@@ -1118,6 +1204,7 @@ void Model::foldResults( const us::Event& event )
         }
         d.pending = false;
         d.set = true;
+        d.fresh = false;
         d.key = text->key;
         d.origin = text->origin;
         d.text = text->text;

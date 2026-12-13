@@ -70,6 +70,8 @@ struct UndoCapture {
     std::string      newText;
     /** Set before sending when the capture is already known not to be enough. */
     std::string      reason;
+    /** The text was `source.new`'s: no predicate's old text to put back. */
+    bool             fresh = false;
 };
 
 struct WorldUndoState {

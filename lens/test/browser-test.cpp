@@ -595,6 +595,124 @@ int main()
                       "message: " << model.message() );
     } );
 
+    // -- source.new ------------------------------------------------------------
+
+    registry.add( "source.new opens a blank definition with the keyboard", []() {
+        Model model = makeModel();
+        focusPanel( model, PanelKind::Catalogue );
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+
+        const Buffer* focused = model.focusedBuffer();
+        UT_CHECK( focused && focused->kind == PanelKind::Source );
+        const SourceDefinition& d = model.sourceDefinition();
+        UT_CHECK( d.set && d.fresh );
+        UT_CHECK( d.editor.text().empty() );
+        UT_CHECK_EQ( d.policy, kPolicyReplace );
+
+        const std::string screen = view( model ).toText();
+        UT_CHECK_MSG( screen.find( "new predicate \xc2\xb7 not yet defined" ) != std::string::npos,
+                      screen );
+        UT_CHECK_MSG( screen.find( "F3 defines \xc2\xb7 policy" ) != std::string::npos, screen );
+        UT_CHECK_MSG( screen.find( "a fact:   colour( red );" ) != std::string::npos, screen );
+
+        /* Typed into; the template gives way to the text. */
+        typeText( model, "shade( dark );" );
+        UT_CHECK( d.dirty );
+        const std::string typed = view( model ).toText();
+        UT_CHECK( typed.find( "new predicate \xc2\xb7 modified" ) != std::string::npos );
+        UT_CHECK( typed.find( "a fact:" ) == std::string::npos );
+
+        std::vector<CommandRequest> requests = typeKeys( model, "F3" );
+        UT_CHECK_EQ( countKind( requests, "redefine" ), std::size_t( 1 ) );
+        if ( !requests.empty() ) {
+            UT_CHECK_EQ( requests[0].text, std::string( "shade( dark );\n" ) );
+            UT_CHECK_EQ( requests[0].index, std::uint64_t( kPolicyReplace ) );
+        }
+    } );
+
+    registry.add( "source.new: a name that exists takes a second F3 to replace", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );   /* colour/1 has 2 clauses */
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+        typeText( model, "shade( dark ); colour( \"a;b\", 1 ); colour( blue );" );
+
+        /* colour/2 is not colour/1, and a ; in a string ends no clause. */
+        UT_CHECK_EQ( typeKeys( model, "F3" ).size(), std::size_t( 0 ) );
+        UT_CHECK_MSG( model.message().find( "already defined: colour/1 (2 clauses)" )
+                          != std::string::npos,
+                      "message: " << model.message() );
+        UT_CHECK( model.message().find( "colour/2" ) == std::string::npos );
+
+        /* The same text again: sent. */
+        UT_CHECK_EQ( countKind( typeKeys( model, "F3" ), "redefine" ), std::size_t( 1 ) );
+    } );
+
+    registry.add( "source.new: append is never held back", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+        typeText( model, "colour( blue );" );
+        typeKeys( model, "Up Left Down" );
+        UT_CHECK_EQ( model.sourceDefinition().policy, kPolicyAppend );
+        UT_CHECK_EQ( countKind( typeKeys( model, "F3" ), "redefine" ), std::size_t( 1 ) );
+    } );
+
+    registry.add( "source.new: F3 on nothing sends nothing", []() {
+        Model model = makeModel();
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+        typeText( model, "  " );
+        UT_CHECK_EQ( typeKeys( model, "F3" ).size(), std::size_t( 0 ) );
+        UT_CHECK_MSG( model.message().find( "nothing to define" ) != std::string::npos,
+                      "message: " << model.message() );
+    } );
+
+    registry.add( "source.new never drops an unsent edit", []() {
+        Model model = makeModel();
+        showDefinition( model, "colour", 1, "colour( red );\n" );
+        focusPanel( model, PanelKind::Source );
+        typeKeys( model, "End" );
+        typeText( model, " // mine" );
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+
+        const SourceDefinition& d = model.sourceDefinition();
+        UT_CHECK( !d.fresh );
+        UT_CHECK_EQ( d.key.name, std::string( "colour" ) );
+        UT_CHECK( d.lines() == ( std::vector<std::string>{ "colour( red ); // mine" } ) );
+        UT_CHECK_MSG( model.message().find( "unsent edit" ) != std::string::npos,
+                      "message: " << model.message() );
+    } );
+
+    registry.add( "source.new: a source still in flight does not land on it", []() {
+        Model model = makeModel();
+        SourceDefinition& d = model.sourceDefinition();
+        d.pending = true;
+        d.pendingKey.name = "colour";
+        d.pendingKey.arity = 1;
+        d.pendingKey.module = 1;
+        typeKeys( model, "M-x" );
+        typeText( model, "source.new" );
+        typeKeys( model, "Enter" );
+
+        us::SourceText late;
+        late.key = d.pendingKey;
+        late.text = "colour( red );\n";
+        us::Event event;
+        event.body = late;
+        model.foldSession( event );
+        UT_CHECK( d.fresh );
+        UT_CHECK( d.editor.text().empty() );
+    } );
+
     // -- H --------------------------------------------------------------------
 
     registry.add( "G3 H F1 on the policy selector explains the three policies", []() {

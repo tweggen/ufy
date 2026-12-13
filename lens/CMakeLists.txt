@@ -664,6 +664,8 @@ if(BASH_PROGRAM)
         "menu-120x40|120x40|browse|menu"
         "menu-window-80x24|80x24|browse|menu-window"
         "menu-debug-80x24|80x24|browse|menu-debug"
+        "source-new-120x40|120x40|browse|source-new"
+        "source-new-80x24|80x24|browse|source-new"
     )
 
     # The welcome page, which needs --welcome. Its own list for the same
