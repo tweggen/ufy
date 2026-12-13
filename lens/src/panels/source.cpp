@@ -35,6 +35,87 @@ bool sourceEditorFocused( const Model& model )
         && !model.sourceDefinition().selectorFocused;
 }
 
+bool isBlank( const std::string& text )
+{
+    return std::all_of( text.begin(), text.end(),
+                        []( char c ) { return std::isspace( (unsigned char) c ) != 0; } );
+}
+
+/**
+ * `source.new`: a blank definition in the Source panel, with the keyboard --
+ * the Smalltalk browser's way to a new method, where the code pane is where
+ * you write it and accepting it is what creates it. Never over an unsent
+ * edit: that is the user's work, and nothing here asks before dropping it.
+ */
+void startNewDefinition( Model& model )
+{
+    SourceDefinition& d = model.sourceDefinition();
+    if( d.set && d.dirty ) {
+        model.showPanel( PanelKind::Source );
+        model.setSourceShows( Model::SourceShows::Definition );
+        model.setMessage( "Source holds an unsent edit: F3 sends it, C-z takes it back" );
+        return;
+    }
+    d.set = true;
+    d.fresh = true;
+    d.key = us::PredicateKey();
+    d.editor.setText( "" );
+    d.text.clear();
+    d.baseline.clear();
+    d.origin = us::Origin();
+    d.origin.kind = us::Origin::Kind::Transcript;
+    d.clauses = 0;
+    d.pending = false;          /* a `source` still in flight is now stale */
+    d.top = 0;
+    d.dirty = false;
+    d.redefinePending = false;
+    d.spans.clear();
+    d.highlight = -1;
+    /* Replace: all or nothing, so a text that does not parse leaves the
+     * world as it was. An existing name is caught before it is sent
+     * (namesExisting), since replacing it could not be undone. */
+    d.policy = kPolicyReplace;
+    d.selectorFocused = false;
+    d.confirmedReplace.clear();
+    model.setSourceShows( Model::SourceShows::Definition );
+    model.showPanel( PanelKind::Source );
+    model.setMessage( "a new predicate: type its clauses, F3 defines it" );
+}
+
+/**
+ * The predicates `text` would replace that the catalogue already has
+ * clauses for, as `name/arity (n clauses)`, comma-separated; empty if none.
+ * Builtins and the engine's own helpers are the engine's to refuse.
+ */
+std::string namesExisting( const Model& model, const std::string& text )
+{
+    std::string out;
+    std::vector<us::PredicateKey> seen;
+    for( const us::PredicateKey& head : clauseHeads( text ) ) {
+        bool again = false;
+        for( const us::PredicateKey& k : seen ) {
+            again = again || ( k.name == head.name && k.arity == head.arity );
+        }
+        if( again ) { continue; }
+        seen.push_back( head );
+        std::uint32_t clauses = 0;
+        for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+            if( e.key.name == head.name && e.key.arity == head.arity
+                && e.origin.kind != us::Origin::Kind::Builtin
+                && e.origin.kind != us::Origin::Kind::Synthesized ) {
+                clauses += e.clauseCount;
+            }
+        }
+        if( clauses > 0 ) {
+            std::ostringstream os;
+            os << ( out.empty() ? "" : ", " ) << head.name << "/" << head.arity << " ("
+               << clauses << ( clauses == 1 ? " clause)" : " clauses)" );
+            out += os.str();
+        }
+    }
+    return out;
+}
+
 /**
  * Tab in the Source editor (G3.6 part 3): complete the name before the
  * point from the catalogue and describe()'s builtins, or a `$name` from
@@ -179,10 +260,17 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
     dim.colour = Colour::Dim;
 
     std::ostringstream head;
-    head << d.key.name << "/" << d.key.arity << " \xc2\xb7 " << d.clauses
-         << ( d.clauses == 1 ? " clause" : " clauses" );
-    if( d.redefinePending )  { head << " \xc2\xb7 redefining\xe2\x80\xa6"; }
-    else if( d.dirty )       { head << " \xc2\xb7 modified"; }
+    if( d.fresh ) {
+        head << "new predicate";
+        if( d.redefinePending )  { head << " \xc2\xb7 defining\xe2\x80\xa6"; }
+        else if( d.dirty )       { head << " \xc2\xb7 modified"; }
+        else                     { head << " \xc2\xb7 not yet defined"; }
+    } else {
+        head << d.key.name << "/" << d.key.arity << " \xc2\xb7 " << d.clauses
+             << ( d.clauses == 1 ? " clause" : " clauses" );
+        if( d.redefinePending )  { head << " \xc2\xb7 redefining\xe2\x80\xa6"; }
+        else if( d.dirty )       { head << " \xc2\xb7 modified"; }
+    }
     /* G6.2: said in words, beside the mark, so it is not colour alone. */
     const bool marked = d.highlight >= 0 && !d.dirty;
     if( marked ) { head << " \xc2\xb7 halted at line " << ( d.highlight + 1 ); }
@@ -200,7 +288,8 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
             selector = Attr();
             selector.reverse = true;
         }
-        const std::string text = std::string( "F3 redefines \xc2\xb7 policy: \xe2\x97\x82 " )
+        const std::string text = std::string( d.fresh ? "F3 defines" : "F3 redefines" )
+                               + " \xc2\xb7 policy: \xe2\x97\x82 "
                                + policyName( d.policy ) + " \xe2\x96\xb8";
         grid.drawText( inner.x, inner.y + 1, text, inner.w, selector );
     }
@@ -216,6 +305,24 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
      * gutter and the goal's line a U+25B6 in it -- a mark a monochrome
      * terminal shows, and the line itself bold and underlined besides.
      */
+    /*
+     * A blank new predicate shows what goes in it, dimmed, below the cursor
+     * -- the Smalltalk template, without putting text in the buffer that
+     * F3 would send.
+     */
+    if( d.fresh && d.editor.text().empty() ) {
+        static const char* const kTemplate[] = {
+            "",
+            "a fact:   colour( red );",
+            "a rule:   warm( $c ) { colour( $c ); $c = red; }",
+            "",
+            "F3 defines it; C-x C-z takes it back.",
+        };
+        for( int i = 1; i < rows && i < 5; ++i ) {
+            grid.drawText( inner.x, inner.y + 2 + i, kTemplate[i], inner.w, dim );
+        }
+    }
+
     const int gutter = marked ? 2 : 0;
     const int textX = inner.x + gutter;
     const int textW = inner.w - gutter;
@@ -393,6 +500,21 @@ public:
                        } )
                        .onRun( []( Model& m ) {
                            SourceDefinition& d = m.sourceDefinition();
+                           if( d.fresh && isBlank( d.editor.text() ) ) {
+                               m.setMessage( "nothing to define yet: type a clause, then F3" );
+                               return std::vector<CommandRequest>();
+                           }
+                           if( d.fresh && d.policy == kPolicyReplace
+                               && d.confirmedReplace != d.editor.text() ) {
+                               const std::string existing = namesExisting( m, d.editor.text() );
+                               if( !existing.empty() ) {
+                                   d.confirmedReplace = d.editor.text();
+                                   m.setMessage( "already defined: " + existing
+                                                 + ". F3 again replaces, for good -- or "
+                                                   "Up, then Left: append" );
+                                   return std::vector<CommandRequest>();
+                               }
+                           }
                            CommandRequest request;
                            request.kind = "redefine";
                            request.text = d.editor.text() + "\n";
@@ -400,12 +522,29 @@ public:
                            d.redefinePending = true;
                            m.captureRedefinition( request.text );
                            std::ostringstream os;
-                           os << "redefining " << d.key.name << "/" << d.key.arity
-                              << " (" << policyName( d.policy ) << ")";
+                           if( d.fresh ) {
+                               os << "defining (" << policyName( d.policy ) << ")";
+                           } else {
+                               os << "redefining " << d.key.name << "/" << d.key.arity
+                                  << " (" << policyName( d.policy ) << ")";
+                           }
                            m.setMessage( os.str() );
                            std::vector<CommandRequest> requests;
                            requests.push_back( request );
                            return requests;
+                       } ) );
+
+        table.add( Command( "source.new", "New predicate",
+                            "Open a blank definition in the Source panel: type "
+                            "the clauses of a predicate that does not exist yet, "
+                            "and F3 defines it. If its name already exists, F3 "
+                            "says so first, and replaces it only when pressed "
+                            "again." )
+                       .category( "World" )
+                       .helpTopic( "source" )
+                       .onRun( []( Model& m ) {
+                           startNewDefinition( m );
+                           return std::vector<CommandRequest>();
                        } ) );
 
         table.add( Command( "edit.undo", "Undo",
@@ -520,6 +659,14 @@ public:
             "",
             "A clause a running program asserted has no text of its own, so it",
             "is shown in the engine's own notation.",
+            "",
+            "M-x source.new (World > New predicate) opens a blank definition",
+            "here for a predicate that does not exist yet: type its clauses",
+            "and F3 defines it -- all of it, or, if it does not parse,",
+            "nothing. If a name in it already exists, F3 says so and sends",
+            "nothing; F3 again replaces that predicate, and that cannot be",
+            "undone. Append, on the selector, adds to it instead. Once",
+            "defined, it is shown as the core holds it, like any other.",
             "",
             "Enter on a line in Diagnostics shows the place it reports -- the",
             "file, the line and the column, the line itself and a ^ under the",

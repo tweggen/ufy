@@ -160,6 +160,21 @@ struct SourceDefinition {
     bool redefinePending = false;
 
     /**
+     * `source.new`: a blank definition, not yet any predicate's -- so `key`
+     * is empty, and F3 defines rather than redefines. The first F3 the core
+     * accepts names it: the Source panel then asks for that predicate's
+     * text, as Enter in the Catalogue does, and is an ordinary definition.
+     */
+    bool fresh = false;
+
+    /**
+     * The text F3 last warned about: on a new predicate it names one that
+     * exists, which replace would take away with no undo -- so F3 says so
+     * and does nothing, and only a second F3 on the same text sends it.
+     */
+    std::string confirmedReplace;
+
+    /**
      * Which OverwritePolicy F3 uses: kPolicyAppend, kPolicyReplace or
      * kPolicyFail. Replace by default, because editing a definition and
      * saving it means "this is the definition now" -- appending would leave

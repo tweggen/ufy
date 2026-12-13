@@ -1,0 +1,17 @@
+# M-x source.new: a blank definition in the Source panel, with the keyboard,
+# headed "new predicate", F3 offered as "defines", and the dimmed template
+# below the cursor -- the Smalltalk browser's way to a new method, where the
+# code pane is where you write it and accepting it is what creates it.
+
+M-x
+s
+o
+u
+r
+c
+e
+.
+n
+e
+w
+Enter
