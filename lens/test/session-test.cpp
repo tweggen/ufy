@@ -20,6 +20,7 @@
 
 #include "session-rig.hpp"
 #include "../src/model/view.hpp"
+#include "../src/modreg/profile.hpp"
 
 #include <chrono>
 #include <map>
@@ -543,6 +544,98 @@ int main( int argc, char** argv )
         rig.submit( "warm( $c )" );
         UT_CHECK_EQ( rig.count( TranscriptEntry::Kind::Solution, rig.lastQuery() ),
                      std::size_t( 1 ) );
+    } );
+
+    registry.add( "Borland keys: a block marked, moved, and one replace; F3 sends the result", []() {
+        Rig rig( "browse", 120, 40 );
+        for ( const char* fact : { "colour( red );", "colour( green );", "colour( blue );" } ) {
+            rig.submit( fact );
+        }
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        /* From here on: the rig itself changes tiles with C-x o. */
+        UT_CHECK_EQ( applyKeyProfile( "borland", rig.model().commands(), rig.model().keymap() ),
+                     std::string() );
+        const auto text = [ &rig ]() { return rig.model().sourceDefinition().editor.text(); };
+        const auto press = [ &rig ]( std::initializer_list<const char*> keys ) {
+            for ( const char* key : keys ) { rig.press( key ); }
+        };
+        const std::string before = text();
+
+        /* The first line, to after the second -- the second chord with Ctrl
+         * still down. */
+        press( { "C-k b", "Down", "C-k C-k" } );
+        UT_CHECK_EQ( rig.model().sourceDefinition().editor.blockText(),
+                     std::string( "colour( red );\n" ) );
+        /* Reversed on the screen, all of it and nothing after it; the cursor
+         * is on the next line, so none of these cells is the cursor's. */
+        {
+            const CellGrid grid = view( rig.model() );
+            const Rect inner = rig.model().innerRectOf( rig.model().layout().focused() );
+            for ( int x = 0; x < 20; ++x ) {
+                UT_CHECK_MSG( grid.at( inner.x + x, inner.y + 2 ).attr.reverse == ( x < 14 ),
+                              "column " << x );
+            }
+            UT_CHECK( !grid.at( inner.x + 3, inner.y + 3 ).attr.reverse );
+        }
+        press( { "Down", "C-k v" } );
+        UT_CHECK_MSG( text().find( "colour( green );\ncolour( red );" ) == 0, text() );
+        UT_CHECK( rig.model().sourceDefinition().dirty );
+        press( { "C-z" } );
+        UT_CHECK_EQ( text(), before );
+        UT_CHECK( !rig.model().sourceDefinition().dirty );
+
+        /* Find goes to the text; the prompt gives the tile back. */
+        press( { "C-Home", "C-q f" } );
+        rig.type( "blue" );
+        press( { "Enter" } );
+        UT_CHECK_EQ( rig.model().sourceDefinition().editor.pointLine(), std::size_t( 2 ) );
+        press( { "C-l" } );
+        UT_CHECK_MSG( mentions( rig.model().message(), "from the top" ), rig.model().message() );
+
+        press( { "C-q a" } );
+        rig.type( "colour" );
+        press( { "Enter" } );
+        rig.type( "shade" );
+        press( { "Enter" } );
+        UT_CHECK_MSG( mentions( rig.model().message(), "replaced 3 places in this text" ),
+                      rig.model().message() );
+        press( { "C-Home", "C-y" } );
+        UT_CHECK_MSG( text().find( "colour" ) == std::string::npos
+                          && text().find( "red" ) == std::string::npos
+                          && text().find( "shade( blue );" ) != std::string::npos, text() );
+        press( { "C-z", "C-z" } );
+        UT_CHECK_EQ( text(), before );
+
+        press( { "C-Home", "C-y", "F3" } );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+
+        /* Elsewhere they edit nothing, and say so. */
+        press( { "F6" } );
+        UT_CHECK( rig.model().focusedBuffer()->kind != PanelKind::Source );
+        const std::string after = text();
+        press( { "C-y" } );
+        UT_CHECK_EQ( text(), after );
+        UT_CHECK_MSG( mentions( rig.model().message(), "Source panel" ), rig.model().message() );
+    } );
+
+    registry.add( "the stock keys still kill, yank and find", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        const auto text = [ &rig ]() { return rig.model().sourceDefinition().editor.text(); };
+        const std::string before = text();
+        rig.press( "C-Home" );
+        rig.press( "C-k" );
+        UT_CHECK( text() != before );
+        rig.press( "C-y" );
+        UT_CHECK_EQ( text(), before );
+        rig.press( "C-s" );
+        rig.type( "red" );
+        rig.press( "Enter" );
+        UT_CHECK_EQ( rig.model().sourceDefinition().editor.point(), std::size_t( 0 )
+                         + before.find( "red" ) + 3 );
     } );
 
     registry.add( "leaving with an edit never sent asks, on a remote engine too", []() {

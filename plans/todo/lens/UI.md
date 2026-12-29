@@ -364,10 +364,15 @@ assertable value in a test.
 > Texts that name a key are still written in the stock keys, and shown through
 > `Keymap::respell`, which replaces each key whose command has moved: help
 > pages, messages, command descriptions and the panels' own lines follow a
-> profile, and any rebinding in `lens.toml`, without a second copy. The
-> WordStar editing keys (blocks, find and replace, line edits) are the next
-> step of the profile and are not started; they will want `C-x`, which the
-> split keys, `C-x 1` and world undo still use under it.
+> profile, and any rebinding in `lens.toml`, without a second copy.
+>
+> **Later the same day: the editing keys.** Blocks, find and replace, and line
+> and word edits are commands (`edit.*`, the Edit menu), and the profile gives
+> them WordStar's keys. A block is Turbo Pascal's, two marks that stay on their
+> text, not a selection that typing replaces. Replace does every place at once,
+> in the block or the whole text, as one undo step, rather than asking at each.
+> The cursor diamond is left out: it wants `C-x`, which the split keys, `C-x 1`
+> and world undo still use under the profile.
 
 ## 7. Extensibility — other IDE modules (requirement (f))
 

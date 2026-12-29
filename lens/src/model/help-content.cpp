@@ -396,7 +396,11 @@ void HelpBook::addProfileTopic( const CommandTable& commands )
         const std::string keys = b.keys;
         const Command* command = commands.find( b.command );
         if( std::string( b.command ).empty() ) {
-            gone.push_back( keys );
+            bool begins = false;   /* C-k does something still: it begins C-k b */
+            for( const ProfileBinding& other : keyProfileBindings( "borland" ) ) {
+                begins = begins || std::string( other.keys ).compare( 0, keys.size() + 1, keys + " " ) == 0;
+            }
+            if( !begins ) { gone.push_back( keys ); }
         } else if( command ) {
             topic.lines.push_back( "  " + keys + std::string( keys.size() < 8 ? 8 - keys.size() : 1, ' ' )
                                    + command->title() );
@@ -410,6 +414,9 @@ void HelpBook::addProfileTopic( const CommandTable& commands )
         "",
         "M- is Alt, C- is Ctrl and S- is Shift. Each tile shows the number",
         "that Alt finds it by. " + without + " do nothing.",
+        "",
+        "Ctrl may stay down for the second key: C-k C-b is C-k b. The keys",
+        "that edit are for the Source panel; [[editing]] says what they do.",
         "",
         "Zoom keeps the other tiles: the same key brings them back, and the",
         "next-tile key leafs through them one at a time.",

@@ -232,7 +232,10 @@ takes Alt-F3's bytes (`ESC [ 1 ; 3 R`) for a cursor position report, so
 `lens/cmake/patch-ftxui.cmake` patches the pinned source. And help written
 with keys in it is wrong the moment a key moves, so `Keymap::respell` shows
 it in the keys in effect; a test fails if a page still names a key the
-profile took away. Next in the profile: blocks, find and replace, line edits.
+profile took away. Its second piece, the editor's keys -- blocks, find and
+replace, line and word edits -- followed the same day (README, "The Borland
+keys"). Not done: the cursor diamond, which wants `C-x`; asking at each place
+in a replace; reading a file into the text (`C-k r`).
 
 ### Loose ends, none of them blocking
 

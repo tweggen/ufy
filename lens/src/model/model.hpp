@@ -453,6 +453,11 @@ public:
     CatalogueState&         catalogue()              { return m_catalogue; }
     const SourceDefinition& sourceDefinition() const { return m_definition; }
     SourceDefinition&       sourceDefinition()       { return m_definition; }
+
+    /** What `edit.find` and `edit.replace` last looked for. Here and not with
+     *  the definition, so the next one opened can be searched for the same. */
+    const std::string& searchText() const { return m_searchText; }
+    void setSearchText( const std::string& text ) { m_searchText = text; }
     const WorldUndoState&   worldUndo() const        { return m_undo; }
     WorldUndoState&         worldUndo()              { return m_undo; }
     std::vector<CatalogueRow> catalogueRows() const
@@ -754,6 +759,7 @@ private:
     KeySeq      m_pending;
     bool        m_quitting = false;
     bool        m_discardJournal = false;
+    std::string m_searchText;
 
     std::unique_ptr<HelpBook> m_helpBook;
 

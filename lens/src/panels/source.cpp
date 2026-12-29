@@ -116,6 +116,185 @@ std::string namesExisting( const Model& model, const std::string& text )
     return out;
 }
 
+/** Every edit command: `run` on the editor when Source has it, otherwise only
+ *  the reason nothing happened. */
+Command editCommand( const char* id, const char* title, const char* help,
+                     std::function<void( Model&, EditBuffer& )> run )
+{
+    return Command( id, title, help )
+        .category( "Edit" )
+        .helpTopic( "editing" )
+        .onRun( [ run ]( Model& m ) {
+            if( !sourceEditorFocused( m ) ) {
+                m.setMessage( "that edits the text in the Source panel; go there first" );
+            } else {
+                SourceDefinition& d = m.sourceDefinition();
+                run( m, d.editor );
+                d.dirty = d.editor.text() != d.baseline;
+            }
+            return std::vector<CommandRequest>();
+        } );
+}
+
+const char* const kNoBlock = "no block is marked: see Mark block begin and Mark block end, in the Edit menu";
+
+std::string counted( std::size_t n, const char* one, const char* many )
+{
+    return std::to_string( n ) + " " + ( n == 1 ? one : many );
+}
+
+void findNext( Model& m, EditBuffer& e )
+{
+    const std::string& what = m.searchText();
+    if( what.empty() ) {
+        m.setMessage( "nothing to find yet: C-s asks what" );
+        return;
+    }
+    switch( e.find( what ) ) {
+    case EditBuffer::Found::Yes:     m.setMessage( "found " + what ); break;
+    case EditBuffer::Found::Wrapped: m.setMessage( "found " + what + ", from the top again" ); break;
+    case EditBuffer::Found::No:      m.setMessage( "no " + what + " in this text" ); break;
+    }
+}
+
+/** `Find [red]: ` -- Enter alone takes what is in the brackets. */
+std::string askWhat( const Model& m, const char* verb )
+{
+    return verb + ( m.searchText().empty() ? std::string() : " [" + m.searchText() + "]" ) + ": ";
+}
+
+void askFind( Model& m )
+{
+    m.openPrompt( askWhat( m, "Find" ), "", []( Model& model, const std::string& typed ) {
+        if( !typed.empty() ) { model.setSearchText( typed ); }
+        if( sourceEditorFocused( model ) ) { findNext( model, model.sourceDefinition().editor ); }
+        return std::vector<CommandRequest>();
+    } );
+}
+
+void askReplace( Model& m )
+{
+    m.openPrompt( askWhat( m, "Replace" ), "", []( Model& model, const std::string& typed ) {
+        if( !typed.empty() ) { model.setSearchText( typed ); }
+        const std::string what = model.searchText();
+        if( what.empty() ) {
+            model.setMessage( "nothing to replace" );
+            return std::vector<CommandRequest>();
+        }
+        model.openPrompt( "Replace " + what + " with: ", "",
+            [ what ]( Model& in, const std::string& with ) {
+                if( !sourceEditorFocused( in ) ) { return std::vector<CommandRequest>(); }
+                SourceDefinition& d = in.sourceDefinition();
+                const bool block = d.editor.blockVisible();
+                const std::size_t n = d.editor.replaceAll( what, with );
+                d.dirty = d.editor.text() != d.baseline;
+                const std::string where = block ? "the block" : "this text";
+                in.setMessage( n == 0 ? "no " + what + " in " + where
+                                      : "replaced " + counted( n, "place", "places" ) + " in "
+                                            + where + "; C-z takes that back" );
+                return std::vector<CommandRequest>();
+            } );
+        return std::vector<CommandRequest>();
+    } );
+}
+
+void askWriteBlock( Model& m, EditBuffer& e )
+{
+    if( !e.blockVisible() ) {
+        m.setMessage( kNoBlock );
+        return;
+    }
+    /* The block as it is now: what was marked is what is written. */
+    const std::string text = e.blockText();
+    m.openPrompt( "Write block to: ", "", [ text ]( Model& model, const std::string& path ) {
+        std::vector<CommandRequest> requests;
+        if( path.find_first_not_of( " \t" ) == std::string::npos ) {
+            model.setMessage( "no file name given; nothing written" );
+            return requests;
+        }
+        CommandRequest request;
+        request.kind = "write-file";
+        request.path = path;
+        request.text = text.back() == '\n' ? text : text + "\n";
+        requests.push_back( request );
+        return requests;
+    } );
+}
+
+void addEditCommands( CommandTable& table )
+{
+    table.add( editCommand( "edit.kill-line", "Delete to end of line",
+        "Kill from the cursor to the end of the line; at the end, the newline. "
+        "Kills in a row are one, and yank puts them back.",
+        []( Model&, EditBuffer& e ) { e.killLine(); } ) );
+    table.add( editCommand( "edit.yank", "Yank",
+        "Put the last kill back: a line, the end of one, a word or a block.",
+        []( Model& m, EditBuffer& e ) {
+            if( !e.yank() ) { m.setMessage( "nothing to yank: C-k kills a line first" ); }
+        } ) );
+    table.add( editCommand( "edit.delete-line", "Delete line",
+        "Kill the whole line the cursor is on.",
+        []( Model&, EditBuffer& e ) { e.deleteLine(); } ) );
+    table.add( editCommand( "edit.delete-word", "Delete word",
+        "Kill from the cursor to the next word; at the end of a line, the newline.",
+        []( Model&, EditBuffer& e ) { e.deleteWordRight(); } ) );
+    table.add( editCommand( "edit.open-line", "Insert line",
+        "Break the line at the cursor, which stays where it is.",
+        []( Model&, EditBuffer& e ) { e.openLine(); } ) );
+
+    table.add( editCommand( "edit.find", "Find\xe2\x80\xa6",
+        "Ask for a text and go to the next place it stands, from the cursor on "
+        "and then from the top. Enter alone looks for the last one again.",
+        []( Model& m, EditBuffer& ) { askFind( m ); } ) );
+    table.add( editCommand( "edit.find-next", "Find again",
+        "Go to the next place the last text looked for stands.",
+        findNext ) );
+    table.add( editCommand( "edit.replace", "Replace\xe2\x80\xa6",
+        "Ask for a text and what to put in its place, and replace it everywhere "
+        "in the marked block, or in the whole text if none is marked. One undo "
+        "takes it all back.",
+        []( Model& m, EditBuffer& ) { askReplace( m ); } ) );
+
+    table.add( editCommand( "edit.block-begin", "Mark block begin",
+        "The block begins at the cursor. It stays marked while you move on.",
+        []( Model& m, EditBuffer& e ) {
+            e.setBlockBegin();
+            if( !e.blockVisible() ) { m.setMessage( "block begins here; Mark block end, in the Edit menu, ends it" ); }
+        } ) );
+    table.add( editCommand( "edit.block-end", "Mark block end",
+        "The block ends before the cursor.",
+        []( Model& m, EditBuffer& e ) {
+            e.setBlockEnd();
+            if( !e.blockVisible() ) { m.setMessage( "block ends here; Mark block begin, in the Edit menu, begins it" ); }
+        } ) );
+    table.add( editCommand( "edit.block-word", "Mark word",
+        "The word the cursor is on is the block.",
+        []( Model& m, EditBuffer& e ) {
+            if( !e.markWord() ) { m.setMessage( "no word here to mark" ); }
+        } ) );
+    table.add( editCommand( "edit.block-copy", "Copy block",
+        "Put a copy of the block at the cursor; the copy is the block then.",
+        []( Model& m, EditBuffer& e ) { if( !e.copyBlock() ) { m.setMessage( kNoBlock ); } } ) );
+    table.add( editCommand( "edit.block-move", "Move block",
+        "Move the block to the cursor.",
+        []( Model& m, EditBuffer& e ) {
+            if( !e.moveBlock() ) {
+                m.setMessage( e.blockVisible() ? "the cursor is in the block; move it to where "
+                                                 "the block should go"
+                                               : kNoBlock );
+            }
+        } ) );
+    table.add( editCommand( "edit.block-delete", "Delete block",
+        "Kill the block; yank puts it back.",
+        []( Model& m, EditBuffer& e ) { if( !e.deleteBlock() ) { m.setMessage( kNoBlock ); } } ) );
+    table.add( editCommand( "edit.block-hide", "Hide or show block",
+        "Unmark the block, or mark it again where it was.",
+        []( Model&, EditBuffer& e ) { e.toggleBlockHidden(); } ) );
+    table.add( editCommand( "edit.block-write", "Write block\xe2\x80\xa6",
+        "Save the block to a file. Asks for its name.",
+        askWriteBlock ) );
+}
+
 /**
  * Tab in the Source editor (G3.6 part 3): complete the name before the
  * point from the catalogue and describe()'s builtins, or a `$name` from
@@ -171,9 +350,9 @@ void completeInSource( Model& model )
  * G3.3 and G3.6: the Source panel's definition, edited in place.
  *
  * The keys only; the editing is EditBuffer's (editor.hpp), which the
- * property test holds to never losing text. Undo and redo are commands
- * (`edit.undo` on C-z, `edit.redo` on M-z) because the keymap sees them
- * first; everything else unbound reaches here.
+ * property test holds to never losing text. Whatever a key profile may want
+ * on another key is a command instead (addEditCommands), which the keymap
+ * sees first; moving, typing and deleting a character reach here.
  */
 std::vector<CommandRequest> foldSource( Model& model, const Key& key )
 {
@@ -227,11 +406,7 @@ std::vector<CommandRequest> foldSource( Model& model, const Key& key )
     case Key::Code::Backspace: e.backspace(); break;
     case Key::Code::Delete:    e.deleteForward(); break;
     case Key::Code::Char:
-        if( key.ctrl && !key.alt && key.ch == U'k' ) {
-            e.killLine();
-        } else if( key.ctrl && !key.alt && key.ch == U'y' ) {
-            if( !e.yank() ) { model.setMessage( "nothing to yank: C-k kills a line first" ); }
-        } else if( !key.ctrl && !key.alt && key.ch >= 0x20 ) {
+        if( !key.ctrl && !key.alt && key.ch >= 0x20 ) {
             e.insert( encodeUtf8( key.ch ) );
         }
         break;
@@ -324,6 +499,10 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
         }
     }
 
+    const bool block = d.editor.blockVisible();
+    const std::size_t blockBegin = d.editor.blockBegin();
+    const std::size_t blockEnd = d.editor.blockEnd();
+
     const int gutter = marked ? 2 : 0;
     const int textX = inner.x + gutter;
     const int textW = inner.w - gutter;
@@ -342,15 +521,42 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
             plain.underline = true;
         }
         if( textW <= 0 ) { continue; }
+        /*
+         * The block in reverse, as Turbo Pascal had it, and shown whichever
+         * tile has the keyboard. The part of it on this line, in bytes.
+         */
+        const std::size_t lineAt = d.editor.lineStart( (std::size_t) index );
+        std::size_t from = 0;
+        std::size_t to = 0;
+        if( block && blockBegin < lineAt + line.size() && blockEnd > lineAt ) {
+            from = blockBegin > lineAt ? blockBegin - lineAt : 0;
+            to = std::min( blockEnd - lineAt, line.size() );
+        }
+        const auto drawPart = [ & ]( int at, std::size_t begin, std::size_t end ) {
+            const std::size_t cuts[] = { begin, std::min( std::max( from, begin ), end ),
+                                         std::max( std::min( to, end ), begin ), end };
+            int drawn = 0;
+            for( int part = 0; part < 3; ++part ) {
+                if( cuts[part] >= cuts[part + 1] ) { continue; }
+                Attr attr = plain;
+                attr.reverse = part == 1;
+                drawn += grid.drawText( textX + at + drawn, y,
+                                        line.substr( cuts[part], cuts[part + 1] - cuts[part] ),
+                                        textW - at - drawn, attr );
+            }
+            return drawn;
+        };
         if( !editing || index != cursorLine ) {
-            grid.drawText( textX, y, line, textW, plain );
+            drawPart( 0, 0, line.size() );
             continue;
         }
         /* The editing line: a block cursor at the column, as the prompt has. */
         const std::size_t column = std::min( d.editor.pointColumn(), line.size() );
-        int at = grid.drawText( textX, y, line.substr( 0, column ), textW, plain );
+        int at = drawPart( 0, 0, column );
+        /* In the block the cursor is the one cell that is not reversed. */
         Attr cursor;
-        cursor.reverse = true;
+        cursor.reverse = !( column >= from && column < to );
+        cursor.underline = !cursor.reverse;
         std::string under = " ";
         std::size_t next = column;
         if( column < line.size() ) {
@@ -359,7 +565,7 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
         }
         at += grid.drawText( textX + at, y, under, textW - at, cursor );
         if( next < line.size() ) {
-            grid.drawText( textX + at, y, line.substr( next ), textW - at, plain );
+            drawPart( at, next, line.size() );
         }
     }
 }
@@ -602,6 +808,8 @@ public:
                            return std::vector<CommandRequest>();
                        } ) );
 
+        addEditCommands( table );
+
         table.add( Command( "world.undo", "Undo world change",
                             "Take back the last change F3 made to the world: the "
                             "redefined predicate's old clauses return, in their "
@@ -620,6 +828,9 @@ public:
         bindDefault( keymap, "Tab", "edit.complete" );
         bindDefault( keymap, "C-z", "edit.undo" );
         bindDefault( keymap, "M-z", "edit.redo" );
+        bindDefault( keymap, "C-k", "edit.kill-line" );
+        bindDefault( keymap, "C-y", "edit.yank" );
+        bindDefault( keymap, "C-s", "edit.find" );
         bindDefault( keymap, "C-x C-z", "world.undo" );
     }
 
@@ -641,6 +852,7 @@ public:
             "  C-k                  kill to the end of the line (at the end, the",
             "                       newline); kills in a row are one",
             "  C-y                  yank: put the last kill back",
+            "  C-s                  find; Enter alone finds the last one again",
             "  C-z / M-z            undo / redo the TEXT, a burst of typing at",
             "                       a time",
             "  Tab                  complete the name before the cursor: a",
@@ -675,9 +887,40 @@ public:
             "",
             "C-z here undoes the text, never the world: what the engine",
             "answers changes only with F3, and C-x C-z takes an F3 back. See",
-            "[[world-undo]]. Not yet: selection, highlighting.",
+            "[[world-undo]]. Not yet: highlighting.",
             "",
-            "See [[catalogue]] and [[diagnostics]].",
+            "Blocks, replacing, lines and words: [[editing]]. See also",
+            "[[catalogue]] and [[diagnostics]].",
+        } );
+
+        addTopic( topics, "editing", "Editing: blocks, find and replace", {
+            "In the Source panel, and all in the Edit menu. [[keys]] lists the",
+            "ones that have a key; [[borland]] gives every one of them Turbo",
+            "Pascal's.",
+            "",
+            "A block is marked by its two ends: Mark block begin at one, Mark",
+            "block end at the other. It stays marked, in reverse, while you",
+            "move away and edit elsewhere. Then:",
+            "",
+            "  Copy block       puts a copy at the cursor",
+            "  Move block       moves it there",
+            "  Delete block     removes it; Yank puts it back",
+            "  Write block      saves it to a file",
+            "  Hide or show     unmarks it, and marks it again",
+            "  Mark word        makes the word at the cursor the block",
+            "",
+            "It is not a selection: typing does not replace it.",
+            "",
+            "Find looks from the cursor on, then from the top, for exactly",
+            "the text you type, capitals included. Enter with nothing typed",
+            "takes the last one, shown in brackets.",
+            "",
+            "Replace asks for both texts and changes every place at once: in",
+            "the block if one is marked, in the whole text otherwise. It says",
+            "how many, and C-z takes them all back together.",
+            "",
+            "Delete line, Delete word and Delete to end of line keep what they",
+            "removed; several in a row are kept as one. Yank puts it back.",
         } );
 
         addTopic( topics, "overwrite-policies", "Overwrite policies", {

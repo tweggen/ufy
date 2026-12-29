@@ -589,7 +589,7 @@ int main()
         for ( const HelpTopic& topic : model.helpBook()->topics() ) {
             if ( topic.id == "config" || topic.id == "borland" ) { continue; }
             for ( const std::string& line : topic.lines ) {
-                for ( const char* gone : { "C-x 0", "C-x o", "C-x C-c" } ) {
+                for ( const char* gone : { "C-x 0", "C-x o", "C-x C-c", "C-s" } ) {
                     UT_CHECK_MSG( line.find( gone ) == std::string::npos,
                                   topic.id << " still says " << gone << ": " << line );
                 }

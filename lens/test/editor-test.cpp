@@ -119,7 +119,17 @@ const char* const kInserts[] = {
     "\xe1\x84\x92" /* jamo initial */, "\xf0\x9f\x8f\xbd" /* skin tone */
 };
 
-enum Op { Insert, Backspace, Delete, Kill, Yank, Undo, Redo, Move, OpCount };
+/** C-y's line: from its start, its newline with it. */
+std::pair<std::size_t, std::size_t> naiveLine( const std::string& t, std::size_t at )
+{
+    const std::size_t before = at == 0 ? std::string::npos : t.rfind( '\n', at - 1 );
+    const std::size_t from = before == std::string::npos ? 0 : before + 1;
+    const std::size_t eol = t.find( '\n', at );
+    return { from, eol == std::string::npos ? t.size() : eol + 1 };
+}
+
+enum Op { Insert, Backspace, Delete, Kill, Yank, MarkBegin, MarkEnd, CopyBlock, MoveBlock,
+          DeleteBlock, DeleteLine, OpenLine, Undo, Redo, Move, OpCount };
 
 void runProperty( std::uint64_t seed, int operations )
 {
@@ -148,7 +158,7 @@ void runProperty( std::uint64_t seed, int operations )
          * the growing operations become movements; everything else still
          * runs, so the bound changes the mix, never what is checked.
          */
-        if( before.size() > 4096 && ( op == Insert || op == Yank ) ) { op = Move; }
+        if( before.size() > 4096 && ( op == Insert || op == Yank || op == CopyBlock ) ) { op = Move; }
         std::string expected = before;
         bool edit = false;
 
@@ -198,6 +208,55 @@ void runProperty( std::uint64_t seed, int operations )
             naiveKilling = false;
             break;
         }
+        case MarkBegin: b.setBlockBegin(); naiveKilling = false; break;
+        case MarkEnd:   b.setBlockEnd(); naiveKilling = false; break;
+        case CopyBlock:
+        case MoveBlock:
+        case DeleteBlock: {
+            /* Where the block is, is the unit tests' question; what is done
+             * with the bytes it covers is this one's. */
+            const std::size_t from = b.blockBegin(), to = b.blockEnd();
+            const bool marked = b.blockVisible();
+            UT_CHECK( !marked || ( from < to && to <= before.size() ) );
+            const std::string block = marked ? before.substr( from, to - from ) : std::string();
+            if( op == CopyBlock ) {
+                edit = b.copyBlock();
+                UT_CHECK_EQ( edit, marked );
+                expected.insert( point, block );
+            } else if( op == MoveBlock ) {
+                edit = b.moveBlock();
+                UT_CHECK_EQ( edit, marked && ( point < from || point > to ) );
+                if( edit ) {
+                    expected.erase( from, block.size() );
+                    expected.insert( point < from ? point : point - block.size(), block );
+                }
+            } else {
+                edit = b.deleteBlock();
+                UT_CHECK_EQ( edit, marked );
+                expected.erase( marked ? from : 0, block.size() );
+                if( edit ) { naiveRing = block; }
+            }
+            naiveKilling = false;
+            break;
+        }
+        case DeleteLine: {
+            const std::pair<std::size_t, std::size_t> line = naiveLine( before, point );
+            const std::string gone = before.substr( line.first, line.second - line.first );
+            edit = b.deleteLine();
+            UT_CHECK_EQ( edit, !gone.empty() );
+            expected.erase( line.first, gone.size() );
+            if( edit ) {
+                naiveRing = naiveKilling ? naiveRing + gone : gone;
+                naiveKilling = true;
+            }
+            break;
+        }
+        case OpenLine:
+            b.openLine();
+            expected.insert( point, "\n" );
+            edit = true;
+            naiveKilling = false;
+            break;
         case Undo:
         case Redo: {
             if( op == Undo ) { b.undo(); } else { b.redo(); }
@@ -394,6 +453,147 @@ int main()
         b.moveUp();
         UT_CHECK_EQ( b.pointLine(), std::size_t( 0 ) );
         UT_CHECK_EQ( b.pointColumn(), std::size_t( 5 ) );
+    } );
+
+    registry.add( "a block stays on its text while the text around it changes", []() {
+        EditBuffer b( "one two three" );
+        UT_CHECK( !b.blockVisible() );
+        b.setPoint( 4 ); b.setBlockBegin();
+        UT_CHECK( !b.blockVisible() );          /* half a block is none */
+        b.setPoint( 7 ); b.setBlockEnd();
+        UT_CHECK( b.blockVisible() );
+        UT_CHECK_EQ( b.blockText(), std::string( "two" ) );
+        b.setPoint( 0 ); type( b, "a " );
+        b.moveBufferEnd(); type( b, "!" );
+        UT_CHECK_EQ( b.blockText(), std::string( "two" ) );
+        /* Typed against either edge: outside. Typed inside: inside. */
+        b.setPoint( b.blockBegin() ); b.insert( "<" );
+        b.setPoint( b.blockEnd() );   b.insert( ">" );
+        UT_CHECK_EQ( b.blockText(), std::string( "two" ) );
+        b.setPoint( b.blockBegin() + 1 ); b.insert( "-" );
+        UT_CHECK_EQ( b.blockText(), std::string( "t-wo" ) );
+        /* Hidden and shown again; an end put before the beginning is no block. */
+        b.toggleBlockHidden(); UT_CHECK( !b.blockVisible() );
+        b.toggleBlockHidden(); UT_CHECK( b.blockVisible() );
+        b.moveBufferStart(); b.setBlockEnd();
+        UT_CHECK( !b.blockVisible() );
+        UT_CHECK( b.blockText().empty() && !b.copyBlock() && !b.moveBlock() && !b.deleteBlock() );
+    } );
+
+    registry.add( "copying, moving and deleting a block are one undo step each", []() {
+        const std::string text = "a;\nb;\nc;\n";
+        EditBuffer b( text );
+        const auto markA = [ &b ]() {
+            b.setPoint( 0 ); b.setBlockBegin(); b.setPoint( 3 ); b.setBlockEnd();
+        };
+        markA();
+        b.moveBufferEnd();
+        UT_CHECK( b.moveBlock() );
+        UT_CHECK_EQ( b.text(), std::string( "b;\nc;\na;\n" ) );
+        /* The cursor before it and the mark still on it, as Turbo Pascal had. */
+        UT_CHECK_EQ( b.point(), std::size_t( 6 ) );
+        UT_CHECK_EQ( b.blockText(), std::string( "a;\n" ) );
+        UT_CHECK( b.undo() );
+        UT_CHECK_EQ( b.text(), text );
+        UT_CHECK( b.redo() );
+        UT_CHECK_EQ( b.text(), std::string( "b;\nc;\na;\n" ) );
+        UT_CHECK( !b.redo() );
+        b.undo();
+
+        markA();
+        UT_CHECK( !b.moveBlock() );            /* onto itself */
+        UT_CHECK( b.copyBlock() );
+        UT_CHECK_EQ( b.text(), std::string( "a;\na;\nb;\nc;\n" ) );
+        UT_CHECK_EQ( b.blockBegin(), std::size_t( 3 ) );   /* the copy is the block now */
+        b.undo();
+        UT_CHECK_EQ( b.text(), text );
+
+        markA();
+        b.moveBufferEnd();
+        UT_CHECK( b.deleteBlock() );
+        UT_CHECK_EQ( b.text(), std::string( "b;\nc;\n" ) );
+        UT_CHECK_EQ( b.point(), b.size() );
+        UT_CHECK( !b.blockVisible() );
+        UT_CHECK( b.yank() );                  /* deleted, not lost */
+        UT_CHECK_EQ( b.text(), std::string( "b;\nc;\na;\n" ) );
+    } );
+
+    registry.add( "lines and words: delete, open, mark", []() {
+        EditBuffer b( "alpha one\nbeta two\ngamma" );
+        b.setPoint( 13 );                      /* column 3 of the second line */
+        UT_CHECK( b.deleteLine() );
+        UT_CHECK_EQ( b.text(), std::string( "alpha one\ngamma" ) );
+        UT_CHECK_EQ( b.pointColumn(), std::size_t( 3 ) );
+        UT_CHECK( b.deleteLine() );
+        UT_CHECK_EQ( b.text(), std::string( "alpha one\n" ) );
+        UT_CHECK( !b.deleteLine() );
+        UT_CHECK( b.yank() );                  /* both, as kills in a row are one */
+        UT_CHECK_EQ( b.text(), std::string( "alpha one\nbeta two\ngamma" ) );
+
+        b.setPoint( 0 );
+        UT_CHECK( b.deleteWordRight() );       /* the word and the space after it */
+        UT_CHECK_EQ( b.line( 0 ), std::string( "one" ) );
+        UT_CHECK( b.deleteWordRight() );
+        UT_CHECK_EQ( b.line( 0 ), std::string() );
+        UT_CHECK( b.deleteWordRight() );       /* at the end of a line, its newline */
+        UT_CHECK_EQ( b.line( 0 ), std::string( "beta two" ) );
+
+        b.setPoint( 4 );
+        b.openLine();
+        UT_CHECK_EQ( b.line( 0 ), std::string( "beta" ) );
+        UT_CHECK_EQ( b.point(), std::size_t( 4 ) );
+        b.undo();
+        b.setPoint( 6 );
+        UT_CHECK( b.markWord() );
+        UT_CHECK_EQ( b.blockText(), std::string( "two" ) );
+        UT_CHECK_EQ( b.point(), std::size_t( 6 ) );
+        b.setPoint( 5 );
+        b.insert( "( " );
+        b.setPoint( 5 );
+        UT_CHECK( !b.markWord() );             /* on a bracket: no word */
+        UT_CHECK_EQ( b.blockText(), std::string( "two" ) );
+    } );
+
+    registry.add( "find goes on from the cursor and round the end; never into half a character",
+                  []() {
+        EditBuffer b( "red\ngreen red\ne\xcc\x81 e" );
+        using Found = EditBuffer::Found;
+        UT_CHECK( b.find( "red" ) == Found::Yes );
+        UT_CHECK_EQ( b.point(), std::size_t( 3 ) );
+        UT_CHECK( b.find( "red" ) == Found::Yes );
+        UT_CHECK_EQ( b.point(), std::size_t( 13 ) );
+        UT_CHECK( b.find( "red" ) == Found::Wrapped );
+        UT_CHECK_EQ( b.point(), std::size_t( 3 ) );
+        UT_CHECK( b.find( "blue" ) == Found::No );
+        UT_CHECK( b.find( "" ) == Found::No );
+        UT_CHECK_EQ( b.point(), std::size_t( 3 ) );
+        b.setPoint( 14 );
+        UT_CHECK( b.find( "e" ) == Found::Yes );
+        UT_CHECK_EQ( b.point(), b.size() );    /* not the e under the accent */
+    } );
+
+    registry.add( "replace: everywhere, or in the block, as one undo step", []() {
+        const std::string text = "x( 1 );\nx( 2 );\nx( 3 );";
+        EditBuffer b( text );
+        b.setPoint( 10 );
+        UT_CHECK_EQ( b.replaceAll( "x", "colour" ), std::size_t( 3 ) );
+        UT_CHECK_EQ( b.text(), std::string( "colour( 1 );\ncolour( 2 );\ncolour( 3 );" ) );
+        UT_CHECK_EQ( b.point(), std::size_t( 20 ) );   /* on the same text */
+        b.undo();
+        UT_CHECK_EQ( b.text(), text );
+        UT_CHECK_EQ( b.point(), std::size_t( 10 ) );
+
+        b.setPoint( 8 ); b.setBlockBegin();
+        b.setPoint( 15 ); b.setBlockEnd();
+        UT_CHECK_EQ( b.replaceAll( "x", "yy" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( b.text(), std::string( "x( 1 );\nyy( 2 );\nx( 3 );" ) );
+        UT_CHECK_EQ( b.blockText(), std::string( "yy( 2 );" ) );
+        UT_CHECK_EQ( b.replaceAll( "x", "z" ), std::size_t( 0 ) );
+        /* What it put in is not looked at again. */
+        b.setText( "aaa" );
+        UT_CHECK_EQ( b.replaceAll( "a", "aa" ), std::size_t( 3 ) );
+        UT_CHECK_EQ( b.text(), std::string( "aaaaaa" ) );
+        UT_CHECK_EQ( b.replaceAll( "", "x" ), std::size_t( 0 ) );
     } );
 
     registry.add( "G3.6 setText starts a fresh history", []() {
