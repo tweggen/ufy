@@ -209,7 +209,8 @@ G8's first step (2026-12-05) put CI on all three platforms -- lens on
 macOS, lens under ASan/UBSan/LSan on Linux and ASan/UBSan on macOS,
 leaks(1) over the scripted sessions there, and Windows running the whole
 suite -- and the first macOS run found three portability bugs, all in
-test harnesses. Its second closed it: the Git Bash refusal on
+test harnesses. (Since 2026-12-29 the macOS jobs run only when started by
+hand; `lens/README.md` has the commands for a Mac.) Its second closed it: the Git Bash refusal on
 `GetConsoleMode`, VT processing switched on by lens, the C-c of `C-x C-c`
 a key rather than a signal on a Windows console, real-terminal screen
 tests on a pty and on ConPTY, and every golden frame checked for meaning

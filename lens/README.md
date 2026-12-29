@@ -42,6 +42,32 @@ lens builds the engine as a subproject, so this one command builds both and
 `ctest` runs both suites. There is no top-level CMake file in this
 repository; each module builds on its own, the way `unify/` does.
 
+### macOS, by hand
+
+CI does not run on macOS by itself (since 2026-12-29: too slow and too
+expensive), so run this on a Mac from time to time, from the repository root:
+
+```sh
+brew install boost readline
+
+# The whole suite, engine included, then leaks(1) over the scripted sessions
+cmake -S lens -B build/lens -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build/lens --parallel 3
+ctest --test-dir build/lens --output-on-failure
+bash lens/test/check-scripted-leaks.sh build/lens/unify-lens lens/test/screens
+
+# The whole suite again under ASan and UBSan
+cmake -S lens -B build/lens-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DUNIFY_SANITIZE=address,undefined
+cmake --build build/lens-asan --parallel 3
+ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+    ctest --test-dir build/lens-asan --output-on-failure
+```
+
+These are the steps of the `lens-macos` and `lens-sanitize-macos` jobs,
+which are still in `.github/workflows/unify-ci.yml`: start "Unify CI" by hand
+with the `macos` box ticked to run them on GitHub.
+
 ### Windows 11, with vcpkg
 
 CI's `windows-msvc` job builds and runs the whole suite this way, from Git

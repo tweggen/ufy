@@ -24,8 +24,9 @@ by gates whose criteria are executable.
 >
 > Engine items **E1 to E16** are all done -- E8, honest cancel, the last,
 > on 2026-12-05. `ctest` is 43/43 on `build/unify` and
-> 121/121 on `build/lens`; CI builds and tests on Linux, macOS and
-> Windows/MSVC, with lens under the sanitizers on Linux and macOS.
+> 121/121 on `build/lens`; CI builds and tests on Linux and
+> Windows/MSVC, with lens under the sanitizers on Linux; macOS is checked
+> by hand since 2026-12-29 (see G8).
 > [HANDOFF.md](HANDOFF.md) §0 is the fuller picture and the place to start.
 
 > **Progress note (2026-09-06, implementation machine). G0 IS CLOSED.**
@@ -1548,6 +1549,12 @@ Three harnesses, all in the repo's established golden style
 >   checked by `leaks(1)` instead, in `lens-macos`, over the nine
 >   scripted sessions the session goldens use
 >   (`lens/test/check-scripted-leaks.sh`): 0 leaks for 0 bytes in each.
+>
+> **Note (2026-12-29).** The two macOS jobs no longer run on push or on a
+> pull request: too expensive in time and budget. G8.1 and G8.5 stay closed
+> on the runs up to then; from here macOS is checked by hand
+> (`lens/README.md`, "macOS, by hand") or by a manual dispatch with
+> `macos=true`.
 >
 > **What the first macOS run found** -- three bugs, all in test
 > harnesses, none in lens: the pty harness set the window size on the

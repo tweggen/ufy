@@ -11,13 +11,20 @@ name: Unify CI
 # differences are the upload-artifact action -- Forgejo needs the patched
 # fork from code.forgejo.org -- its paths filter naming itself, and the
 # absence of the jobs that need a runner it does not have: lens-macos and
-# lens-sanitize-macos (no macOS runner) and windows-msvc (no Windows one).
+# lens-sanitize-macos (no macOS runner; the `macos` input below goes with
+# them) and windows-msvc (no Windows one).
 # Every Linux job is twinned there.)
 #
 # Platforms, gate G8.1: Linux (build-and-test, sanitize, lens-linux,
 # lens-sanitize-linux), macOS (lens-macos, lens-sanitize-macos) and Windows
 # (windows-msvc). The lens jobs build the engine as a subproject, so on each
 # platform the lens job runs BOTH suites.
+#
+# The two macOS jobs are OFF on push and pull_request since 2026-12-29: they
+# cost too much time and budget, and when GitHub has no macOS machine free
+# they sit in the queue for up to an hour and then count as failed. They run
+# only from a manual dispatch with macos=true. The suite is run on a Mac by
+# hand instead, now and then: lens/README.md, "macOS, by hand".
 on:
   push:
     paths:
@@ -37,6 +44,10 @@ on:
     inputs:
       update_golden:
         description: "Regenerate golden files and upload as artifact"
+        type: boolean
+        default: false
+      macos:
+        description: "Also run the two macOS jobs (slow, expensive)"
         type: boolean
         default: false
 
@@ -317,6 +328,8 @@ jobs:
   # No Forgejo twin: no macOS runner there.
   # ---------------------------------------------------------------------
   lens-macos:
+    # Manual dispatch only, see the header.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -355,6 +368,8 @@ jobs:
   # engine runs too, since no other macOS job runs it sanitized.
   # ---------------------------------------------------------------------
   lens-sanitize-macos:
+    # Manual dispatch only, see the header.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout

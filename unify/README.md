@@ -225,8 +225,9 @@ parse or hit a unification error.
 
 ## Platform notes
 
-CI builds and tests on Linux, macOS and Windows (MSVC, Boost from vcpkg,
-from Git Bash). Two known rough edges, neither platform-specific:
+CI builds and tests on Linux and Windows (MSVC, Boost from vcpkg, from Git
+Bash). macOS is tested by hand since 2026-12-29, see "macOS, by hand" in
+[`../lens/README.md`](../lens/README.md). Two known rough edges, neither platform-specific:
 
 - The build is not warning-clean under clang (`-Wmismatched-tags`,
   `-Wdeprecated-copy-with-user-provided-copy`, and libc++ on Spirit's
