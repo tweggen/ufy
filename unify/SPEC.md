@@ -534,7 +534,7 @@ produced, and reads identically to `UnifyLast` everywhere it's consumed
 (`SolveJob::performSlice`).
 
 **Cons vs. cons** (`ConsTerm::unifyConsTerm`,
-`src/vault-unify-term-cons.cpp`): identical pointer unifies trivially; else
+`src/vault-unify-term-cons.cpp`): identical pointer in the same scope unifies trivially; else
 name (`Atom::operator==`) and arity must both match, else `UnifyNot`;
 otherwise every argument pair is unified in order, failing as soon as one
 pair fails. This is why `pair(a,b,c)` never matches head `pair(a,b)`
@@ -545,7 +545,7 @@ pair fails. This is why `pair(a,b,c)` never matches head `pair(a,b)`
 unify with each other.
 
 **Map vs. map** (`MapTerm::unifyMapTerm`, `src/vault-unify-term-map.cpp`):
-identical pointer unifies trivially; else sizes must be **exactly equal**
+identical pointer in the same scope unifies trivially; else sizes must be **exactly equal**
 (no subset/partial match — an extra or missing key always fails the whole
 comparison, however many keys are shared); if equal (including both
 empty), both maps are walked in parallel in their sorted-key order, keys
@@ -1086,22 +1086,14 @@ All verified by direct code reading, collected here for quick reference.
   A same-object recursion now threads correctly to any depth (`p(Arr, I)`
   above sees the same `Arr` at every level).
 
-  Every OTHER `this==pOther`-style pointer-identity fast path in this module
-  (`ConsTerm`/`MapTerm`/`ArrayTerm`'s own `unifyTerm`/`unifyConsTerm`/
-  `unifyMapTerm`/`unifyArrayTerm`, and `StandardClause::startUnification`'s
-  `pClauseTerm==pGoalTerm` shortcut) was individually re-examined for the
-  same scope-blindness and found NOT to need this treatment: unlike a
-  `VarTerm`, where pointer identity IS the binding key, a compound term's
-  identity carries no binding by itself, and `AnyTermFactory` never shares a
-  compound-term (`ConsTerm`/`MapTerm`/`ArrayTerm`) allocation across two
-  source occurrences the way it deliberately shares a repeated variable's
-  `VarTerm*` — only a `VarTerm` leaf is ever reused this way, and every
-  `VarTerm` leaf a shared compound node might contain is still unified
-  independently, through the fixed path above, regardless of whatever the
-  compound wrapper itself does. See each shortcut's own inline comment
-  (`src/vault-unify-term-cons.cpp`, `vault-unify-term-map.cpp`,
-  `vault-unify-term-array.cpp`, `vault-unify-clause-standard.cpp`) for the
-  per-site detail. `foreach`/`for` (section 12) never depended on the bug
+  *(Corrected 2026-12-29.)* The same shortcut in `ConsTerm`, `MapTerm` and
+  `ArrayTerm` was thought not to need this, and did: a term of a clause is one
+  object in every activation, with other variables in each. After
+  `mk( $x, f( $x ) );`, the query `mk( 1, $p ); mk( 2, $q ); $p = $q;`
+  succeeded. They compare the scopes as well now
+  (`test/engine/binding-test.cpp`). `StandardClause::startUnification`'s
+  `pClauseTerm==pGoalTerm` needs nothing: a goal is never a clause's own head
+  object. `foreach`/`for` (section 12) never depended on the bug
   being present or absent either way: both already avoid same-object
   recursion entirely (an independent, pre-existing design choice), rebinding
   every value threaded through their own recursive call via an explicit

@@ -30,15 +30,8 @@ UnifyResult ArrayTerm::unifyTerm(
         UnifyContext* pUCMine,
         const AbstractTerm* pOther ) const
 {
-    // One object always unifies with itself. See the scope-blindness
-    // analysis above ConsTerm::unifyConsTerm's identical check
-    // (vault-unify-term-cons.cpp) -- it applies here unchanged: an
-    // ArrayTerm literal is always freshly allocated per source occurrence
-    // (AnyTermFactory, vault-unify-parser.cpp), only a repeated VARIABLE
-    // name is ever shared across scopes (SPEC.md section 10), so this
-    // pointer-identity shortcut never hides a cross-scope aliasing bug the
-    // way VarTerm's own analogous check once did.
-    if( this == pOther ) return UnifyLast;
+    // The same term in the same scope; see ConsTerm::unifyConsTerm().
+    if( this == pOther && pUCMine == pUCOther ) return UnifyLast;
 
     // Dispatch second step.
     return pOther->unifyArrayTerm(
@@ -111,10 +104,8 @@ UnifyResult ArrayTerm::unifyArrayTerm(
     VAULT_UNIFY_DI( UNIFY, "ArrayTerm: Asked to unify %s with %s.\n",
         this->toString().c_str(), pOther->toString().c_str() );
 
-    // 1. If terms are identical, unifies trivially. See the scope-blindness
-    // analysis above ArrayTerm::unifyTerm's own identical check just above
-    // -- applies here unchanged.
-    if( this == pOther ) {
+    // The same term in the same scope; see ConsTerm::unifyConsTerm().
+    if( this == pOther && pUCMine == pUCOther ) {
         return UnifyLast;
     }
 
