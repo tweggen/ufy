@@ -970,6 +970,11 @@ public:
                   && m_uidVarTerm < other.m_uidVarTerm);
     }
 
+    bool operator == ( const AssignmentId& other ) const {
+        return m_uidUnifyContext == other.m_uidUnifyContext
+                && m_uidVarTerm == other.m_uidVarTerm;
+    }
+
 protected:
 private:
     UnifyContextId m_uidUnifyContext;
@@ -2033,6 +2038,13 @@ public:
         return m_pUCTerm;
     }
 
+    /**
+     * The context in which this value was found to have no open variable in
+     * it, or 0. True there and in every context below, which only add
+     * bindings; elsewhere it says nothing. For UnifyContext::occursIn().
+     */
+    mutable UnifyContextId m_uidClosedIn;
+
 private:
     UnifyContext* m_pUCTerm;    
     const AbstractTerm* m_pTerm;
@@ -2264,9 +2276,14 @@ public:
             UnifyContext* pTermUnifyContext,
             const AbstractTerm* pTerm );
     
+    /**
+     * The search goes up to the root, or no further than uidOldest: a
+     * variable is never bound in a context older than its own scope.
+     */
     int findVarBinding(
             AssignmentId aid,
-            InstanceId& out_iid ) const;
+            InstanceId& out_iid,
+            UnifyContextId uidOldest=0 ) const;
         
     int bindVarBinding(
             AssignmentId aid,
@@ -2352,6 +2369,29 @@ public:
 
     /** The instance that stands for `iid`: itself, unless joined. */
     InstanceId standingInstance( InstanceId iid ) const;
+
+    /**
+     * Whether a term written in this context's scope is some variable's
+     * value. Until one is, nothing bound can lead to a variable of this
+     * scope that has no instance. Set and never cleared: after backtracking
+     * it says "maybe", which costs a look and not an answer.
+     */
+    bool m_hasValuesInScope;
+
+    /**
+     * Whether a variable without a value is in pTerm, a term in the scope of
+     * pUCTerm, or in the value of a variable there -- the occurs check. The
+     * variable is `aid`, activated in pUCVar; `iid` is its instance, or 0.
+     */
+    bool occursIn(
+            const AssignmentId& aid,
+            InstanceId iid,
+            const UnifyContext* pUCVar,
+            const AbstractTerm* pTerm,
+            const UnifyContext* pUCTerm ) const;
+
+    /** Whether `uid` is this context or one above it. */
+    bool isBelow( UnifyContextId uid ) const;
 
     /**
      * The map of variable instances.

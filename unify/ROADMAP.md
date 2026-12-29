@@ -173,12 +173,14 @@ Goal: defined semantics, defined ownership, real error reporting.
       had a value were joined at one variable only, so
       `$a = $b; $c = $d; $a = $c; $b = 1; $d = 2;` succeeded. Fixed;
       SPEC.md section 10.)*
-- [ ] Decide on and document the occurs-check policy (Prolog default: off;
-      optionally `unify_with_occurs_check`-style builtin).
-      *(2026-12-29: today there is no check, and no protection either:
-      `$x = f( $x );` succeeds, and whatever then walks the term recurses
-      until the stack is gone. `print( $x )` ends `unify-run` that way, and
-      typing the goal ends lens, since a session reads every solution.)*
+- [x] Decide on and document the occurs-check policy.
+      *(2026-12-29, decided by the language owner: always on. A variable
+      does not unify with a term it is in, so `$x = f( $x )` fails, in `=`
+      and in clause heads alike; until then it succeeded, and printing `$x`
+      or typing the goal in lens ended the program. `UnifyContext::occursIn`,
+      SPEC.md section 6. It costs 20 to 45 % on programs that do nothing but
+      take lists of 40 apart and build them, all of it variable lookup on
+      long paths, which the engine redesign is to deal with.)*
 
 ## Phase 2 — Language completeness (PoC feature bar)
 
