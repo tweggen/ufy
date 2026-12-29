@@ -8,7 +8,7 @@ preserved here.
 | Path | What it is |
 | --- | --- |
 | [`unify/`](unify/) | The engine: parser, term/unification core, solver, job engine, CLI runner + REPL, golden-output test suite. **Start at [`unify/README.md`](unify/README.md).** |
-| `include/vault/` | Shared headers vendored from the vault repository's `combine/include/`. Only `vault.hpp` is here — `vault-unify-xdebug-tcp.cpp` needs `vault::BoostAsioIoService` from it. Keep it in sync with vault by hand. |
+| `include/vault/` | Headers that came from the vault repository's `combine/include/`. Only `vault.hpp` is here — `vault-unify-xdebug-tcp.cpp` needs `vault::BoostAsioIoService` from it. It is this repository's own now (2026-12-29): nothing outside uses this copy. |
 | `.github/`, `.forgejo/` | CI: build + golden tests + an ASan/UBSan job, on Ubuntu. The two workflow files are twins and **must be kept in sync**. |
 
 ## Quick start

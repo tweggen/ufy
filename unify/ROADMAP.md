@@ -721,18 +721,13 @@ workers running N independent queries:
       stoppable -- E8, above. 2026-12-29: `Engine::shutdown()` stops the
       running job and joins the workers, and `~RuntimeContext` uses it and
       deletes the engine, which was leaked with its thread until then.)*
-- [ ] Fix `vault::BoostAsioIoService` (the vendored `include/vault/vault.hpp`,
-      shared with the vault repository): its constructor lets a joinable
-      `boost::thread` local go out of scope — the same `std::terminate()`
-      bug fixed in `Engine::addWorkerThread()`. Only reached from
-      `XDebugTCPClient::connect()` within unify, but every module using the
-      singleton is affected under modern Boost.
-      *(2026-12-29: measured. It terminates only with
-      `BOOST_THREAD_VERSION` 3 or later; by default the thread is let go
-      instead and goes on using the service while that is destroyed. A
-      member thread, stopped and joined in the destructor, cures both. To be
-      fixed in the vault repository and vendored again, not patched here:
-      `plans/todo/vault-io-service-thread.patch`.)*
+- [x] Fix `vault::BoostAsioIoService` (`include/vault/vault.hpp`): its
+      constructor let a joinable `boost::thread` local go out of scope, the
+      same bug fixed in `Engine::addWorkerThread()`. *(2026-12-29: with
+      `BOOST_THREAD_VERSION=4` that ended the program; by default the thread
+      went on using a service being destroyed. It is a member now, stopped
+      and joined in the destructor: `test/engine/io-service-test.cpp`. The
+      header is this repository's own to change; nothing outside uses it.)*
 - [ ] Run the full test suite under TSan with 2+ workers.
       *(2026-09-06: done for ONE worker, which is what the engine creates
       today — `ctest` and the whole `.ufy` corpus are TSan-clean as of E16,
