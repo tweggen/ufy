@@ -14,6 +14,7 @@
  * library:
  *
  *     # comments, to the end of the line
+ *     profile = "borland"       # the key profile (profile.hpp), before any table
  *     [keys]
  *     "C-c t" = "tests.run"     # bind: this key now runs that command
  *     F6 = "window.focus-next"  # a bare key, where it is one word
@@ -57,14 +58,17 @@ struct Config {
 Config parseConfig( const std::string& text, const std::string& name );
 
 /**
- * Apply the `[keys]` table to `keymap`.
+ * Apply `profile`, then the `[keys]` table, to `keymap` -- so a user's own
+ * bindings win over the profile's. A `profile` that is not empty is used
+ * instead of the file's: it is the command line's.
  *
  * @return one `name:line: what` per binding that could not be made -- a key
  *     that does not parse, a command nobody registered, a key that is a
  *     prefix of another binding -- and per table lens does not know.
  */
 std::vector<std::string> applyConfig( const Config& config, const std::string& name,
-                                      const CommandTable& commands, Keymap& keymap );
+                                      const CommandTable& commands, Keymap& keymap,
+                                      const std::string& profile = std::string() );
 
 } // namespace lens
 

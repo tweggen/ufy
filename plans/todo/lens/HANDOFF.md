@@ -225,6 +225,15 @@ staged parse needed no new parse target, only a thread-local staging that
 the World's few writing methods record into (`unify/ROADMAP.md`, E9 and
 E12).
 
+**After the gates: the Borland profile** (the maintainer's choice,
+2026-12-13). Its first piece, the IDE window keys, is done (2026-12-29):
+`--profile borland`, UI.md section 6's note. Two things it taught. FTXUI
+takes Alt-F3's bytes (`ESC [ 1 ; 3 R`) for a cursor position report, so
+`lens/cmake/patch-ftxui.cmake` patches the pinned source. And help written
+with keys in it is wrong the moment a key moves, so `Keymap::respell` shows
+it in the keys in effect; a test fails if a page still names a key the
+profile took away. Next in the profile: blocks, find and replace, line edits.
+
 ### Loose ends, none of them blocking
 
 - **A `foreach` costs more than linearly in its rounds** (2026-12-04,

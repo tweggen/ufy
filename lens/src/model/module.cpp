@@ -157,6 +157,9 @@ void installDefaults( Model& model )
     for( const Module* module : modules() ) {
         module->bindKeys( keymap );
     }
+    /* What the help is written in; a profile or lens.toml may change the
+     * rest from here on (Keymap::respell). */
+    keymap.markStock();
     model.keymap() = keymap;
 
     /* After both, so the generated keymap page reflects real bindings. */

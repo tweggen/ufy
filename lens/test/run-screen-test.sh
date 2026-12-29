@@ -4,7 +4,7 @@
 #
 # Usage:
 #   run-screen-test.sh <unify-lens-binary> <geometry> <layout> <script> <expected>
-#                      [session | welcome | remote <unify-lensd-binary>]
+#                      [session | welcome | borland | remote <unify-lensd-binary>]
 #
 # Runs unify-lens headlessly (`--script`, gate G1.7), captures the final
 # character grid from stdout, and diffs it against <expected>.
@@ -31,7 +31,7 @@ set -u
 
 if [ "$#" -lt 5 ] || [ "$#" -gt 7 ]; then
     echo "usage: $0 <unify-lens> <geometry> <layout> <script> <expected>" \
-         "[session | welcome | remote <unify-lensd>]" >&2
+         "[session | welcome | borland | remote <unify-lensd>]" >&2
     exit 2
 fi
 
@@ -45,6 +45,7 @@ EXPECTED="$5"
 # attached moves whenever the engine's output moves.
 SESSION_FLAG="--no-session"
 WELCOME_FLAG="--no-welcome"
+PROFILE_FLAG="--profile=emacs"
 # "remote" (gate G7.2) runs the same screen with the engine in another
 # process: unify-lensd, started here in a directory of its own, and lens
 # given --connect. Compared against the same golden -- that the screen is
@@ -54,6 +55,7 @@ LENSD_BIN=""
 case "${6:-}" in
     session) SESSION_FLAG="--session" ;;
     welcome) WELCOME_FLAG="--welcome" ;;
+    borland) PROFILE_FLAG="--profile=borland" ;;
     remote)
         REMOTE=1
         LENSD_BIN="${7:-}"
@@ -129,7 +131,7 @@ fi
 # cannot see colour -- and this makes lens fail the run if any frame on the
 # way said something with colour alone, which the golden could not see either.
 ( cd "$SCREEN_CWD" && "$LENS_BIN" --geometry "$GEOMETRY" --layout "$LAYOUT" \
-    "$SESSION_FLAG" "$WELCOME_FLAG" --check-monochrome \
+    "$SESSION_FLAG" "$WELCOME_FLAG" "$PROFILE_FLAG" --check-monochrome \
     --script "$SCRIPT" ) > "$ACTUAL" 2>"$WORKDIR/stderr"
 RC=$?
 

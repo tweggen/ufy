@@ -24,6 +24,7 @@
 #include "../../model/module.hpp"
 #include "../../model/key-script.hpp"
 #include "../../model/layouts.hpp"
+#include "../../modreg/profile.hpp"
 #include "../../model/panel-kit.hpp"
 #include "../../model/view.hpp"
 
@@ -41,7 +42,7 @@ const char* const kModuleId = "tests";
 
 /** One screen of the corpus, and what became of it. */
 struct ScreenCase {
-    enum class Kind { Shell, Welcome, Session };
+    enum class Kind { Shell, Welcome, Borland, Session };
     enum class Result { NotRun, Passed, Failed, Unreadable, NeedsEngine };
 
     std::string name;
@@ -213,6 +214,10 @@ void replay( ScreenCase& c )
         c.result = ScreenCase::Result::Unreadable;
         c.why = "no layout '" + c.layout + "'";
         return;
+    }
+    if( c.kind == ScreenCase::Kind::Borland ) {
+        ( void ) applyKeyProfile( "borland", model.commands(), model.keymap() );
+        model.rebuildHelp();
     }
     if( c.kind == ScreenCase::Kind::Welcome ) {
         model.openHelp( HelpBook::welcomeTopicId(), /* takeLargestTile */ true );
@@ -446,7 +451,8 @@ public:
         std::ostringstream keys;
         keys << "F6 runs the corpus \xc2\xb7 M-x tests.corpus picks one \xc2\xb7 "
              << state.sessionEvents << " session events";
-        grid.drawText( inner.x, inner.y + 1, keys.str(), inner.w, dim );
+        grid.drawText( inner.x, inner.y + 1, model.keymap().respell( keys.str() ),
+                       inner.w, dim );
 
         if( state.cases.empty() ) {
             return;
@@ -611,6 +617,7 @@ public:
             const std::string& cmake = answer.text;
             for( const auto& list : { std::make_pair( "LENS_SCREENS", ScreenCase::Kind::Shell ),
                                       std::make_pair( "LENS_WELCOME_SCREENS", ScreenCase::Kind::Welcome ),
+                                      std::make_pair( "LENS_BORLAND_SCREENS", ScreenCase::Kind::Borland ),
                                       std::make_pair( "LENS_SESSION_SCREENS", ScreenCase::Kind::Session ) } ) {
                 const std::vector<ScreenCase> found = screensOf( cmake, list.first, list.second );
                 state.cases.insert( state.cases.end(), found.begin(), found.end() );

@@ -682,6 +682,40 @@ int main( int argc, char** argv )
                           << status << ")" );
     } );
 
+    /*
+     * The Borland keys as a terminal sends them. Alt-F3 is the hard one:
+     * `ESC [ 1 ; 3 R` has the shape of a cursor position report, and FTXUI
+     * ate it until cmake/patch-ftxui.cmake. Only a real terminal's bytes
+     * through the real parser can show that it arrives.
+     */
+    registry.add( "borland: Alt-F3 closes a tile, Alt-7 names one, Alt-X leaves", []() {
+        LensOnPty lens( 120, 40, g_lensBinary,
+                        { "--no-session", "--no-welcome", "--no-config", "--no-history",
+                          "--no-journal", "--profile", "borland" } );
+        UT_CHECK_MSG( lens.waitFor( kWelcomeMarker, 5000 ),
+                      "no first frame within 5s; lens wrote:\n" << tail( lens.text() ) );
+
+        /* Close every tile but the last: that says so, on the status line. */
+        lens.drainFor( 300 );
+        lens.clear();
+        for( int i = 0; i < 12; ++i ) {
+            lens.send( "\x1B[1;3R" );
+            lens.drainFor( 60 );
+        }
+        UT_CHECK_MSG( lens.waitFor( "the last tile cannot be closed", 3000 ),
+                      "Alt-F3 did not arrive:\n" << tail( lens.text() ) );
+
+        lens.clear();
+        lens.send( "\x1B" "7" );
+        UT_CHECK_MSG( lens.waitFor( "there is no tile 7", 3000 ),
+                      "Alt-7 did not arrive:\n" << tail( lens.text() ) );
+
+        lens.send( "\x1B" "x" );
+        int status = 0;
+        UT_CHECK_MSG( lens.waitExit( 5000, status ), "Alt-X did not make lens exit within 5s" );
+        UT_CHECK( WIFEXITED( status ) && WEXITSTATUS( status ) == 0 );
+    } );
+
     // -- G8.2: what the terminal shows is the golden ------------------------
     //
     // The golden screens come from --script, which never touches a terminal,

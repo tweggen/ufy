@@ -3,6 +3,7 @@
  */
 
 #include "config.hpp"
+#include "profile.hpp"
 
 #include <cctype>
 #include <sstream>
@@ -158,14 +159,43 @@ Config parseConfig( const std::string& text, const std::string& name )
 
 
 std::vector<std::string> applyConfig( const Config& config, const std::string& name,
-                                      const CommandTable& commands, Keymap& keymap )
+                                      const CommandTable& commands, Keymap& keymap,
+                                      const std::string& profile )
 {
     std::vector<std::string> problems;
     std::vector<std::string> unknownTables;
 
+    /* The settings before any table, the profile above all: it goes under
+     * every binding below, wherever in the file it stands. */
+    if( !profile.empty() ) {
+        const std::string why = applyKeyProfile( profile, commands, keymap );
+        if( !why.empty() ) {
+            problems.push_back( why );
+        }
+    }
     for( const ConfigEntry& entry : config.entries ) {
+        if( !entry.table.empty() ) {
+            continue;
+        }
+        if( entry.key != "profile" ) {
+            problems.push_back( where( name, entry.line ) + "lens knows no setting '" + entry.key
+                                + "' outside a table; only profile" );
+            continue;
+        }
+        const std::string why = isKeyProfile( entry.value ) && !profile.empty()
+            ? std::string()   /* the command line chose another */
+            : applyKeyProfile( entry.value, commands, keymap );
+        if( !why.empty() ) {
+            problems.push_back( where( name, entry.line ) + why );
+        }
+    }
+
+    for( const ConfigEntry& entry : config.entries ) {
+        if( entry.table.empty() ) {
+            continue;
+        }
         if( entry.table != "keys" ) {
-            const std::string table = entry.table.empty() ? std::string( "(none)" ) : entry.table;
+            const std::string& table = entry.table;
             bool said = false;
             for( const std::string& t : unknownTables ) { said = said || t == table; }
             if( !said ) {
@@ -189,7 +219,7 @@ std::vector<std::string> applyConfig( const Config& config, const std::string& n
         }
         if( !commands.find( entry.value ) ) {
             problems.push_back( where( name, entry.line ) + "no command '" + entry.value
-                                + "' -- M-x lists every one" );
+                                + "' -- " + keymap.respell( "M-x" ) + " lists every one" );
             continue;
         }
 

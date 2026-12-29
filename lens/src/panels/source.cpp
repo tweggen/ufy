@@ -288,7 +288,7 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
             selector = Attr();
             selector.reverse = true;
         }
-        const std::string text = std::string( d.fresh ? "F3 defines" : "F3 redefines" )
+        const std::string text = model.keymap().respell( d.fresh ? "F3 defines" : "F3 redefines" )
                                + " \xc2\xb7 policy: \xe2\x97\x82 "
                                + policyName( d.policy ) + " \xe2\x96\xb8";
         grid.drawText( inner.x, inner.y + 1, text, inner.w, selector );
@@ -319,7 +319,8 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
             "F3 defines it; C-x C-z takes it back.",
         };
         for( int i = 1; i < rows && i < 5; ++i ) {
-            grid.drawText( inner.x, inner.y + 2 + i, kTemplate[i], inner.w, dim );
+            grid.drawText( inner.x, inner.y + 2 + i, model.keymap().respell( kTemplate[i] ),
+                           inner.w, dim );
         }
     }
 

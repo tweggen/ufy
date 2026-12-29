@@ -4,15 +4,15 @@
 │the catalogue fills ││awaiting source (│ Split side by side   C-x 3 │         │
 │                    ││                 │ Close tile           C-x 0 │         │
 │                    ││                 │ Maximise tile        C-x 1 │         │
+│                    ││                 │ Zoom tile                  │         │
 │                    ││                 │ Next tile            C-x o │         │
 │                    ││                 │ Previous tile        S-Tab │         │
 │                    ││                 │ Solutions                  │         │
-│                    ││                 │ Inspector                  │         │
-│                    │└─────────────────│ Catalogue                  │─────────┘
-│                    │┌ Diagnostics ────│ Diagnostics                │─────────┐
-│                    ││(none)           │ Trace panel                │         │
+│                    │└─────────────────│ Inspector                  │─────────┘
+│                    │┌ Diagnostics ────│ Catalogue                  │─────────┐
+│                    ││(none)           │ Diagnostics                │         │
+│                    ││                 │ Trace panel                │         │
 │                    ││                 └────────────────────────────┘         │
-│                    ││                                                        │
 └────────────────────┘└────────────────────────────────────────────────────────┘
 ┌ Transcript ──────────────────────────────────────────────────────────────────┐
 │                                                                              │

@@ -322,6 +322,121 @@ int main()
         UT_CHECK( contains( page, "no commands" ) );
     } );
 
+    // -- modified function keys, key profiles ------------------------------
+
+    registry.add( "a function key held with Alt, Ctrl or Shift is read from its escape", []() {
+        const struct { const char* input; const char* key; } kGood[] = {
+            { "\x1B[1;3R",  "M-F3" },     /* xterm: F1 to F4 */
+            { "\x1B[1;2P",  "S-F1" },
+            { "\x1B[13;3~", "M-F3" },     /* kitty, and older terminals */
+            { "\x1B[20;5~", "C-F9" },
+            { "\x1B[17;2~", "S-F6" },
+            { "\x1B[15;5~", "C-F5" },
+            { "\x1B[24;8~", "C-M-S-F12" },
+        };
+        for ( const auto& c : kGood ) {
+            Key key;
+            UT_CHECK_MSG( functionKeyFromEscape( c.input, key ), c.key << " was not read" );
+            UT_CHECK_EQ( key.toString(), std::string( c.key ) );
+            Key again;
+            UT_CHECK( Key::parse( c.key, again ) );
+            UT_CHECK_MSG( again == key, c.key << " does not read back as itself" );
+        }
+        for ( const char* bad : { "", "\x1B", "\x1B[15~", "\x1BOR", "\x1B[1;1R", "\x1B[1;9R",
+                                  "\x1B[2;3R", "\x1B[16;3~", "\x1B[1;5D", "\x1B[;3R", "\x1B[1;R",
+                                  "\x1B[1;3;3R", "\x1B[999999999999;3~", "\x1Bx" } ) {
+            Key key;
+            UT_CHECK_MSG( !functionKeyFromEscape( bad, key ),
+                          "'" << ( *bad ? bad + 1 : bad ) << "' was read as " << key.toString() );
+        }
+    } );
+
+    registry.add( "respell: a text names the keys in effect, and only keys", []() {
+        Keymap map;
+        const auto bind = [ &map ]( const char* keys, const char* command ) {
+            KeySeq seq;
+            UT_CHECK( parseKeySeq( keys, seq ) );
+            map.unbind( seq );
+            if ( *command ) { UT_CHECK_EQ( map.bind( seq, command ), std::string() ); }
+        };
+        bind( "F1", "help" );
+        bind( "F5", "run" );
+        bind( "C-z", "edit.undo" );
+        bind( "C-x C-z", "world.undo" );
+        bind( "C-x 0", "close" );
+        bind( "M-x", "command.palette" );
+        bind( "Tab", "complete" );
+        const std::string text = "F5 runs; C-x 0 closes; M-x run; Tab moves";
+        UT_CHECK_EQ( map.respell( text ), text );      /* nothing is stock */
+        map.markStock();
+        UT_CHECK_EQ( map.respell( text ), text );      /* nothing changed */
+
+        bind( "C-F9", "run" );
+        bind( "F5", "zoom" );
+        bind( "C-x 0", "" );
+        bind( "M-F3", "close" );
+        bind( "C-z", "" );
+        bind( "Tab", "" );
+        UT_CHECK_EQ( map.respell( text ), std::string( "C-F9 runs; M-F3 closes; M-x run; Tab moves" ) );
+
+        /* The longer key is not the shorter one inside it, nor F5 in F50. */
+        UT_CHECK_EQ( map.respell( "C-x C-z" ), std::string( "C-x C-z" ) );
+        UT_CHECK_EQ( map.respell( "F50 /tmp/F5 F5-x xF5 \"F5\"" ),
+                     std::string( "F50 /tmp/F5 F5-x xF5 \"F5\"" ) );
+        UT_CHECK_EQ( map.respell( "(F5), F5." ), std::string( "(C-F9), C-F9." ) );
+
+        /* A command with no key left is run by name. */
+        UT_CHECK_EQ( map.respell( "C-z undoes" ), std::string( "M-x edit.undo undoes" ) );
+
+        /* The next column stays where it was, or two spaces on. */
+        UT_CHECK_EQ( map.respell( "  F5      run it" ), std::string( "  C-F9    run it" ) );
+        UT_CHECK_EQ( map.respell( "  C-x 0   close" ), std::string( "  M-F3    close" ) );
+        UT_CHECK_EQ( map.respell( "  F5  run it" ), std::string( "  C-F9  run it" ) );
+    } );
+
+    registry.add( "lens.toml: the profile goes under [keys], and mistakes are named", []() {
+        CommandTable table;
+        for ( const char* id : { "window.zoom", "window.close", "window.focus-next", "app.quit",
+                                 "command.palette", "transcript.rerun" } ) {
+            table.add( Command( id, id, "help" ) );
+        }
+        const auto at = []( const Keymap& map, const char* keys ) {
+            KeySeq seq;
+            UT_CHECK( parseKeySeq( keys, seq ) );
+            return map.lookup( seq );
+        };
+
+        Keymap map = defaultKeymap();
+        std::vector<std::string> problems = applyConfig(
+            parseConfig( "profile = \"borland\"\n[keys]\nF6 = \"window.zoom\"\n", "t" ),
+            "t", table, map );
+        UT_CHECK_MSG( problems.empty(), problems[0] );
+        UT_CHECK_EQ( at( map, "F5" ), std::string( "window.zoom" ) );
+        UT_CHECK_EQ( at( map, "F6" ), std::string( "window.zoom" ) );       /* the user's */
+        UT_CHECK_EQ( at( map, "M-F3" ), std::string( "window.close" ) );
+        UT_CHECK_EQ( at( map, "M-x" ), std::string( "app.quit" ) );
+        UT_CHECK_EQ( at( map, "S-F1" ), std::string( "command.palette" ) );
+        UT_CHECK_EQ( at( map, "C-x C-c" ), std::string() );
+        UT_CHECK_EQ( at( map, "C-x 2" ), std::string( "window.split-rows" ) );
+        UT_CHECK_EQ( at( map, "S-F9" ), std::string() );   /* tests.run is not there */
+
+        /* The command line's profile wins over the file's. */
+        map = defaultKeymap();
+        problems = applyConfig( parseConfig( "profile = \"borland\"\n", "t" ), "t", table, map,
+                                "emacs" );
+        UT_CHECK( problems.empty() );
+        UT_CHECK_EQ( at( map, "M-x" ), std::string( "command.palette" ) );
+
+        map = defaultKeymap();
+        problems = applyConfig(
+            parseConfig( "profile = \"wordstar\"\ncolour = \"blue\"\n", "t" ), "t", table, map );
+        UT_CHECK_EQ( problems.size(), (std::size_t) 2 );
+        UT_CHECK( contains( problems[0], "t:1:" ) && contains( problems[0], "wordstar" )
+                  && contains( problems[0], "borland" ) );
+        UT_CHECK( contains( problems[1], "t:2:" ) && contains( problems[1], "colour" ) );
+        UT_CHECK( map.bindings() == defaultKeymap().bindings() );
+    } );
+
     // -- lens.toml (G9.2) --------------------------------------------------
 
     registry.add( "G9.2 lens.toml: tables, quoted and bare keys, comments", []() {

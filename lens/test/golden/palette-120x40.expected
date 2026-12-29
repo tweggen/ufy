@@ -19,12 +19,12 @@
 │window.split-columns  (C-x 3)  -││                                                                                    │
 │window.close  (C-x 0)  -- Close │└────────────────────────────────────────────────────────────────────────────────────┘
 │window.maximise  (C-x 1)  -- Max│┌ Diagnostics ───────────────────────────────────────────────────────────────────────┐
-│window.focus-next  (C-x o)  -- N││(none)                                                                              │
+│window.zoom  -- Zoom tile       ││(none)                                                                              │
+│window.focus-next  (C-x o)  -- N││                                                                                    │
 │window.focus-prev  (S-Tab)  -- P││                                                                                    │
 │help.contextual  (F1)  -- Help  ││                                                                                    │
 │menu.open  (F10)  -- Menu       ││                                                                                    │
 │menu.file  (M-f)  -- File menu  ││                                                                                    │
-│menu.edit  (M-e)  -- Edit menu  ││                                                                                    │
 └────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                                                                                                      │

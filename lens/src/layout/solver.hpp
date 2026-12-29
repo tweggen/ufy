@@ -61,6 +61,9 @@ struct Solution {
      * satisfy "every tile has a placement" while being invisible, and a
      * renderer would draw nothing and say nothing. A tile that cannot be
      * shown is a fact the status line can report.
+     *
+     * And while the tree is zoomed: every tile but the focused one, at any
+     * geometry -- asked for, that time, and said in the zoomed tile's title.
      */
     std::vector<TileId> hidden;
 

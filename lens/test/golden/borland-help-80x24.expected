@@ -1,0 +1,24 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Help · zoomed, 4 behind ───────────────────────────────────────────────── 3 ─┐
+│The REPL. Type a goal and press Enter to solve it; type a                     │
+│definition -- a line ending in ; or containing { -- to add it to              │
+│the world. What comes back is shown underneath: one row per                   │
+│solution, the program's own output, and any errors.                           │
+│                                                                              │
+│  Enter        solve or define the line                                       │
+│  Up / Down    walk back and forth through earlier input                      │
+│  PageUp       put the cursor on an earlier input line                        │
+│  PageDown     a later one; past the newest, back to the prompt               │
+│  C-F9         run the line under the cursor again, exactly as it             │
+│               was first submitted; at the prompt, like Enter                 │
+│  Esc          leave the earlier line, back to the prompt                     │
+│  C-c          stop the running query                                         │
+│  C-g          abort: stops the running query too                             │
+│                                                                              │
+│Text is executable: any line you typed before can be run again                │
+│where it stands, without retyping it. Up brings an old line into              │
+│the prompt instead, for when you want to change it first. What you            │
+│were halfway through typing is kept either way.                   more ▾ Down │
+└──────────────────────────────────────────────────────────────────────────────┘
+ gen 0 · 0 clauses · idle · no session · browse
+F1 Help  F2 Save image…  F3 Redefine  F5 Zoom tile  F6 Next tile  F9 Trace

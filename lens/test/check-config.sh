@@ -106,6 +106,29 @@ if ! cmp -s "$WORKDIR/off.txt" "$WORKDIR/none.txt"; then
     fail "--no-config read the config anyway"
 fi
 
+# 6. The key profile: from the file, from the command line, which wins, and
+# a name nobody knows is refused before anything starts.
+printf 'profile = "borland"\n' > "$WORKDIR/borland.toml"
+screen closed "C-x 0"
+screen file "M-F3" --config "$WORKDIR/borland.toml"
+screen flag "M-F3" --profile borland
+screen over "C-x 0" --config "$WORKDIR/borland.toml" --profile emacs
+grep -q "zoomed" "$WORKDIR/file.txt" && fail "M-F3 zoomed rather than closed"
+if ! cmp -s "$WORKDIR/file.txt" "$WORKDIR/flag.txt"; then
+    fail "profile = \"borland\" and --profile borland differ"
+fi
+if ! cmp -s "$WORKDIR/over.txt" "$WORKDIR/closed.txt"; then
+    fail "--profile emacs did not win over the file's borland"
+fi
+case "$(tail -1 "$WORKDIR/file.txt")" in
+    *"F5 Zoom tile"*"F6 Next tile"*) ;;
+    *) fail "the hint line does not follow the profile: '$(tail -1 "$WORKDIR/file.txt")'" ;;
+esac
+screen wrong "F1" --profile wordstar
+if [ "$(cat "$WORKDIR/wrong.rc")" -ne 2 ] || ! grep -q "wordstar" "$WORKDIR/wrong.errtxt"; then
+    fail "--profile wordstar was not refused by name (exit $(cat "$WORKDIR/wrong.rc"))"
+fi
+
 if [ "$STATUS" -eq 0 ]; then
     echo "G9.2: lens.toml rebinds, unbinds, names its mistakes, and is read only when it should be."
 fi

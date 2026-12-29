@@ -184,6 +184,7 @@ bool LayoutTree::closeFocused()
     if( kNoTile != m_focused ) {
         touchFocus( m_focused );
     }
+    m_zoomed = m_zoomed && live.size() > 1;
     return true;
 }
 
@@ -203,7 +204,15 @@ bool LayoutTree::maximiseFocused()
     m_focusOrder.clear();
     m_focusOrder.push_back( keep.tile );
     m_focused = keep.tile;
+    m_zoomed = false;
     return true;
+}
+
+
+bool LayoutTree::toggleZoom()
+{
+    m_zoomed = !m_zoomed && tileCount() > 1;
+    return m_zoomed;
 }
 
 
@@ -345,6 +354,7 @@ bool LayoutTree::sameSubtree( int a, const LayoutTree& other, int b ) const
 bool LayoutTree::operator == ( const LayoutTree& other ) const
 {
     return m_focused == other.m_focused
+        && m_zoomed == other.m_zoomed
         && m_focusOrder == other.m_focusOrder
         && sameSubtree( m_root, other, other.m_root );
 }
@@ -379,6 +389,9 @@ std::string LayoutTree::describe() const
 {
     std::string out;
     describeInto( m_root, out );
+    if( m_zoomed ) {
+        out += " zoomed";
+    }
     return out;
 }
 

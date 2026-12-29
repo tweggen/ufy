@@ -235,7 +235,8 @@ void drawTrace( CellGrid& grid, const Model& model, const Rect& inner,
     const std::vector<TraceRow> rows = traceRows( d );
     if( rows.empty() ) {
         drawEmpty( grid, inner, "nothing traced yet",
-                   "F9 traces the line \xc2\xb7 b sets a breakpoint" );
+                   model.keymap().respell(
+                       "F9 traces the line \xc2\xb7 b sets a breakpoint" ).c_str() );
         return;
     }
 
@@ -260,7 +261,11 @@ void drawTrace( CellGrid& grid, const Model& model, const Rect& inner,
         if( attr.reverse ) {
             grid.fill( inner.x, inner.y + row, inner.w, 1, U' ', attr );
         }
-        grid.drawText( inner.x, inner.y + row, r.text, inner.w, attr );
+        /* A note is lens's own words, and may name a key; the rest is the
+         * program's. */
+        grid.drawText( inner.x, inner.y + row,
+                       r.kind == TraceRow::Kind::Note ? model.keymap().respell( r.text ) : r.text,
+                       inner.w, attr );
     }
 }
 

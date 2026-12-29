@@ -256,6 +256,27 @@ file and the line. Under `--script` no file is read unless `--config` names
 one, so a golden screen never depends on yours; `--no-config` reads none.
 `F1` → `keys` → `config` has the same in lens.
 
+### The Borland keys
+
+`profile = "borland"` before any table in `lens.toml`, or `--profile borland`,
+starts from Turbo Pascal's window keys instead of the usual ones:
+
+| Key | Does | | Key | Does |
+| --- | --- | --- | --- | --- |
+| `F5` | zoom the tile, and back | | `C-F9` | run the line |
+| `F6` / `S-F6` | next / previous tile | | `S-F9` | run the golden tests |
+| `M-F3` | close the tile | | `S-F1` | every command (`M-x` otherwise) |
+| `M-1` … `M-9` | the tile with that number | | `M-x` | leave lens |
+
+It is a switch, not an addition: `C-x 0`, `C-x o` and `C-x C-c` do nothing
+under it, and the menus, the hint line, the messages and the help all name
+the keys in effect. `[keys]` still wins over the profile, and `--profile`
+over the file. `src/modreg/profile.cpp` is the whole table.
+
+Terminals keep some of these for themselves -- Alt and a digit is often their
+tab switch. Alt-F3 needs `cmake/patch-ftxui.cmake`, applied to the fetched
+FTXUI at configure time, which says why.
+
 ### The engine in another process
 
 `unify-lensd` serves one engine on a socket, and `unify-lens --connect`
