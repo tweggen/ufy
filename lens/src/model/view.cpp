@@ -314,7 +314,30 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
      * six rows.
      */
     std::vector<std::pair<std::string, Attr>> lines;
-    if( model.confirmKind() == Model::ConfirmKind::Recover ) {
+    if( model.confirmKind() == Model::ConfirmKind::Quit ) {
+        const Model::QuitLosses losses = model.quitLosses();
+        const std::string& journal = model.image().journal;
+        const bool kept = !journal.empty() && !losses.world.empty();
+        lines.emplace_back( "Leave with changes unsaved?", bold );
+        lines.emplace_back( model.keymap().respell( std::string( "y leave \xc2\xb7 " )
+            + ( kept ? "d leave and discard \xc2\xb7 " : "" )
+            + "n or Esc stay \xc2\xb7 F1 help" ), bold );
+        if( kept ) {
+            lines.emplace_back( "The next start offers these again, from "
+                                + elideFront( journal, std::max( 8, inner.w - 42 ) ) + ":", Attr() );
+        } else if( !losses.world.empty() ) {
+            lines.emplace_back( model.keymap().respell( "Lost unless saved first (F2):" ), Attr() );
+        }
+        for( const std::string& loss : losses.world ) {
+            lines.emplace_back( "  - " + loss, kept ? Attr() : warn );
+        }
+        if( !losses.edit.empty() ) {
+            lines.emplace_back( model.keymap().respell( "Lost unless sent first (F3):" ), Attr() );
+            for( const std::string& loss : losses.edit ) {
+                lines.emplace_back( "  - " + loss, warn );
+            }
+        }
+    } else if( model.confirmKind() == Model::ConfirmKind::Recover ) {
         /* G4.13: a session ended without saving, and left its journal. */
         const us::JournalFound& f = model.image().found;
         lines.emplace_back( "Recover the session that ended without saving?", bold );

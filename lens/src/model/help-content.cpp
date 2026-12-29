@@ -221,6 +221,25 @@ void HelpBook::addBuiltinTopics()
         "[[getting-started]].",
     } );
 
+    add( m_topics, "quitting", "Leaving lens", {
+        "C-x C-c leaves. With changes that are not saved it asks first:",
+        "",
+        "  y            leave. If a journal is kept -- it is, unless lens was",
+        "               started with --no-journal -- the next start offers",
+        "               the changes again; see [[image.journal]].",
+        "  d            leave, and delete that journal: the changes are gone.",
+        "               Only offered when there is a journal.",
+        "  n, Esc, C-g  stay.",
+        "",
+        "C-x C-c again, while it asks, is y.",
+        "",
+        "An edit in the Source panel that F3 has not sent is in no journal,",
+        "and is lost by leaving. The dialog names it.",
+        "",
+        "With an engine in another process the world stays there, so only",
+        "such an edit is asked about. See [[remote]] and [[image.save]].",
+    } );
+
     add( m_topics, "config", "Rebinding keys: lens.toml", {
         "Every key lens binds -- its own, the panels', and any module's --",
         "can be bound to something else in a file, lens.toml:",

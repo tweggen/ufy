@@ -578,15 +578,19 @@ public:
     /** The dialog is on screen -- not closed by C-x 0 or C-x 1 meanwhile. */
     bool confirmActive() const;
 
-    /** What the dialog asks: whether to load over unsaved changes, or
-     *  whether to recover a journal a session left (G4.13). */
-    enum class ConfirmKind { Load, Recover };
+    /** What the dialog asks: whether to load over unsaved changes, whether
+     *  to recover a journal a session left (G4.13), or whether to leave
+     *  with changes unsaved. */
+    enum class ConfirmKind { Load, Recover, Quit };
     ConfirmKind confirmKind() const { return m_confirmKind; }
 
     /** The same tile, asking about image().found. */
     void openRecoverConfirm();
 
-    /** `y` in the dialog: close it and load, or recover. */
+    /** The answers the open dialog takes, as one line. */
+    std::string confirmAnswers() const;
+
+    /** `y` in the dialog: close it and load, recover, or leave. */
     std::vector<CommandRequest> acceptConfirm();
 
     /**
@@ -670,6 +674,25 @@ public:
     bool quitting() const { return m_quitting; }
     void requestQuit() { m_quitting = true; }
 
+    /**
+     * `app.quit`: leave at once when nothing is unsaved, otherwise ask. Asked
+     * again while the question is open, it is the answer: leave.
+     */
+    void askQuit();
+
+    /** What leaving does to what is unsaved, for the dialog: nothing to ask
+     *  about when both are empty. */
+    struct QuitLosses {
+        std::vector<std::string> world;   //!< kept by the journal, if there is one
+        std::vector<std::string> edit;    //!< lost in any case: only lens has it
+    };
+    QuitLosses quitLosses() const;
+
+    /** Leaving, delete image().journal: the user answered `d`. */
+    bool discardingJournal() const { return m_discardJournal; }
+    /** `d` in the quit dialog; false when there is no journal to discard. */
+    bool quitDiscarding();
+
     /** The last thing that could not be done, shown in the status line. */
     const std::string& message() const { return m_message; }
     void setMessage( const std::string& message ) { m_message = message; }
@@ -718,6 +741,9 @@ private:
     int m_width = 0;
     int m_height = 0;
 
+    /** The edit in Source that was never sent, as a loss; empty if none. */
+    std::string unsentEditLine() const;
+
     LayoutTree   m_layout;
     std::vector<Buffer> m_buffers;
     CommandTable m_commands;
@@ -727,6 +753,7 @@ private:
     std::string m_message;
     KeySeq      m_pending;
     bool        m_quitting = false;
+    bool        m_discardJournal = false;
 
     std::unique_ptr<HelpBook> m_helpBook;
 

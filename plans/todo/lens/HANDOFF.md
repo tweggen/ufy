@@ -249,12 +249,12 @@ profile took away. Next in the profile: blocks, find and replace, line edits.
   is not yet accounted for. LeakSanitizer finds nothing. See
   `unify/ROADMAP.md`, E15's note.
 
-- **Quitting lens with unsaved changes keeps the journal** (2026-12-01).
-  C-x C-c does not ask, so the next start offers to recover what the
-  session left. That is safe, but it will surprise someone who meant to
-  throw the changes away. A "quit without saving?" question belongs with
-  it. Also: a startup goal set with `image.startup` and never saved is
-  not in the journal, which holds the last image's.
+- **Done 2026-12-29: leaving with unsaved changes asks.** `y` leaves, and
+  the journal keeps the changes for the next start; `d` leaves and deletes
+  it; `n` stays. A second C-x C-c is `y`. A remote world is not asked about,
+  since it stays with its daemon. Still open: a startup goal set with
+  `image.startup` and never saved is not in the journal, which holds the
+  last image's.
 
 - **The Image panel is UI.md section 3's, less two things** (2026-12-01,
   recorded in UI.md). It does not mark modules whose files changed on disk
@@ -270,11 +270,16 @@ profile took away. Next in the profile: blocks, find and replace, line edits.
   always answered before the next key arrives. The real-engine case pins
   the path end to end instead, and says why in a comment.
 
-- **A goal that does not parse is reported against the engine's wrapper**,
-  `<session>:1:1: parse error` over `query {`, not against what the user
-  typed. It has been that way since G2.2; recording G2.9's golden made it
-  visible. `LocalSession` wraps the goal before parsing (`wrapGoal`), so
-  the column is the wrapper's too.
+- **Done 2026-12-29: a goal that does not parse is reported as typed**, not
+  against the `query {` that `LocalSession` wraps it in
+  (`unwrapGoalPosition`). The position is still where the parser gave up on
+  the whole goal, its beginning -- not where the mistake is; that needs the
+  grammar to report how far it got.
+
+- **Fixed 2026-12-29: a restarted daemon could be sent an old request.** The
+  proxy recorded a request as unacknowledged after its Ack had been read.
+  Found by chasing a test that failed one run in thirty under load.
+
 - **The builtin help is written for implementers.** F1 on `print` shows
   SPEC.md section 9 as it stands: class names, source paths. Accurate, and
   extracted so it stays accurate, but a user-facing paragraph per builtin

@@ -1119,6 +1119,78 @@ int main( int argc, char** argv )
         }
     } );
 
+    // -- leaving with changes unsaved -----------------------------------------
+
+    registry.add( "leaving asks when something is unsaved, and only then", []() {
+        Scratch scratch;
+        Rig clean;
+        clean.press( "C-x C-c" );
+        UT_CHECK( clean.model().quitting() );
+
+        Rig rig;
+        rig.submit( "colour( red );" );
+        const std::string before = rig.model().layout().describe();
+        rig.press( "C-x C-c" );
+        if ( lens_test::remoteSubject() ) {
+            /* The world stays with its daemon: there is nothing to ask. */
+            UT_CHECK( rig.model().quitting() && !rig.model().confirmActive() );
+            return;
+        }
+        UT_CHECK_MSG( rig.model().confirmActive() && !rig.model().quitting(), rig.dump() );
+        UT_CHECK_EQ( rig.model().contextualTopicId(), std::string( "quitting" ) );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "Lost unless saved first (F2)" )
+                          && mentions( screen, "1 definition, insert or undefine" ), screen );
+        /* No journal: nothing to discard, so `d` is no answer. */
+        UT_CHECK_MSG( !mentions( screen, "discard" ), screen );
+        rig.press( "d" );
+        UT_CHECK( !rig.model().quitting() );
+
+        for ( const char* stay : { "n", "Esc", "C-g" } ) {
+            if ( !rig.model().confirmActive() ) { rig.press( "C-x C-c" ); }
+            rig.press( stay );
+            UT_CHECK_MSG( !rig.model().quitting() && !rig.model().confirmActive(), stay );
+            UT_CHECK_EQ( rig.model().layout().describe(), before );
+        }
+
+        rig.press( "C-x C-c" );
+        rig.press( "y" );
+        UT_CHECK( rig.model().quitting() && !rig.model().discardingJournal() );
+
+        Rig twice;
+        twice.submit( "colour( red );" );
+        twice.press( "C-x C-c" );
+        twice.press( "C-x C-c" );
+        UT_CHECK( twice.model().quitting() );
+
+        Rig saved;
+        saved.submit( "colour( red );" );
+        save( saved, scratch.path( "w.ufyimg" ) );
+        saved.press( "C-x C-c" );
+        UT_CHECK( saved.model().quitting() );
+    } );
+
+    registry.add( "leaving with a journal says it keeps the changes, and d gives them up", []() {
+        Scratch scratch;
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( scratch.path( "w.ufyimg" ), true ) ) {
+            rig.issue( r );
+        }
+        rig.submit( "colour( red );" );
+        rig.press( "C-x C-c" );
+        if ( lens_test::remoteSubject() ) {
+            UT_CHECK( rig.model().quitting() && !rig.model().discardingJournal() );
+            return;
+        }
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "The next start offers these again" )
+                          && mentions( screen, "w.ufyjournal" )
+                          && mentions( screen, "d leave and discard" )
+                          && !mentions( screen, "Lost unless" ), screen );
+        rig.press( "d" );
+        UT_CHECK( rig.model().quitting() && rig.model().discardingJournal() );
+    } );
+
     registry.add( "G4.13 M-x image.recover asks again, naming what recovering would lose", []() {
         Scratch scratch;
         const std::string image = scratch.path( "w.ufyimg" );

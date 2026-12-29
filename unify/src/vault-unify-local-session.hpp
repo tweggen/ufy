@@ -399,6 +399,11 @@ private:
      */
     RequestId m_currentRequest;
 
+    /** The goal being parsed, as `solve` was given it, or null. Session
+     *  thread only: it turns a parse error's position from the wrapped
+     *  segment's into the goal's (onEngineDiagnostic()). */
+    const std::string* m_pParsingGoal = nullptr;
+
     std::deque<std::function<void()>> m_requests;
     std::deque<Event>                 m_events;
 

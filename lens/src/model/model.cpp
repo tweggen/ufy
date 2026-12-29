@@ -133,7 +133,12 @@ std::string Model::contextualTopicId() const
     }
     /* G4 H: the dialog links to what a load does, which is its question. */
     if( focused->kind == PanelKind::Confirm ) {
-        return m_confirmKind == ConfirmKind::Recover ? "image.journal" : "image.load";
+        switch( m_confirmKind ) {
+        case ConfirmKind::Recover: return "image.journal";
+        case ConfirmKind::Quit:    return "quitting";
+        case ConfirmKind::Load:    break;
+        }
+        return "image.load";
     }
     if( const Panel* panel = panelFor( focused->kind ) ) {
         return panel->helpTopic( *this, *focused );
@@ -1635,6 +1640,21 @@ bool Model::loadWouldLose() const
 }
 
 
+std::string Model::unsentEditLine() const
+{
+    if( m_sourceShows != SourceShows::Definition || !m_definition.set || !m_definition.dirty ) {
+        return std::string();
+    }
+    if( m_definition.fresh ) {
+        return "a new predicate in the Source panel, never sent";
+    }
+    std::ostringstream os;
+    os << "your edit of " << m_definition.key.name << "/"
+       << m_definition.key.arity << " in the Source panel, never sent";
+    return os.str();
+}
+
+
 std::vector<std::string> Model::loadLosses() const
 {
     std::vector<std::string> lines;
@@ -1646,14 +1666,76 @@ std::vector<std::string> Model::loadLosses() const
      * panel, because the definition it shows is the old world's, and an
      * F3 of it afterwards would be undone into a world it never came from.
      */
-    if( m_sourceShows == SourceShows::Definition && m_definition.set
-        && m_definition.dirty ) {
-        std::ostringstream os;
-        os << "your edit of " << m_definition.key.name << "/"
-           << m_definition.key.arity << " in the Source panel, never sent";
-        lines.push_back( os.str() );
+    const std::string edit = unsentEditLine();
+    if( !edit.empty() ) {
+        lines.push_back( edit );
     }
     return lines;
+}
+
+
+Model::QuitLosses Model::quitLosses() const
+{
+    QuitLosses losses;
+    /* A remote engine's world stays where it is; the next lens finds it. */
+    const bool remote = m_caps.location.compare( 0, 7, "remote:" ) == 0;
+    if( !remote && hasUnsavedChanges( m_image ) ) {
+        losses.world = unsavedChangesLines( m_image );
+    }
+    const std::string edit = unsentEditLine();
+    if( !edit.empty() ) {
+        losses.edit.push_back( edit );
+    }
+    return losses;
+}
+
+
+void Model::askQuit()
+{
+    const QuitLosses losses = quitLosses();
+    if( ( losses.world.empty() && losses.edit.empty() )
+        || ( confirmActive() && m_confirmKind == ConfirmKind::Quit ) ) {
+        requestQuit();
+        return;
+    }
+    closeConfirm();
+    if( kNoBuffer == m_confirmBuffer ) {
+        m_confirmBuffer = addBuffer( "Leave lens?", {}, PanelKind::Confirm );
+    }
+    m_confirmKind = ConfirmKind::Quit;
+    buffer( m_confirmBuffer )->title = "Leave lens?";
+    m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
+                                           m_confirmBuffer, 0.5 );
+    m_message = confirmAnswers();
+}
+
+
+bool Model::quitDiscarding()
+{
+    if( m_confirmKind != ConfirmKind::Quit || m_image.journal.empty()
+        || quitLosses().world.empty() ) {
+        return false;
+    }
+    m_discardJournal = true;
+    requestQuit();
+    return true;
+}
+
+
+std::string Model::confirmAnswers() const
+{
+    switch( m_confirmKind ) {
+    case ConfirmKind::Quit:
+        return std::string( "y leaves, " )
+             + ( !m_image.journal.empty() && !quitLosses().world.empty()
+                     ? "d leaves and discards the changes, " : "" )
+             + "n stays, F1 explains";
+    case ConfirmKind::Recover:
+        return "y recovers " + m_image.found.path + ", n sets it aside, F1 explains";
+    case ConfirmKind::Load:
+        break;
+    }
+    return "y loads " + m_image.confirmPath + ", n keeps this world, F1 explains";
 }
 
 
@@ -1790,6 +1872,11 @@ void Model::loadStartImage()
 std::vector<CommandRequest> Model::acceptConfirm()
 {
     const ConfirmKind kind = m_confirmKind;
+    if( kind == ConfirmKind::Quit ) {
+        closeConfirm();
+        requestQuit();
+        return std::vector<CommandRequest>();
+    }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
                                                           : m_image.confirmPath;
     closeConfirm();
@@ -1815,6 +1902,11 @@ std::vector<CommandRequest> Model::acceptConfirm()
 std::vector<CommandRequest> Model::declineConfirm()
 {
     const ConfirmKind kind = m_confirmKind;
+    if( kind == ConfirmKind::Quit ) {
+        closeConfirm();
+        m_message = "still here; F2 saves the world";
+        return std::vector<CommandRequest>();
+    }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
                                                           : m_image.confirmPath;
     closeConfirm();
@@ -2963,6 +3055,9 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
             if( ( plain && ( key.ch == U'n' || key.ch == U'N' ) ) || isCancel( key ) ) {
                 return model.declineConfirm();
             }
+            if( plain && ( key.ch == U'd' || key.ch == U'D' ) && model.quitDiscarding() ) {
+                return requests;
+            }
         }
     }
 
@@ -3015,8 +3110,7 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
         }
     }
     if( focused && focused->kind == PanelKind::Confirm ) {
-        model.setMessage( "y loads " + model.image().confirmPath
-                          + ", n keeps this world, F1 explains" );
+        model.setMessage( model.confirmAnswers() );
         return requests;
     }
 
@@ -3241,9 +3335,11 @@ void registerShellCommands( Model& model )
 
     table.add( Command( "app.quit", "Quit",
                         "Leave lens. Retained queries are released and the "
-                        "session is closed." )
+                        "session is closed. Asks first if anything is "
+                        "unsaved." )
+                   .helpTopic( "quitting" )
                    .onRun( []( Model& m ) {
-                       m.requestQuit();
+                       m.askQuit();
                        return std::vector<CommandRequest>();
                    } ) );
 }

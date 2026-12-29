@@ -19,6 +19,7 @@
 #include "../../unify/test/session/test-harness.hpp"
 
 #include "session-rig.hpp"
+#include "../src/model/view.hpp"
 
 #include <chrono>
 #include <map>
@@ -542,6 +543,38 @@ int main( int argc, char** argv )
         rig.submit( "warm( $c )" );
         UT_CHECK_EQ( rig.count( TranscriptEntry::Kind::Solution, rig.lastQuery() ),
                      std::size_t( 1 ) );
+    } );
+
+    registry.add( "leaving with an edit never sent asks, on a remote engine too", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        rig.press( "End" );
+        rig.press( "x" );
+        rig.press( "C-x C-c" );
+        UT_CHECK( !rig.model().quitting() && rig.model().confirmActive() );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( screen.find( "Lost unless sent first (F3)" ) != std::string::npos
+                          && screen.find( "your edit of colour/1" ) != std::string::npos, screen );
+        rig.press( "n" );
+        UT_CHECK( !rig.model().quitting() && rig.model().sourceDefinition().dirty );
+    } );
+
+    registry.add( "a goal that does not parse is reported where the user typed it", []() {
+        Rig rig;
+        const auto shown = [ &rig ]( const std::string& line ) {
+            for ( const TranscriptEntry& e : rig.transcript().entries ) {
+                if ( e.text.find( line ) != std::string::npos ) { return true; }
+            }
+            return false;
+        };
+        rig.submit( "colour( $x" );
+        UT_CHECK_MSG( shown( "<session>:1:1: parse error" ), rig.dump() );
+        UT_CHECK_MSG( shown( "colour( $x" ) && !shown( "query {" ), rig.dump() );
+        rig.submit( "   shape( ), , $y" );
+        UT_CHECK_MSG( shown( "<session>:1:4: parse error" ), rig.dump() );
+        UT_CHECK_MSG( !shown( "query {" ), rig.dump() );
     } );
 
     registry.add( "G3.3 an edit that does not parse leaves the old definition", []() {

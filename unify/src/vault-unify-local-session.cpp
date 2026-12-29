@@ -70,6 +70,20 @@ std::uint32_t linesBeforeHead( const std::string& strText )
     return lines;
 }
 
+std::vector<std::string> splitGoalLines( const std::string& strGoal )
+{
+    std::vector<std::string> lines;
+    std::string line;
+    std::istringstream in( strGoal );
+    while( std::getline( in, line ) ) {
+        if( !line.empty() && '\r' == line[ line.size() - 1 ] ) {
+            line.erase( line.size() - 1 );
+        }
+        lines.push_back( line );
+    }
+    return lines;
+}
+
 /**
  * Wrap a goal in a `query { ... }` block unless it already is one.
  *
@@ -101,6 +115,48 @@ std::string wrapGoal( const std::string& strGoal )
         strBody += ";";
     }
     return "query {\n" + strBody + "\n}\n";
+}
+
+/**
+ * Turn `diag`, a parse error in wrapGoal( strGoal ), into one in strGoal.
+ *
+ * What the user reads must be what the user typed: an error at 1:1 of a
+ * `query {` they never wrote points at nothing. A position in the wrapper
+ * itself -- where the parser gives up on the block as a whole -- is the
+ * goal's beginning, and one past the goal is its end.
+ */
+void unwrapGoalPosition( const std::string& strGoal, Diagnostic& diag )
+{
+    const std::string::size_type first = strGoal.find_first_not_of( " \t\r\n" );
+    if( std::string::npos == first ) {
+        return;
+    }
+    const std::vector<std::string> lines = splitGoalLines( strGoal );
+    const std::size_t firstLine =
+        (std::size_t) std::count( strGoal.begin(), strGoal.begin() + (std::ptrdiff_t) first, '\n' );
+    const std::string::size_type lineBegin =
+        first == 0 ? std::string::npos : strGoal.rfind( '\n', first - 1 );
+    const std::uint32_t indent = (std::uint32_t)
+        ( std::string::npos == lineBegin ? first : first - lineBegin - 1 );
+    const bool wrapped = 0 != strGoal.compare( first, 5, "query" );
+
+    /* The segment's line, counted from the goal's first with text. */
+    long line = (long) diag.line - ( wrapped ? 2 : 1 );
+    std::uint32_t column = diag.column;
+    if( line < 0 ) {
+        line = 0;
+        column = 1;
+    }
+    std::size_t index = firstLine + (std::size_t) line;
+    if( index >= lines.size() ) {
+        index = lines.size() - 1;
+        column = (std::uint32_t) lines[index].size() + 1;
+    } else if( 0 == line ) {
+        column += indent;   /* wrapGoal() took the blanks before the goal */
+    }
+    diag.line = (std::uint32_t) index + 1;
+    diag.column = column;
+    diag.sourceLine = lines[index];
 }
 
 /**
@@ -743,6 +799,9 @@ void LocalSession::onEngineDiagnostic( const vault::unify::Diagnostic& d )
     diag.column = (std::uint32_t) d.column;
     diag.message = d.message;
     diag.sourceLine = d.sourceLine;
+    if( onSessionThread && m_pParsingGoal && diag.file == kSessionFileUri ) {
+        unwrapGoalPosition( *m_pParsingGoal, diag );
+    }
 
     QueryId qid = kNoQuery;
     RequestId req = kNoRequest;
@@ -1352,12 +1411,15 @@ void LocalSession::doSolve( QueryId qid )
         } );
     } );
 
+    m_pParsingGoal = &strGoal;
     const int errorCount = m_rt.parseExecuteSegment(
         strSegment.begin(), strSegment.end(),
         [this, qid]( boost::shared_ptr<vault::unify::Job> spJob ) {
             onJobFinished( qid, spJob );
         },
         m_pDefineFileDebugInfo, vault::unify::ClauseOrigin::TRANSCRIPT );
+
+    m_pParsingGoal = nullptr;
 
     m_rt.setQueryPreparer( boost::function<void (vault::unify::SolveJob&)>() );
 
