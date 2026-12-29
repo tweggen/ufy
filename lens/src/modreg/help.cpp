@@ -28,11 +28,20 @@ std::vector<Hint> functionKeyHints( const CommandTable& table,
 {
     std::vector<Hint> hints;
 
+    /* The plain keys, then the same held with Alt, Ctrl or Shift -- last,
+     * because the end of the line is what a narrow screen cuts off. */
+    std::vector<Key> keys;
+    for( int held = 0; held < 4; ++held ) {
+        for( std::size_t i = 0; i < kFunctionKeyCount; ++i ) {
+            keys.push_back( Key::named( kFunctionKeys[i], held == 2, held == 1, held == 3 ) );
+        }
+    }
+
     /* Twice: the keys of the moment first, then the ones always there. */
     for( int pass = 0; pass < 2; ++pass ) {
-        for( std::size_t i = 0; i < kFunctionKeyCount; ++i ) {
+        for( std::size_t i = 0; i < keys.size(); ++i ) {
             KeySeq seq;
-            seq.push_back( Key::named( kFunctionKeys[i] ) );
+            seq.push_back( keys[i] );
 
             const std::string commandId = keymap.lookup( seq );
             if( commandId.empty() ) {
@@ -128,7 +137,7 @@ std::string generateKeymapPage( const CommandTable& table,
         page << std::string( idWidth - command.id().size() + 2, ' ' );
         page << binding << "\n";
         page << "    " << command.title() << "\n";
-        page << "    " << command.help() << "\n";
+        page << "    " << keymap.respell( command.help() ) << "\n";
         if( !command.helpTopic().empty() ) {
             page << "    see [[" << command.helpTopic() << "]]\n";
         }

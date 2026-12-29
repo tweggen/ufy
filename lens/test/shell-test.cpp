@@ -24,6 +24,7 @@
 #include "../src/model/module.hpp"
 #include "../src/model/transcript.hpp"
 #include "../src/modreg/help.hpp"
+#include "../src/modreg/profile.hpp"
 #include "../src/model/view.hpp"
 #include "value-builders.hpp"
 
@@ -507,6 +508,102 @@ int main()
                      std::string( "Window" ) );
     } );
 
+    registry.add( "borland: every binding names a real command, and none is refused", []() {
+        Model model = makeModel();
+        UT_CHECK_EQ( applyKeyProfile( "borland", model.commands(), model.keymap() ), std::string() );
+        for ( const ProfileBinding& b : keyProfileBindings( "borland" ) ) {
+            KeySeq seq;
+            UT_CHECK( parseKeySeq( b.keys, seq ) );
+            UT_CHECK_MSG( !*b.command || model.commands().find( b.command ),
+                          b.keys << " names no command: " << b.command );
+            UT_CHECK_EQ( model.keymap().lookup( seq ), std::string( b.command ) );
+        }
+        /* A switch must leave nothing without a key that had one. */
+        const Model stock = makeModel();
+        for ( const auto& was : stock.keymap().bindings() ) {
+            UT_CHECK_MSG( !model.keymap().bindingFor( was.second ).empty(),
+                          was.second << " had " << toString( was.first ) << " and now has no key" );
+        }
+    } );
+
+    registry.add( "borland: zoom, next, by number, close, palette, exit", []() {
+        Model model = makeModel();
+        UT_CHECK_EQ( applyKeyProfile( "borland", model.commands(), model.keymap() ), std::string() );
+        model.rebuildHelp();
+        const std::vector<TileId> tiles = model.layout().tiles();
+        UT_CHECK( tiles.size() >= 3 );
+
+        type( model, "M-2" );
+        UT_CHECK_EQ( model.layout().focused(), tiles[1] );
+        type( model, "F5" );
+        UT_CHECK( model.layout().zoomed() );
+        UT_CHECK( view( model ).toText().find( "zoomed, " ) != std::string::npos );
+        type( model, "F6" );
+        UT_CHECK_EQ( model.layout().focused(), tiles[2] );
+        UT_CHECK_MSG( model.layout().zoomed(), "the next tile is shown zoomed too" );
+        type( model, "S-F6" );
+        UT_CHECK_EQ( model.layout().focused(), tiles[1] );
+        type( model, "F5" );
+        UT_CHECK_EQ( model.layout().tileCount(), tiles.size() );
+
+        type( model, "M-9" );
+        UT_CHECK_EQ( model.message(), std::string( "there is no tile 9" ) );
+        UT_CHECK_EQ( model.layout().focused(), tiles[1] );
+
+        type( model, "S-F1" );
+        UT_CHECK( model.paletteActive() );
+        type( model, "Esc" );
+
+        type( model, "M-F3" );
+        UT_CHECK_EQ( model.layout().tileCount(), tiles.size() - 1 );
+        UT_CHECK( !model.quitting() );
+        type( model, "M-x" );
+        UT_CHECK( model.quitting() );
+    } );
+
+    registry.add( "borland: a split ends the zoom, since it is for seeing two", []() {
+        Model model = makeModel();
+        const std::size_t tiles = model.layout().tileCount();
+        UT_CHECK_EQ( applyKeyProfile( "borland", model.commands(), model.keymap() ), std::string() );
+        type( model, "F5" );
+        type( model, "C-x 2" );
+        UT_CHECK( !model.layout().zoomed() );
+        UT_CHECK_EQ( model.layout().tileCount(), tiles + 1 );
+    } );
+
+    registry.add( "borland: help, messages and frames name the keys in effect", []() {
+        Model model = makeModel();
+        const std::string stock = view( model ).toText();
+        UT_CHECK_EQ( applyKeyProfile( "borland", model.commands(), model.keymap() ), std::string() );
+        model.rebuildHelp();
+
+        const HelpTopic* first = model.helpBook()->topic( "first-steps" );
+        UT_CHECK( first != nullptr );
+        std::string page;
+        for ( const std::string& line : first->lines ) { page += line + "\n"; }
+        UT_CHECK_MSG( page.find( "M-F3" ) != std::string::npos, page );
+        UT_CHECK_MSG( page.find( "C-x 0" ) == std::string::npos, page );
+        UT_CHECK_MSG( page.find( "  M-x         leave lens." ) != std::string::npos, page );
+
+        /* No page may still tell the user to press a key that went. */
+        for ( const HelpTopic& topic : model.helpBook()->topics() ) {
+            if ( topic.id == "config" || topic.id == "borland" ) { continue; }
+            for ( const std::string& line : topic.lines ) {
+                for ( const char* gone : { "C-x 0", "C-x o", "C-x C-c" } ) {
+                    UT_CHECK_MSG( line.find( gone ) == std::string::npos,
+                                  topic.id << " still says " << gone << ": " << line );
+                }
+            }
+        }
+
+        model.setMessage( "C-x 0 closes it" );
+        const std::string screen = view( model ).toText();
+        UT_CHECK( screen.find( "M-F3 closes it" ) != std::string::npos );
+        /* The tiles show their numbers now, and did not before. */
+        UT_CHECK( screen.find( " 1 \xe2\x94\x80" ) != std::string::npos );
+        UT_CHECK( stock.find( " 1 \xe2\x94\x80" ) == std::string::npos );
+    } );
+
     registry.add( "the underlined letter follows the binding in effect", []() {
         const std::vector<MenuHeading> headings = menuHeadings();
         const Keymap defaults = defaultKeymap();
@@ -981,7 +1078,10 @@ int main()
                     if ( item == &command ) { ++seen; }
                 }
             }
-            const bool opener = command.id().compare( 0, 5, "menu." ) == 0;
+            const bool opener = command.id().compare( 0, 5, "menu." ) == 0
+                /* Nine near-copies would bury the Window menu; the tiles
+                 * themselves show the numbers. */
+                || command.id().compare( 0, 12, "window.tile-" ) == 0;
             UT_CHECK_MSG( seen == ( opener ? 0 : 1 ),
                           "'" << command.id() << "' appears in " << seen
                               << " drop-downs" );

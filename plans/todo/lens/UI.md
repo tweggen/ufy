@@ -111,6 +111,13 @@ non-overlapping, resizable, and always covering the tile area exactly.
   tile to a one-line title stub rather than rendering a tile too small to
   be read.
 
+> **Added 2026-12-29: zoom.** `window.zoom` shows the focused tile alone and
+> puts the others back when run again: the non-destructive counterpart of
+> `C-x 1`, which discards them. It follows the focus, so the next-tile key
+> leafs through the tiles one at a time; a split ends it. The zoomed tile's
+> title says how many are behind it. `F5` under the Borland profile (section
+> 6); no key otherwise.
+
 ### 2.1 Stock layouts
 
 Recorded as goldens at both 80×24 and 120×40.
@@ -348,6 +355,19 @@ that keeps §5 true as the environment grows.
 `Handler` returns requests rather than issuing them, per
 [ARCHITECTURE.md](ARCHITECTURE.md) §4 — so "what does this key do?" is an
 assertable value in a test.
+
+> **Added 2026-12-29: key profiles.** `profile = "borland"` in `lens.toml`, or
+> `--profile borland`, lays Turbo Pascal 5.5's window keys over the stock ones
+> -- the maintainer's decision of 2026-12-13, a selectable profile rather than
+> a mixture, because the two traditions want the same keys for different
+> things (`M-x`). The table is `modreg/profile.cpp`; `[keys]` wins over it.
+> Texts that name a key are still written in the stock keys, and shown through
+> `Keymap::respell`, which replaces each key whose command has moved: help
+> pages, messages, command descriptions and the panels' own lines follow a
+> profile, and any rebinding in `lens.toml`, without a second copy. The
+> WordStar editing keys (blocks, find and replace, line edits) are the next
+> step of the profile and are not started; they will want `C-x`, which the
+> split keys, `C-x 1` and world undo still use under it.
 
 ## 7. Extensibility — other IDE modules (requirement (f))
 

@@ -215,6 +215,9 @@ bool translateKey( const ftxui::Event& event, Key& out_key )
      * the bare-ESC case above only in the sense that Event::Escape has
      * already been matched: a lone 0x1B is Escape, 0x1B plus more is Alt.
      */
+    if( functionKeyFromEscape( input, out_key ) ) {
+        return true;   /* M-F3, C-F9: FTXUI has no event of its own for them */
+    }
     if( input.size() >= 2 && (unsigned char) input[0] == 0x1B ) {
         const std::vector<char32_t> rest = decodeUtf8( input.substr( 1 ) );
         if( rest.size() == 1 ) {

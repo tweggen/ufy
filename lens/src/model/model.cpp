@@ -301,7 +301,7 @@ void Model::foldSessionShell( const us::Event& event )
                 os << "-- " << status->produced
                    << " so far \xc2\xb7 M-x query.more for more \xc2\xb7 "
                       "C-c stops";
-                entry.text = os.str();
+                entry.text = m_keymap.respell( os.str() );
                 t.entries.push_back( entry );
             }
             return;
@@ -1484,7 +1484,8 @@ void Model::foldDebug( const us::Event& event )
             entry.kind = TranscriptEntry::Kind::Info;
             entry.query = query;
             entry.text = "-- halted at " + renderValue( trace->goal )
-                       + " \xc2\xb7 F7 step \xc2\xb7 F8 over \xc2\xb7 F4 continue";
+                       + m_keymap.respell(
+                             " \xc2\xb7 F7 step \xc2\xb7 F8 over \xc2\xb7 F4 continue" );
             buffer->transcript.entries.push_back( entry );
         }
     }
@@ -2002,7 +2003,7 @@ bool Model::foldImage( const us::Event& event )
             im.path = request.path;
             im.pathLoaded = false;
             im.pathNew = true;
-            im.lastOutcome += "; F2 saves this world there";
+            im.lastOutcome += m_keymap.respell( "; F2 saves this world there" );
         }
         if( request.kind == "load" ) {
             im.startLoading.clear();
@@ -2395,7 +2396,7 @@ void Model::openPalette()
         palette->palette.selected = 0;
         palette->palette.top = 0;
         palette->palette.prompt.clear();
-        palette->title = "M-x";
+        palette->title = m_keymap.respell( "M-x" );
     }
     m_promptAccept = PromptAccept();
 
@@ -3058,6 +3059,19 @@ std::vector<CommandRequest> fold( Model& model, const Event& event )
 }
 
 
+namespace {
+
+/** Splitting is for seeing two tiles, so it ends a zoom that shows one. */
+void unzoom( Model& model )
+{
+    if( model.layout().zoomed() ) {
+        model.layout().toggleZoom();
+    }
+}
+
+} // namespace
+
+
 void registerShellCommands( Model& model )
 {
     CommandTable& table = model.commands();
@@ -3068,6 +3082,7 @@ void registerShellCommands( Model& model )
                    .onRun( []( Model& m ) {
                        const BufferId current =
                            m.layout().bufferOf( m.layout().focused() );
+                       unzoom( m );
                        m.layout().splitFocused( Split::Rows, current );
                        return std::vector<CommandRequest>();
                    } ) );
@@ -3078,6 +3093,7 @@ void registerShellCommands( Model& model )
                    .onRun( []( Model& m ) {
                        const BufferId current =
                            m.layout().bufferOf( m.layout().focused() );
+                       unzoom( m );
                        m.layout().splitFocused( Split::Columns, current );
                        return std::vector<CommandRequest>();
                    } ) );
@@ -3101,6 +3117,19 @@ void registerShellCommands( Model& model )
                         "alone. The arrangement is gone, not hidden." )
                    .onRun( []( Model& m ) {
                        if( !m.layout().maximiseFocused() ) {
+                           m.setMessage( "already the only tile" );
+                       }
+                       return std::vector<CommandRequest>();
+                   } ) );
+
+    table.add( Command( "window.zoom", "Zoom tile",
+                        "Show the focused tile alone, over the whole screen, "
+                        "or put the others back. Nothing is closed, and "
+                        "moving to the next tile shows that one instead." )
+                   .helpTopic( "tiling" )
+                   .onRun( []( Model& m ) {
+                       const bool was = m.layout().zoomed();
+                       if( !m.layout().toggleZoom() && !was ) {
                            m.setMessage( "already the only tile" );
                        }
                        return std::vector<CommandRequest>();
@@ -3186,6 +3215,28 @@ void registerShellCommands( Model& model )
      */
     for( const Module* module : modules() ) {
         module->registerCommands( table );
+    }
+
+    /* A tile by its number, Borland's Alt-1 to Alt-9. Nine commands rather
+     * than one, so that each is an ordinary binding; after everyone else's,
+     * so that they do not bury the rest of `M-x`. */
+    for( int n = 1; n <= 9; ++n ) {
+        const std::string number = std::to_string( n );
+        table.add( Command( "window.tile-" + number, "Tile " + number,
+                            "Move focus to tile " + number + ", counting from "
+                            "the top left. Tiles show their numbers while a "
+                            "key is bound to this." )
+                       .helpTopic( "tiling" )
+                       .notInMenu()
+                       .onRun( [ n ]( Model& m ) {
+                           const std::vector<TileId> tiles = m.layout().tiles();
+                           if( n > (int) tiles.size() ) {
+                               m.setMessage( "there is no tile " + std::to_string( n ) );
+                           } else {
+                               m.layout().focus( tiles[ (std::size_t) ( n - 1 ) ] );
+                           }
+                           return std::vector<CommandRequest>();
+                       } ) );
     }
 
     table.add( Command( "app.quit", "Quit",

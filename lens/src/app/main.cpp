@@ -15,6 +15,7 @@
 #include "history-file.hpp"
 #include "../model/key-script.hpp"
 #include "../modreg/config.hpp"
+#include "../modreg/profile.hpp"
 #include "../model/layouts.hpp"
 #include "local-requests.hpp"
 #include "spec.hpp"
@@ -133,6 +134,10 @@ struct Options {
     std::string configPath;
     bool        noConfig = false;
 
+    /** `--profile` -- modreg/profile.hpp. Wins over lens.toml's; empty: that
+     *  one, or the stock keys. */
+    std::string profile;
+
     /** `--color=WHEN` / `--no-color` -- iterminal.hpp's chooseColourTier(). */
     ColourChoice colour = ColourChoice::Auto;
 
@@ -193,6 +198,8 @@ void printUsage( std::FILE* out )
         "                        interactively: $XDG_CONFIG_HOME/unify/lens.toml,\n"
         "                        %%APPDATA%%\\unify\\lens.toml on Windows)\n"
         "  --no-config           read no config file\n"
+        "  --profile NAME        key profile: emacs (default) or borland;\n"
+        "                        overrides the config file's\n"
         "  --color=WHEN          auto (default), truecolor, 256 or mono;\n"
         "                        auto honours NO_COLOR\n"
         "  --no-color            the same as --color=mono\n"
@@ -349,6 +356,14 @@ bool parseArgs( int argc, char** argv, Options& out, std::string& out_error )
             const char* v = NULL;
             if( !takeValue( v ) ) { out_error = "--config needs a file"; return false; }
             out.configPath = v;
+        } else if( name == "--profile" ) {
+            const char* v = NULL;
+            if( !takeValue( v ) || !isKeyProfile( v ) ) {
+                out_error = "--profile must be emacs or borland"
+                          + ( v ? ", not '" + std::string( v ) + "'" : std::string() );
+                return false;
+            }
+            out.profile = v;
         } else if( name == "--no-config" ) {
             out.noConfig = true;
         } else if( name == "--no-color" ) {
@@ -457,14 +472,25 @@ std::vector<std::string> applyConfigFile( Model& model, const Options& options,
 {
     out_fatal = false;
     std::vector<std::string> problems;
-    if( options.noConfig ) {
+    const auto profileOnly = [ & ]() {
+        if( !options.profile.empty() ) {
+            const std::string why =
+                applyKeyProfile( options.profile, model.commands(), model.keymap() );
+            if( !why.empty() ) {
+                problems.push_back( why );
+            }
+            model.rebuildHelp();
+        }
         return problems;
+    };
+    if( options.noConfig ) {
+        return profileOnly();
     }
     const bool named = !options.configPath.empty();
     const std::string path = named ? options.configPath
                                    : ( interactive ? defaultConfigPath() : std::string() );
     if( path.empty() ) {
-        return problems;
+        return profileOnly();
     }
 
     std::ifstream in( path.c_str(), std::ios::binary );
@@ -473,7 +499,7 @@ std::vector<std::string> applyConfigFile( Model& model, const Options& options,
             problems.push_back( "cannot read the config file '" + path + "'" );
             out_fatal = true;
         }
-        return problems;
+        return profileOnly();
     }
     std::ostringstream text;
     text << in.rdbuf();
@@ -481,7 +507,7 @@ std::vector<std::string> applyConfigFile( Model& model, const Options& options,
     const Config config = parseConfig( text.str(), path );
     problems = config.problems;
     const std::vector<std::string> applied =
-        applyConfig( config, path, model.commands(), model.keymap() );
+        applyConfig( config, path, model.commands(), model.keymap(), options.profile );
     problems.insert( problems.end(), applied.begin(), applied.end() );
     model.rebuildHelp();
     return problems;

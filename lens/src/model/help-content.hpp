@@ -88,6 +88,7 @@ public:
     static std::string stripLinkMarkup( const std::string& line );
 
 private:
+    void addProfileTopic( const CommandTable& commands );
     void addBuiltinTopics();
     void addLanguageTopics();
     void addGeneratedTopics( const CommandTable& commands,

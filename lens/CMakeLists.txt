@@ -123,6 +123,7 @@ add_library(lens-modreg STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/keymap.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/help.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/config.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/modreg/profile.cpp"
 )
 target_include_directories(lens-modreg PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 if(NOT MSVC)
@@ -474,6 +475,7 @@ if(LENS_BUILD_TERM)
     set(FTXUI_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
     set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(ftxui)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-ftxui.cmake")
 
     add_library(lens-term STATIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src/term/ftxui-terminal.cpp"
@@ -675,6 +677,14 @@ if(BASH_PROGRAM)
         "welcome-80x24|80x24|browse|welcome"
     )
 
+    # The Borland key profile: numbered tiles, its hint line, the zoom, and
+    # the welcome page respelled.
+    set(LENS_BORLAND_SCREENS
+        "borland-80x24|80x24|browse|empty"
+        "borland-zoom-80x24|80x24|browse|borland-zoom"
+        "borland-help-80x24|80x24|browse|borland-help"
+    )
+
     # Screens that need a real engine behind the transcript (gate G2). Kept
     # in their own list because they carry the extra `session` argument --
     # and because a shell golden must stay a test of the shell.
@@ -729,6 +739,29 @@ if(BASH_PROGRAM)
                     "${LENS_SCREEN_DIR}/${SCREEN_SCRIPT}.keys"
                     "${LENS_GOLDEN_DIR}/${SCREEN_NAME}.expected"
                     "welcome"
+        )
+        set_tests_properties("lens-screen-${SCREEN_NAME}" PROPERTIES
+            SKIP_RETURN_CODE 77
+            TIMEOUT 60
+        )
+    endforeach()
+
+    foreach(LENS_SCREEN ${LENS_BORLAND_SCREENS})
+        string(REPLACE "|" ";" PARTS "${LENS_SCREEN}")
+        list(GET PARTS 0 SCREEN_NAME)
+        list(GET PARTS 1 SCREEN_GEOMETRY)
+        list(GET PARTS 2 SCREEN_LAYOUT)
+        list(GET PARTS 3 SCREEN_SCRIPT)
+
+        add_test(
+            NAME "lens-screen-${SCREEN_NAME}"
+            COMMAND "${BASH_PROGRAM}" "${LENS_SCREEN_RUNNER}"
+                    "$<TARGET_FILE:unify-lens>"
+                    "${SCREEN_GEOMETRY}"
+                    "${SCREEN_LAYOUT}"
+                    "${LENS_SCREEN_DIR}/${SCREEN_SCRIPT}.keys"
+                    "${LENS_GOLDEN_DIR}/${SCREEN_NAME}.expected"
+                    "borland"
         )
         set_tests_properties("lens-screen-${SCREEN_NAME}" PROPERTIES
             SKIP_RETURN_CODE 77

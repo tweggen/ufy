@@ -67,6 +67,16 @@ using KeySeq = std::vector<Key>;
 std::string toString( const KeySeq& seq );
 bool parseKeySeq( const std::string& text, KeySeq& out_seq );
 
+/**
+ * A function key held with Shift, Alt or Ctrl, from the escape sequence
+ * terminals send for it: xterm's `ESC [ 1 ; m P..S` for F1 to F4 and
+ * `ESC [ n ; m ~` for all twelve, where m is 1 + Shift 1 + Alt 2 + Ctrl 4.
+ *
+ * Here rather than in term/ because it is pure, and so can be tested without
+ * a terminal. False for anything else, a plain function key included.
+ */
+bool functionKeyFromEscape( const std::string& input, Key& out_key );
+
 class Keymap {
 public:
     /**
@@ -97,8 +107,29 @@ public:
 
     std::size_t size() const { return m_bindings.size(); }
 
+    /**
+     * Remember the bindings as they are now as the stock ones: those that
+     * help pages, messages and command descriptions are written in.
+     */
+    void markStock() { m_stock = m_bindings; }
+
+    /**
+     * `text`, written with the stock keys, with each key that no longer runs
+     * its stock command replaced by the one that does -- `C-x 0 closes it`
+     * becomes `M-F3 closes it` under the Borland profile. A command left
+     * without a key is named as the palette takes it: `M-x window.close`.
+     *
+     * This is what lets a profile, or lens.toml, rebind a key without every
+     * text that mentions it telling the user to press the wrong one. Columns
+     * stay aligned where the text left two spaces or more after the key.
+     * Unmodified named keys (Tab, Enter) are left alone: they mean something
+     * of their own to most panels. Without changes, `text` comes back as is.
+     */
+    std::string respell( const std::string& text ) const;
+
 private:
     std::map<KeySeq, std::string> m_bindings;
+    std::map<KeySeq, std::string> m_stock;
 };
 
 /**

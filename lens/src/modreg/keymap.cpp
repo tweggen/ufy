@@ -6,6 +6,7 @@
 #include "help.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -195,6 +196,47 @@ bool parseKeySeq( const std::string& text, KeySeq& out_seq )
 }
 
 
+bool functionKeyFromEscape( const std::string& input, Key& out_key )
+{
+    if( input.size() < 6 || input.compare( 0, 2, "\x1B[" ) != 0 ) {
+        return false;
+    }
+    const char last = input[ input.size() - 1 ];
+    const std::string body = input.substr( 2, input.size() - 3 );
+    const std::string::size_type semicolon = body.find( ';' );
+    if( semicolon == std::string::npos
+        || body.find_first_not_of( "0123456789;" ) != std::string::npos
+        || body.find( ';', semicolon + 1 ) != std::string::npos
+        || semicolon == 0 || semicolon > 2
+        || body.size() - semicolon - 1 < 1 || body.size() - semicolon - 1 > 2 ) {
+        return false;
+    }
+    const int number = std::atoi( body.c_str() );
+    const int held = std::atoi( body.c_str() + semicolon + 1 ) - 1;
+    if( held < 1 || held > 7 ) {
+        return false;   /* nothing held, or a modifier lens has no name for */
+    }
+
+    Key::Code code;
+    if( last >= 'P' && last <= 'S' && number == 1 ) {
+        code = (Key::Code) ( (int) Key::Code::F1 + ( last - 'P' ) );
+    } else if( last == '~' ) {
+        /* The VT220's numbering, gaps and all. */
+        static const int kNumbers[] = { 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24 };
+        const int* end = kNumbers + 12;
+        const int* at = std::find( kNumbers, end, number );
+        if( at == end ) {
+            return false;
+        }
+        code = (Key::Code) ( (int) Key::Code::F1 + (int) ( at - kNumbers ) );
+    } else {
+        return false;
+    }
+    out_key = Key::named( code, ( held & 4 ) != 0, ( held & 2 ) != 0, ( held & 1 ) != 0 );
+    return true;
+}
+
+
 bool Keymap::unbind( const KeySeq& seq )
 {
     return m_bindings.erase( seq ) > 0;
@@ -285,6 +327,101 @@ KeySeq Keymap::bindingFor( const std::string& commandId ) const
         }
     }
     return KeySeq();
+}
+
+
+namespace {
+
+/** May a key's name start after `c`, or end before it? Not inside a word, a
+ *  path or a quoted string. */
+bool isKeyBoundary( char c )
+{
+    return !std::isalnum( (unsigned char) c ) && (unsigned char) c < 0x80
+        && std::string( "-_/\\\"'<$" ).find( c ) == std::string::npos;
+}
+
+/** A key as unmistakable in prose as in a table: `C-x 2`, `F5`, not `Tab`. */
+bool isSpelledKey( const KeySeq& seq )
+{
+    const Key& first = seq[0];
+    return first.ctrl || first.alt || first.shift
+        || ( first.code >= Key::Code::F1 && first.code <= Key::Code::F12 );
+}
+
+} // namespace
+
+
+std::string Keymap::respell( const std::string& text ) const
+{
+    /* Every stock key, longest first -- the unchanged ones too, so that the
+     * C-z in an unchanged `C-x C-z` is not taken for C-z. */
+    struct Spelling { std::string from; std::string to; };
+    std::vector<Spelling> spellings;
+    bool changed = false;
+    for( const auto& stock : m_stock ) {
+        if( !isSpelledKey( stock.first ) ) {
+            continue;
+        }
+        Spelling s;
+        s.from = toString( stock.first );
+        s.to = s.from;
+        if( lookup( stock.first ) != stock.second ) {
+            const KeySeq now = bindingFor( stock.second );
+            if( !now.empty() ) {
+                s.to = toString( now );
+            } else {
+                const KeySeq palette = bindingFor( "command.palette" );
+                s.to = ( palette.empty() ? std::string() : toString( palette ) + " " )
+                     + stock.second;
+            }
+            changed = true;
+        }
+        spellings.push_back( s );
+    }
+    if( !changed ) {
+        return text;
+    }
+    std::stable_sort( spellings.begin(), spellings.end(),
+                      []( const Spelling& a, const Spelling& b ) {
+                          return a.from.size() > b.from.size();
+                      } );
+
+    std::string out;
+    std::size_t at = 0;
+    while( at < text.size() ) {
+        const Spelling* found = nullptr;
+        if( at == 0 || isKeyBoundary( text[ at - 1 ] ) ) {
+            for( const Spelling& s : spellings ) {
+                const std::size_t end = at + s.from.size();
+                if( text.compare( at, s.from.size(), s.from ) == 0
+                    && ( end == text.size() || isKeyBoundary( text[ end ] )
+                         || (unsigned char) text[ end ] >= 0x80
+                         || text[ end ] == '\'' ) ) {
+                    found = &s;
+                    break;
+                }
+            }
+        }
+        if( !found ) {
+            out += text[ at++ ];
+            continue;
+        }
+        out += found->to;
+        at += found->from.size();
+
+        /* Keep a table's next column where it was, if there is one. */
+        std::size_t spaces = 0;
+        while( at + spaces < text.size() && text[ at + spaces ] == ' ' ) {
+            ++spaces;
+        }
+        if( spaces >= 2 && at + spaces < text.size() ) {
+            const std::size_t width = found->from.size() + spaces;
+            const std::size_t used = found->to.size();
+            out.append( used + 2 <= width ? width - used : 2, ' ' );
+            at += spaces;
+        }
+    }
+    return out;
 }
 
 

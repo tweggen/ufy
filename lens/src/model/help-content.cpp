@@ -4,6 +4,7 @@
 
 #include "help-content.hpp"
 #include "../modreg/help.hpp"
+#include "../modreg/profile.hpp"
 
 #include <sstream>
 
@@ -28,7 +29,18 @@ HelpBook::HelpBook( const CommandTable& commands, const Keymap& keymap,
 {
     addBuiltinTopics();
     m_topics.insert( m_topics.end(), extra.begin(), extra.end() );
+    /* Written in the stock keys; shown in the ones in effect. Not the page
+     * on rebinding, whose keys are examples of what to write in a file. */
+    for( HelpTopic& topic : m_topics ) {
+        if( topic.id == "config" ) {
+            continue;
+        }
+        for( std::string& line : topic.lines ) {
+            line = keymap.respell( line );
+        }
+    }
     addGeneratedTopics( commands, keymap );
+    addProfileTopic( commands );
     addLanguageTopics();
 }
 
@@ -165,6 +177,8 @@ void HelpBook::addBuiltinTopics()
         "  C-x 3   split side by side",
         "  C-x 0   close the focused tile",
         "  C-x 1   maximise -- discards the others, like Emacs",
+        "  M-x window.zoom   the same view, but it keeps the others:",
+        "          again brings them back",
         "  Tab     next tile        S-Tab  previous tile",
         "  C-x o   next tile, also from the Source editor, where Tab",
         "          completes a name",
@@ -227,6 +241,12 @@ void HelpBook::addBuiltinTopics()
         "a command's name, as M-x lists them. A binding replaces what the",
         "key ran before, and adds a key for the command rather than taking",
         "its old one away. An empty value unbinds the key.",
+        "",
+        "  profile = \"borland\"",
+        "",
+        "before any [table] starts from Turbo Pascal's window keys instead",
+        "of the usual ones; what [keys] says still wins. See [[borland]].",
+        "--profile NAME on the command line overrides it.",
         "",
         "A mistake costs its own line and nothing else: lens starts, and",
         "the status line names the file and the line. The generated page",
@@ -337,6 +357,52 @@ void HelpBook::addBuiltinTopics()
         "stops. See [[tiling]].",
     } );
 
+}
+
+
+void HelpBook::addProfileTopic( const CommandTable& commands )
+{
+    /* Generated from the profile's own table, as the key page is. */
+    HelpTopic topic;
+    topic.id = "borland";
+    topic.title = "The Borland keys";
+    topic.lines = {
+        "For hands that learnt Turbo Pascal: `profile = \"borland\"` as the",
+        "first line of lens.toml, or --profile borland on the command line.",
+        "It changes these keys and leaves the rest as they are:",
+        "",
+    };
+    std::vector<std::string> gone;
+    for( const ProfileBinding& b : keyProfileBindings( "borland" ) ) {
+        const std::string keys = b.keys;
+        const Command* command = commands.find( b.command );
+        if( std::string( b.command ).empty() ) {
+            gone.push_back( keys );
+        } else if( command ) {
+            topic.lines.push_back( "  " + keys + std::string( keys.size() < 8 ? 8 - keys.size() : 1, ' ' )
+                                   + command->title() );
+        }
+    }
+    std::string without;
+    for( const std::string& keys : gone ) {
+        without += ( without.empty() ? "" : ", " ) + keys;
+    }
+    const std::vector<std::string> rest = {
+        "",
+        "M- is Alt, C- is Ctrl and S- is Shift. Each tile shows the number",
+        "that Alt finds it by. " + without + " do nothing.",
+        "",
+        "Zoom keeps the other tiles: the same key brings them back, and the",
+        "next-tile key leafs through them one at a time.",
+        "",
+        "Some terminals keep keys for themselves -- Alt with a digit often",
+        "changes their tab, and F10 or Shift-F10 opens a menu. Turn that off",
+        "in the terminal, or bind another key in lens.toml: see [[config]].",
+        "",
+        "See [[keys]] for every binding in effect, and [[tiling]].",
+    };
+    topic.lines.insert( topic.lines.end(), rest.begin(), rest.end() );
+    m_topics.push_back( topic );
 }
 
 

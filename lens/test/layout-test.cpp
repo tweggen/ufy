@@ -113,6 +113,54 @@ int main()
         UT_CHECK( !tree.maximiseFocused() );   /* already maximal */
     } );
 
+    registry.add( "zoom shows the focused tile alone, and gives the others back", []() {
+        LayoutTree tree( 1 );
+        UT_CHECK_MSG( !tree.toggleZoom(), "a single tile has nothing to zoom over" );
+
+        tree.splitFocused( Split::Columns, 2 );
+        tree.splitFocused( Split::Rows, 3 );
+        const LayoutTree before = tree;
+        const Rect area( 0, 1, 120, 37 );
+
+        UT_CHECK( tree.toggleZoom() );
+        UT_CHECK( tree != before );
+        Solution s = solve( tree, area );
+        UT_CHECK_EQ( s.placements.size(), std::size_t( 1 ) );
+        UT_CHECK( s.placements[0].rect == area );
+        UT_CHECK_EQ( s.placements[0].tile, tree.focused() );
+        UT_CHECK_EQ( s.hidden.size(), std::size_t( 2 ) );
+        UT_CHECK_EQ( checkCoverage( s, area ), std::string() );
+
+        /* It follows the focus, as leafing through does. */
+        const TileId was = tree.focused();
+        tree.focusNext();
+        UT_CHECK( tree.focused() != was );
+        s = solve( tree, area );
+        UT_CHECK_EQ( s.placements[0].tile, tree.focused() );
+
+        tree.focusPrev();
+        UT_CHECK( !tree.toggleZoom() );
+        UT_CHECK_EQ( tree.tileCount(), std::size_t( 3 ) );
+        UT_CHECK_EQ( solve( tree, area ).placements.size(), std::size_t( 3 ) );
+    } );
+
+    registry.add( "zoom ends with the last neighbour, however it went", []() {
+        LayoutTree closed( 1 );
+        closed.splitFocused( Split::Columns, 2 );
+        closed.splitFocused( Split::Columns, 3 );
+        closed.toggleZoom();
+        UT_CHECK( closed.closeFocused() );
+        UT_CHECK_MSG( closed.zoomed(), "two tiles are left: still zoomed" );
+        UT_CHECK( closed.closeFocused() );
+        UT_CHECK( !closed.zoomed() );
+
+        LayoutTree maximised( 1 );
+        maximised.splitFocused( Split::Columns, 2 );
+        maximised.toggleZoom();
+        UT_CHECK( maximised.maximiseFocused() );
+        UT_CHECK( !maximised.zoomed() );
+    } );
+
     registry.add( "focus cycles through every tile and wraps", []() {
         LayoutTree tree( 1 );
         tree.splitFocused( Split::Columns, 2 );

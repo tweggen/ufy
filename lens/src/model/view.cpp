@@ -148,7 +148,8 @@ void drawStatusLine( CellGrid& grid, const Model& model )
      * answer to something the user just did, so it wins over standing
      * information they can get back by doing nothing.
      */
-    std::string text = model.message().empty() ? model.status() : model.message();
+    std::string text = model.message().empty() ? model.status()
+                                               : model.keymap().respell( model.message() );
     if( model.message().empty() && !model.capabilities().coreName.empty() ) {
         text = model.sessionStatus();
         if( model.sessionDegraded() ) {
@@ -169,7 +170,7 @@ void drawStatusLine( CellGrid& grid, const Model& model )
             model.menuItems( model.menuBar().heading );
         const int selected = model.menuBar().selected;
         if( selected >= 0 && selected < (int) items.size() ) {
-            text = items[ (std::size_t) selected ]->help();
+            text = model.keymap().respell( items[ (std::size_t) selected ]->help() );
         }
     }
     grid.drawText( 1, y, text, model.width() - 2, attr );
@@ -199,7 +200,7 @@ void drawHintLine( CellGrid& grid, const Model& model )
                                             : std::string();
         const std::string label =
             ( isPalette && !palette->palette.prompt.empty() )
-                ? palette->palette.prompt : std::string( "M-x " );
+                ? palette->palette.prompt : model.keymap().respell( "M-x" ) + " ";
         text = label + input + "_";
     } else if( model.menuOpen() ) {
         /* The menu's own keys, which no command table entry describes:
@@ -242,7 +243,8 @@ void drawPalette( CellGrid& grid, const Model& model, const Buffer& buffer,
 
     const std::vector<const Command*> matches = model.paletteMatches();
 
-    grid.drawText( inner.x, inner.y, "M-x " + buffer.palette.input + "_",
+    grid.drawText( inner.x, inner.y,
+                   model.keymap().respell( "M-x" ) + " " + buffer.palette.input + "_",
                    inner.w, prompt );
 
     if( matches.empty() ) {
@@ -316,7 +318,8 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
         /* G4.13: a session ended without saving, and left its journal. */
         const us::JournalFound& f = model.image().found;
         lines.emplace_back( "Recover the session that ended without saving?", bold );
-        lines.emplace_back( "y recovers it \xc2\xb7 n sets it aside \xc2\xb7 F1 help", bold );
+        lines.emplace_back( model.keymap().respell(
+            "y recovers it \xc2\xb7 n sets it aside \xc2\xb7 F1 help" ), bold );
         std::ostringstream what;
         what << elideFront( f.path, std::max( 8, inner.w - 30 ) );
         if( !f.modified.empty() ) { what << ", written " << f.modified; }
@@ -338,8 +341,8 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
         lines.emplace_back( "n keeps it, as " + elideFront( f.path + ".declined",
                                                            std::max( 8, inner.w - 12 ) ), dim );
         if( model.loadWouldLose() ) {
-            lines.emplace_back( "Recovering replaces this world. Lost unless saved first (F2):",
-                                Attr() );
+            lines.emplace_back( model.keymap().respell(
+                "Recovering replaces this world. Lost unless saved first (F2):" ), Attr() );
             for( const std::string& loss : model.loadLosses() ) {
                 lines.emplace_back( "  - " + loss, warn );
             }
@@ -348,8 +351,9 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
         lines.emplace_back( "Load " + elideFront( model.image().confirmPath,
                                                   std::max( 8, inner.w - 30 ) )
                             + "? It replaces this world.", bold );
-        lines.emplace_back( "y load it \xc2\xb7 n or Esc keeps this world \xc2\xb7 F1 help", bold );
-        lines.emplace_back( "Lost unless saved first (F2):", Attr() );
+        lines.emplace_back( model.keymap().respell(
+            "y load it \xc2\xb7 n or Esc keeps this world \xc2\xb7 F1 help" ), bold );
+        lines.emplace_back( model.keymap().respell( "Lost unless saved first (F2):" ), Attr() );
         const std::vector<std::string> losses = model.loadLosses();
         for( std::size_t i = 0; i < losses.size(); ++i ) {
             lines.emplace_back( "  - " + losses[i], warn );
@@ -371,13 +375,32 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
 }
 
 
+/**
+ * The number that `window.tile-N` finds this tile by, while a key is bound to
+ * that command -- otherwise none: a number no key answers to is clutter.
+ */
+std::string tileNumber( const Model& model, TileId tile )
+{
+    const std::vector<TileId> tiles = model.layout().tiles();
+    for( std::size_t i = 0; i < tiles.size() && i < 9; ++i ) {
+        if( tiles[i] == tile ) {
+            const std::string number = std::to_string( i + 1 );
+            return model.keymap().bindingFor( "window.tile-" + number ).empty()
+                 ? std::string() : number;
+        }
+    }
+    return std::string();
+}
+
+
 /** One tile: a titled box, and what its panel draws inside it. */
 void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
                bool focused )
 {
     const BufferId bufferId = model.layout().bufferOf( placement.tile );
     const Buffer* buffer = model.buffer( bufferId );
-    const std::string title = buffer ? buffer->title : std::string( "(empty)" );
+    std::string title = buffer ? buffer->title : std::string( "(empty)" );
+    const std::string number = tileNumber( model, placement.tile );
 
     if( placement.stub ) {
         /*
@@ -394,7 +417,8 @@ void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
         grid.fill( placement.rect.x, placement.rect.y, placement.rect.w, 1,
                    U' ', attr );
         grid.drawText( placement.rect.x, placement.rect.y,
-                       "\xe2\x96\xb8 " + title, placement.rect.w, attr );
+                       "\xe2\x96\xb8 " + ( number.empty() ? "" : number + " " ) + title,
+                       placement.rect.w, attr );
         return;
     }
 
@@ -406,8 +430,21 @@ void drawTile( CellGrid& grid, const Model& model, const Placement& placement,
         border.colour = Colour::Dim;
     }
 
+    if( model.layout().zoomed() ) {
+        /* The others are out of sight, so say that they are there. */
+        std::ostringstream os;
+        os << title << " \xc2\xb7 zoomed, " << ( model.layout().tileCount() - 1 ) << " behind";
+        title = os.str();
+    }
     grid.drawBox( placement.rect.x, placement.rect.y,
                   placement.rect.w, placement.rect.h, title, border );
+
+    /* In the frame's corner, where Turbo Pascal had it -- if the title
+     * leaves room for it. */
+    if( !number.empty() && displayWidth( title ) + 10 <= placement.rect.w ) {
+        grid.drawText( placement.rect.x + placement.rect.w - 5, placement.rect.y,
+                       " " + number + " ", 3, border );
+    }
 
     if( !buffer ) {
         return;

@@ -112,6 +112,20 @@ public:
      */
     bool maximiseFocused();
 
+    /**
+     * Show the focused tile alone, over the whole area, or stop doing so --
+     * Borland's F5. The other thing maximiseFocused() is not: nothing is
+     * discarded, the tree is untouched, and the same key brings the
+     * arrangement back.
+     *
+     * It follows the focus: moving to the next tile shows that one alone,
+     * so a zoomed layout is leafed through rather than left and entered.
+     *
+     * @return whether a tile is zoomed now. Never, with only one tile.
+     */
+    bool toggleZoom();
+    bool zoomed() const { return m_zoomed; }
+
     // -- focus -------------------------------------------------------------
 
     TileId focused() const { return m_focused; }
@@ -151,7 +165,7 @@ public:
 
     /**
      * Structural equality: same shape, same tiles, same buffers, same
-     * ratios, same focus and same focus order.
+     * ratios, same focus, same focus order, and zoomed or not.
      *
      * Deliberately NOT index equality. Arena indices are an implementation
      * detail that closing a tile can renumber, and a comparison that
@@ -191,6 +205,7 @@ private:
     int      m_root = -1;
     TileId   m_focused = kNoTile;
     TileId   m_nextTile = 1;
+    bool     m_zoomed = false;   //!< never with a single tile
 
     /// Most-recently-focused first. Every live tile appears exactly once.
     std::vector<TileId> m_focusOrder;
