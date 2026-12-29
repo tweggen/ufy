@@ -34,6 +34,9 @@ instead of stopping at one answer, the engine does a **depth-first
 backtracking search**: given `color( $x )` against three facts, it finds all
 three, running whatever follows once per match.
 
+One thing never unifies: a variable with a term it is part of.
+`$x = f( $x );` fails, because no term is a part of itself.
+
 Unify is dressed in C/Java clothing — `{ }` blocks, `;` terminators,
 `if`/`for`/`foreach` — so it reads comfortably to programmers who have never
 seen Prolog. But under that syntax it *thinks* in Prolog's terms: facts,

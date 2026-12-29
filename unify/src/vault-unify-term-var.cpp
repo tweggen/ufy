@@ -301,6 +301,11 @@ UnifyResult VarTerm::unifyVarTerm(
             /*
              * Other has iid, i don't. Bind me to other.
              */
+            if( spOtherInstance
+                && pUCStackTop->occursIn( aidMine, iidMine, pUCMine,
+                    spOtherInstance->getTerm(), spOtherInstance->getUnifyContext() ) ) {
+                return UnifyNot;
+            }
             pUCStackTop->bindVarBindingUsing( aidMine, iidOther );
             return UnifyLast;
         }
@@ -309,6 +314,11 @@ UnifyResult VarTerm::unifyVarTerm(
             /*
              * I have iid, other doesn't.
              */
+            if( spMyInstance
+                && pUCStackTop->occursIn( aidOther, iidOther, pUCOther,
+                    spMyInstance->getTerm(), spMyInstance->getUnifyContext() ) ) {
+                return UnifyNot;
+            }
             pUCStackTop->bindVarBindingUsing( aidOther, iidMine );
             return UnifyLast;
         } else /* !iidOther */ {
@@ -349,6 +359,10 @@ UnifyResult VarTerm::unifyVarTerm(
              * I don't have a binding, the other one has.
              * Attach ourselves to the other binding.
              */
+            if( pUCStackTop->occursIn( aidMine, iidMine, pUCMine,
+                    spOtherInstance->getTerm(), spOtherInstance->getUnifyContext() ) ) {
+                return UnifyNot;
+            }
             pUCStackTop->bindVarInstance( iidMine, spOtherInstance );
             // unifies.
             return UnifyLast;
@@ -358,6 +372,10 @@ UnifyResult VarTerm::unifyVarTerm(
             /*
              * I do have a binding, the other one does not have any.
              */
+            if( pUCStackTop->occursIn( aidOther, iidOther, pUCOther,
+                    spMyInstance->getTerm(), spMyInstance->getUnifyContext() ) ) {
+                return UnifyNot;
+            }
             pUCStackTop->bindVarInstance( iidOther, spMyInstance );
             // unifies.
             return UnifyLast;

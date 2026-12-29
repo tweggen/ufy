@@ -219,5 +219,66 @@ int main()
                      std::string( "print: 1,2\n" ) );
     } );
 
+    registry.add( "a variable does not unify with a term it is in", []() {
+        const std::string yes = "print: yes\n", no;
+        /* As written, through an equal variable, and through other values. */
+        UT_CHECK_EQ( run( "query { $x = f( $x ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { f( $x ) = $x; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = [ 1, $x ]; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = { k: $x }; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = f( g( a, $x ) ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = $y; $x = f( $y ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $y = f( $x ); $x = $y; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $y = f( $x ); $y = $x; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = $z; $y = f( $x ); $z = $y; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = $z; $y = f( $x ); $y = $z; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = $u; $y = $v; $x = f( $y ); $y = $x; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = $u; $y = $v; $x = f( $y ); $x = $y; print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $x = f( $y ); $y = g( $x ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( "query { $a = $b; $c = $d; $a = $c; $b = f( $d ); print( yes ); }" ), no );
+
+        /* Through a clause's head, whichever argument comes first. */
+        const std::string heads = "same( $x, $x );\nin( f( $x ), $x );\nout( $x, f( $x ) );\n"
+                                  "far( $x, $y ) { $z = f( $x ); $y = $z; }\n";
+        UT_CHECK_EQ( run( heads + "query { same( $y, f( $y ) ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( heads + "query { same( f( $y ), $y ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( heads + "query { in( $y, $y ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( heads + "query { out( $y, $y ); print( yes ); }" ), no );
+        UT_CHECK_EQ( run( heads + "query { far( $y, $y ); print( yes ); }" ), no );
+
+        /* It fails like any other mismatch. */
+        UT_CHECK_EQ( run( "p( $x ) { $x = f( $x ); }\np( b );\nquery { p( $y ); print( $y ); }" ),
+                     std::string( "print: b\n" ) );
+        UT_CHECK_EQ( run( "query { ! $x = f( $x ); print( yes ); }" ), yes );
+
+        /* $y has no open variable while $x is a, and has one again after. */
+        UT_CHECK_EQ( run( "try( $x, $y ) { $x = a; $q = g( $y ); $p = g( $q, $y ); print( $p ); 1 = 2; }\n"
+                          "try( $x, $y ) { $x = g( $y ); print( wrong ); }\n"
+                          "try( $x, $y ) { print( last ); }\n"
+                          "query { $y = f( $x ); try( $x, $y ); }" ),
+                     std::string( "print: g(g(f(a)),f(a))\nprint: last\n" ) );
+
+        /* What only looks like it. */
+        UT_CHECK_EQ( run( "query { $x = $x; print( yes ); }" ), yes );
+        UT_CHECK_EQ( run( "query { $x = $y; $y = $x; print( yes ); }" ), yes );
+        UT_CHECK_EQ( run( "query { $x = a; $x = $x; $y = f( $x, $x ); print( yes ); }" ), yes );
+        UT_CHECK_EQ( run( heads + "query { same( f( $y ), f( $y ) ); print( yes ); }" ), yes );
+        /* The same clause inside itself: other variables, though written alike. */
+        UT_CHECK_EQ( run( "wrap( $x, f( $x ) );\n"
+                          "query { wrap( a, $p ); wrap( $p, $q ); wrap( $q, $r ); print( $r ); }" ),
+                     std::string( "print: f(f(f(a)))\n" ) );
+    } );
+
+    registry.add( "looking for a variable in a term visits a shared part once", []() {
+        /* Written out, $z has 2^40 leaves. */
+        std::string program = "query { $v0 = $w; ";
+        for ( int i = 1; i <= 40; ++i ) {
+            const std::string p = "$v" + std::to_string( i - 1 );
+            program += "$v" + std::to_string( i ) + " = f( " + p + ", " + p + " ); ";
+        }
+        UT_CHECK_EQ( run( program + "$z = $y; $z = $v40; print( yes ); }" ), std::string( "print: yes\n" ) );
+        UT_CHECK_EQ( run( program + "$w = $v40; print( yes ); }" ), std::string() );
+    } );
+
     return registry.run( "the binding machinery" );
 }

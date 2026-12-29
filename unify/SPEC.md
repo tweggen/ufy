@@ -562,12 +562,22 @@ variable is identified by `AssignmentId` = (owning `UnifyContext` id,
 context's parent chain (`findVarBinding`/`findVarInstance`,
 `src/vault-unify-unifycontext.cpp`) so a binding made earlier in the same
 chain, or by a caller, is visible to callees. Unbound ⇒ bind to the other
-term, always `UnifyLast`. Already bound ⇒ unify the *bound* value against
+term, `UnifyLast` -- unless the variable is in that term, see below. Already bound ⇒ unify the *bound* value against
 the new term instead (recursively). Var-vs-var
 (`VarTerm::unifyVarTerm`, `src/vault-unify-term-var.cpp`) additionally
 merges whichever side(s) already have bindings. See
 `test/conformance/unification-basics.ufy`,
 `test/conformance/infix-unify.ufy` (through `=`, section 4/8).
+
+**A variable does not unify with a term it is in** (the occurs check,
+`UnifyContext::occursIn`, 2026-12-29): `$x = f( $x );` fails, since no term
+is its own part. It makes no difference how the variable got there -- through
+another variable equal to it (`$x = $y; $x = f( $y );`), through a value
+(`$x = f( $y ); $y = g( $x );`) or in a clause's head (`same( $a, $a );`
+asked as `same( $x, f( $x ) )`) -- and the failure is an ordinary one, which
+backtracks and which `!` turns round. `$x = $x` succeeds. Prolog leaves the
+check out by default and lets such a term come to be; here every reader of
+terms may rely on there being none. See `test/engine/binding-test.cpp`.
 
 **Map member lookup** (`->`, not itself a unification rule):
 `MapTerm::getValue` (`src/vault-unify-term-map.cpp`) is an exact key
