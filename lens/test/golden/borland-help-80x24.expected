@@ -7,6 +7,10 @@
 │                                                                              │
 │  Enter        solve or define the line                                       │
 │  Up / Down    walk back and forth through earlier input                      │
+│  Tab          complete the name before the cursor, as bash does:             │
+│               a predicate, a reserved word, or a $variable of the            │
+│               line. Several fit: it goes as far as they agree,               │
+│               and Tab twice more lists them here                             │
 │  PageUp       put the cursor on an earlier input line                        │
 │  PageDown     a later one; past the newest, back to the prompt               │
 │  C-F9         run the line under the cursor again, exactly as it             │
@@ -14,11 +18,7 @@
 │  Esc          leave the earlier line, back to the prompt                     │
 │  C-c          stop the running query                                         │
 │  C-g          abort: stops the running query too                             │
-│                                                                              │
-│Text is executable: any line you typed before can be run again                │
-│where it stands, without retyping it. Up brings an old line into              │
-│the prompt instead, for when you want to change it first. What you            │
-│were halfway through typing is kept either way.                   more ▾ Down │
+│                                                                  more ▾ Down │
 └──────────────────────────────────────────────────────────────────────────────┘
  gen 0 · 0 clauses · idle · no session · browse
 F1 Help  F2 Save image…  F3 Redefine  F5 Zoom tile  F6 Next tile  F9 Trace

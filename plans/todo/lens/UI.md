@@ -102,8 +102,9 @@ non-overlapping, resizable, and always covering the tile area exactly.
   because they are the ones with muscle memory behind them; fully
   rebindable).
 - `Ctrl-x 0` close, `Ctrl-x 1` maximise, `Tab` / `Shift-Tab` cycle focus.
-  In the Source editor `Tab` completes instead (§3.1), so `Ctrl-x o` also
-  moves to the next tile, from anywhere.
+  In the Source editor, and on a line begun in the Transcript, `Tab`
+  completes instead (§3.1), so `Ctrl-x o` also moves to the next tile, from
+  anywhere.
 - `Ctrl-x b` switches which *buffer* a tile shows. Buffers and tiles are
   decoupled exactly as in Emacs: any panel can be shown in any tile, and
   the same buffer can be open in two tiles.
@@ -241,6 +242,13 @@ it is scoped explicitly rather than assumed.
 - **Completion** (`Tab`): predicate names from the catalogue, builtins from
   `describe()`, and variables in scope in the buffer. `Tab` keeps cycling focus
   everywhere but the editor; `Ctrl-x o` and `Shift-Tab` leave it.
+  *(2026-12-29: at the transcript's prompt too, asked for by the user, and
+  there by bash's rules: one name that fits is written out with what follows
+  it, several go as far as they agree, and `Tab` twice more lists them in the
+  transcript -- after a question above 100. The language's reserved words
+  complete there as well. At an empty prompt `Tab` still moves on, where bash
+  would list every command: it is how `Tab` gets round the tiles. A panel
+  offers completion through `Panel::complete()`.)*
 
 **Explicitly not v1**: multiple cursors, rectangular selection, macros,
 regex search-and-replace across the world, LSP-anything, and any attempt to

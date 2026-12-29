@@ -1157,6 +1157,26 @@ int main( int argc, char** argv )
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
     } );
 
+    registry.add( "Tab at the prompt completes a name defined a moment ago, and "
+                  "the goal runs", []() {
+        Rig rig( "run", 120, 40 );
+        rig.submit( "colour_of( red, \"rose\" );" );
+        rig.focus( PanelKind::Transcript );
+        rig.type( "colo" );
+        rig.press( "Tab" );
+        rig.type( "red, $what )" );
+        const TranscriptState& t = rig.model().transcript()->transcript;
+        UT_CHECK_EQ( t.input, std::string( "colour_of( red, $what )" ) );
+        const std::size_t before = t.entries.size();
+        rig.press( "Enter" );
+        rig.settle();
+        bool rose = false;
+        for ( std::size_t i = before; i < t.entries.size(); ++i ) {
+            rose = rose || mentions( t.entries[i].text, "rose" );
+        }
+        UT_CHECK( rose );
+    } );
+
     return registry.run( "lens session: the transcript and results against a "
                          "real engine (G2, G3, G5)" ) == 0
                ? 0

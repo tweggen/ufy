@@ -85,6 +85,15 @@ struct TranscriptState {
      */
     std::vector<std::string> history;
 
+    /**
+     * Tab at the prompt, twice in a row: Model::keyCount() at the Tab that
+     * had nothing to add, and at the question whether to list very many
+     * names. Each counts only for the very next key, which is what makes it
+     * "in a row" with nothing to reset.
+     */
+    std::uint64_t tabAt = 0;
+    std::uint64_t listAskedAt = 0;
+
     /** Where Up/Down currently are in `history`; == size() means "not browsing". */
     std::size_t historyIndex = 0;
 

@@ -690,6 +690,7 @@ if(BASH_PROGRAM)
     # and because a shell golden must stay a test of the shell.
     set(LENS_SESSION_SCREENS
         "transcript-define-query|80x24|run|transcript-define-query"
+        "transcript-complete|80x24|run|transcript-complete"
         "transcript-parse-error|80x24|run|transcript-parse-error"
         "transcript-output|80x24|run|transcript-output"
         "transcript-endless|80x24|run|transcript-endless"

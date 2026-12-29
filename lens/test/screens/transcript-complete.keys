@@ -1,0 +1,15 @@
+# Tab at the prompt, by bash's rules, against a real engine.
+type colour( red );
+Enter
+type colour( green );
+Enter
+type colour_of( red, "rose" );
+Enter
+# Two names begin with col: as far as they agree, then twice more lists them.
+type col
+Tab
+Tab
+Tab
+# Only one begins with colour_: written out, ready for its arguments.
+type _
+Tab
