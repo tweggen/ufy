@@ -109,6 +109,8 @@ public:
     std::size_t blockEnd() const;
     std::string blockText() const;
 
+    /** `text` at the point, and the block then. One undo step. */
+    void insertBlock( const std::string& text );
     /** To the point; the copy is the block then. One undo step. */
     bool copyBlock();
     /** To the point; false when that is in the block. One undo step. */

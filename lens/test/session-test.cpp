@@ -546,6 +546,47 @@ int main( int argc, char** argv )
                      std::size_t( 1 ) );
     } );
 
+    registry.add( "C-k r reads a file in at the cursor, as the block, in one step", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.focus( PanelKind::Source );
+        UT_CHECK_EQ( applyKeyProfile( "borland", rig.model().commands(), rig.model().keymap() ),
+                     std::string() );
+        const EditBuffer& editor = rig.model().sourceDefinition().editor;
+        const std::string before = editor.text();
+        rig.press( "C-Home" );
+        rig.press( "C-k r" );
+        rig.type( "more.ufy" );
+        rig.press( "Enter" );
+        UT_CHECK_EQ( rig.issued().size(), std::size_t( 1 ) );
+        UT_CHECK_EQ( rig.issued()[0].kind, std::string( "file.read" ) );
+        UT_CHECK_EQ( rig.issued()[0].path, std::string( "more.ufy" ) );
+
+        LocalAnswer answer;
+        answer.kind = "file.read";
+        answer.module = rig.issued()[0].module;
+        answer.path = "more.ufy";
+        answer.why = "cannot read more.ufy";
+        rig.model().foldLocal( answer );
+        UT_CHECK_EQ( editor.text(), before );
+        UT_CHECK_EQ( rig.model().message(), answer.why );
+
+        answer.ok = true;
+        answer.text = std::string( "a\0b", 3 );
+        rig.model().foldLocal( answer );
+        UT_CHECK_EQ( editor.text(), before );
+
+        answer.text = "colour( tan );\r\ncolour( grey );\r\n";
+        rig.model().foldLocal( answer );
+        UT_CHECK_EQ( editor.text(), "colour( tan );\ncolour( grey );\n" + before );
+        UT_CHECK_EQ( editor.blockText(), std::string( "colour( tan );\ncolour( grey );\n" ) );
+        UT_CHECK( rig.model().sourceDefinition().dirty );
+        rig.press( "C-z" );
+        UT_CHECK_EQ( editor.text(), before );
+        UT_CHECK( !rig.model().sourceDefinition().dirty );
+    } );
+
     registry.add( "Borland keys: a block marked, moved, and one replace; F3 sends the result", []() {
         Rig rig( "browse", 120, 40 );
         for ( const char* fact : { "colour( red );", "colour( green );", "colour( blue );" } ) {

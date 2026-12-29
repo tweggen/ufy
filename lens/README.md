@@ -276,7 +276,7 @@ and, in the Source panel, its editor's:
 | `C-k t` | mark the word | | `C-q a` | replace, in the block or everywhere |
 | `C-k c` / `C-k v` | copy / move the block to the cursor | | `C-y` / `C-t` | delete the line / the word |
 | `C-k y` / `C-k h` | delete / hide the block | | `C-q y` | delete to the end of the line |
-| `C-k w` | write the block to a file | | `C-n` / `C-u` | insert a line / put back what was deleted |
+| `C-k w` / `C-k r` | write the block to a file / read a file in | | `C-n` / `C-u` | insert a line / put back what was deleted |
 
 `C-k C-b` is `C-k b`. All of these are commands in the Edit menu, so without
 the profile they are there too, and `[keys]` can bind them. `C-x` still begins

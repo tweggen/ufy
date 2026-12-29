@@ -221,6 +221,53 @@ void askWriteBlock( Model& m, EditBuffer& e )
     } );
 }
 
+void askReadBlock( Model& m, EditBuffer& )
+{
+    m.openPrompt( "Read file into the text: ", "", []( Model& model, const std::string& path ) {
+        std::vector<CommandRequest> requests;
+        if( path.find_first_not_of( " \t" ) == std::string::npos ) {
+            model.setMessage( "no file name given; nothing read" );
+            return requests;
+        }
+        CommandRequest request;
+        request.kind = "file.read";
+        request.module = "source";
+        request.path = path;
+        requests.push_back( request );
+        return requests;
+    } );
+}
+
+/** The file askReadBlock() asked for: at the cursor, and marked, as Turbo
+ *  Pascal had it -- so that one key takes it out or moves it on. */
+void insertReadFile( Model& m, const LocalAnswer& answer )
+{
+    if( !answer.ok ) {
+        m.setMessage( answer.why );
+        return;
+    }
+    if( m.sourceShows() != Model::SourceShows::Definition || !m.sourceDefinition().set ) {
+        return;   /* the text it was for is gone */
+    }
+    if( answer.text.empty() || answer.text.find( '\0' ) != std::string::npos ) {
+        m.setMessage( answer.path + ( answer.text.empty() ? " is empty" : " is not text" )
+                      + "; nothing read" );
+        return;
+    }
+    /* A file from Windows: the editor's lines end in a newline alone. */
+    std::string text;
+    for( std::size_t i = 0; i < answer.text.size(); ++i ) {
+        if( answer.text[i] == '\r' && i + 1 < answer.text.size() && answer.text[i + 1] == '\n' ) {
+            continue;
+        }
+        text += answer.text[i];
+    }
+    SourceDefinition& d = m.sourceDefinition();
+    d.editor.insertBlock( text );
+    d.dirty = d.editor.text() != d.baseline;
+    m.setMessage( "read " + answer.path + ", marked as the block; C-z takes it out" );
+}
+
 void addEditCommands( CommandTable& table )
 {
     table.add( editCommand( "edit.kill-line", "Delete to end of line",
@@ -293,6 +340,9 @@ void addEditCommands( CommandTable& table )
     table.add( editCommand( "edit.block-write", "Write block\xe2\x80\xa6",
         "Save the block to a file. Asks for its name.",
         askWriteBlock ) );
+    table.add( editCommand( "edit.block-read", "Read file\xe2\x80\xa6",
+        "Put a file's text at the cursor, marked as the block. Asks for its name.",
+        askReadBlock ) );
 }
 
 /**
@@ -692,6 +742,11 @@ public:
         return info;
     }
 
+    void onLocalAnswer( Model& model, const LocalAnswer& answer ) const override
+    {
+        if( answer.kind == "file.read" ) { insertReadFile( model, answer ); }
+    }
+
     void registerCommands( CommandTable& table ) const override
     {
         table.add( Command( "source.redefine", "Redefine",
@@ -906,6 +961,7 @@ public:
             "  Move block       moves it there",
             "  Delete block     removes it; Yank puts it back",
             "  Write block      saves it to a file",
+            "  Read file        puts a file's text at the cursor, as the block",
             "  Hide or show     unmarks it, and marks it again",
             "  Mark word        makes the word at the cursor the block",
             "",

@@ -606,16 +606,24 @@ std::string EditBuffer::blockText() const
 }
 
 
+void EditBuffer::insertBlock( const std::string& text )
+{
+    m_killing = false;
+    m_vertical = false;
+    const std::size_t at = m_point;
+    insertStepAt( at, text, at, false );
+    m_blockBegin = at;
+    m_blockEnd = at + text.size();
+    m_blockHidden = false;
+}
+
+
 bool EditBuffer::copyBlock()
 {
     m_killing = false;
     m_vertical = false;
     if( !blockVisible() ) { return false; }
-    const std::string block = blockText();
-    const std::size_t at = m_point;
-    insertStepAt( at, block, at, false );
-    m_blockBegin = at;
-    m_blockEnd = at + block.size();
+    insertBlock( blockText() );
     return true;
 }
 

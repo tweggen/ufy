@@ -33,7 +33,7 @@ const ProfileBinding kBorland[] = {
     { "M-7",     "window.tile-7" },
     { "M-8",     "window.tile-8" },
     { "M-9",     "window.tile-9" },
-    { "C-k",     "" },              /* first: it begins the next eight */
+    { "C-k",     "" },              /* first: it begins the next nine */
     { "C-k b",   "edit.block-begin" },
     { "C-k k",   "edit.block-end" },
     { "C-k t",   "edit.block-word" },
@@ -42,6 +42,7 @@ const ProfileBinding kBorland[] = {
     { "C-k y",   "edit.block-delete" },
     { "C-k h",   "edit.block-hide" },
     { "C-k w",   "edit.block-write" },
+    { "C-k r",   "edit.block-read" },
     { "C-q f",   "edit.find" },
     { "C-q a",   "edit.replace" },
     { "C-l",     "edit.find-next" },

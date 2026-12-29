@@ -235,7 +235,7 @@ it in the keys in effect; a test fails if a page still names a key the
 profile took away. Its second piece, the editor's keys -- blocks, find and
 replace, line and word edits -- followed the same day (README, "The Borland
 keys"). Not done: the cursor diamond, which wants `C-x`; asking at each place
-in a replace; reading a file into the text (`C-k r`).
+in a replace. Reading a file into the text (`C-k r`) came on 2026-12-29.
 
 ### Loose ends, none of them blocking
 
