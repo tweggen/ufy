@@ -175,6 +175,10 @@ Goal: defined semantics, defined ownership, real error reporting.
       SPEC.md section 10.)*
 - [ ] Decide on and document the occurs-check policy (Prolog default: off;
       optionally `unify_with_occurs_check`-style builtin).
+      *(2026-12-29: today there is no check, and no protection either:
+      `$x = f( $x );` succeeds, and whatever then walks the term recurses
+      until the stack is gone. `print( $x )` ends `unify-run` that way, and
+      typing the goal ends lens, since a session reads every solution.)*
 
 ## Phase 2 — Language completeness (PoC feature bar)
 
@@ -721,6 +725,12 @@ workers running N independent queries:
       bug fixed in `Engine::addWorkerThread()`. Only reached from
       `XDebugTCPClient::connect()` within unify, but every module using the
       singleton is affected under modern Boost.
+      *(2026-12-29: measured. It terminates only with
+      `BOOST_THREAD_VERSION` 3 or later; by default the thread is let go
+      instead and goes on using the service while that is destroyed. A
+      member thread, stopped and joined in the destructor, cures both. To be
+      fixed in the vault repository and vendored again, not patched here:
+      `plans/todo/vault-io-service-thread.patch`.)*
 - [ ] Run the full test suite under TSan with 2+ workers.
       *(2026-09-06: done for ONE worker, which is what the engine creates
       today — `ctest` and the whole `.ufy` corpus are TSan-clean as of E16,

@@ -508,6 +508,8 @@ gone. Until then it is still true.
 
 ## 4. Things to leave alone
 
+*(2026-12-29: the first of these is done. The string form is gone.)*
+
 - **`unify-repl.cpp:384`.** It uses `getSolutionList()` and its string form.
   Moving it is a separate, optional change; doing it inside E7 mixes an
   engine item with a REPL cosmetics change.

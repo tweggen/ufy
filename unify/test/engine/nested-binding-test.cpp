@@ -14,12 +14,12 @@
  * handed a term with an engine-internal id where its answer should be.
  *
  * These cases assert at the engine rather than through Session on purpose:
- * `SolveJob::getSolutionList()` is where the rendering happens, and a
+ * `SolveJob::getGroundedSolutions()` is where the resolving happens, and a
  * regression here should name the engine, not the adapter. The session
  * contract suite covers the same property from the other side.
  *
  * Note the lifetime rule this file has to obey and the reason it is worth
- * obeying loudly: `getSolutionList()` may only be called from inside the
+ * obeying loudly: `getGroundedSolutions()` may only be called from inside the
  * job's onFinished callback. Engine::executionLoop() drops the last
  * reference the moment that callback returns, and ~SolveJob then frees the
  * arena the solution terms live in (see the comment at
@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "../session/test-harness.hpp"
+#include "solution-rows.hpp"
 #include "../../tools/unify-tool-support.hpp"
 
 namespace {
@@ -124,7 +125,6 @@ const char* const kProgram =
     "unconstrained( $ignored );\n";
 
 /// One solution: variable display name -> the text the engine shipped.
-typedef std::map<std::string, std::string> SolutionRow;
 
 /** Collects the solutions of every SolveJob that finishes while it lives. */
 struct Collector {
@@ -158,33 +158,15 @@ struct Collector {
         wpLastJob = spJob;
 
         /*
-         * Taken HERE, inside onFinished, exactly like getSolutionList()
-         * below -- the job's arena is still standing at this point. What is
+         * Taken HERE, inside onFinished -- the job's arena is still standing at this point. What is
          * pushed is a set of resolveTermGrounded() clones that owns itself,
          * so the terms stay readable once this callback returns and the
          * engine drops its last reference.
          */
         grounded.push_back( pSolveJob->getGroundedSolutions() );
 
-        vault::unify::SolveJob::SolutionListPtr spList =
-            pSolveJob->getSolutionList();
-        if( !spList ) {
-            return;
-        }
-
-        vault::unify::SolveJob::SolutionList::const_iterator it;
-        for( it = spList->begin(); it != spList->end(); ++it ) {
-            const vault::unify::SolveJob::SolutionMapPtr& spMap = *it;
-            if( !spMap ) {
-                continue;
-            }
-            SolutionRow row;
-            vault::unify::SolveJob::SolutionMap::const_iterator itVar;
-            for( itVar = spMap->begin(); itVar != spMap->end(); ++itVar ) {
-                row[ itVar->first ] = itVar->second;
-            }
-            rows.push_back( row );
-        }
+        const std::vector<SolutionRow> mine = solutionRows( grounded.back() );
+        rows.insert( rows.end(), mine.begin(), mine.end() );
     }
 };
 
@@ -463,7 +445,7 @@ int main()
              * The E7.0 shape, asserted at term level this time: `$c` inside
              * `wrapper( $c )` is bound, so the grounded tree must contain
              * the COLOUR, not a VarTerm somebody still has to dereference.
-             * getSolutionList()'s string form can only say "no VT appears";
+             * Text can only say "no VT appears";
              * here the absence of Kind::Var says it exactly.
              */
             UT_CHECK_MSG( !hasVar( value ),
@@ -582,40 +564,11 @@ int main()
         UT_CHECK_EQ( value.pairs[1].second.i, (std::int64_t) 20 );
     } );
 
-    registry.add( "E7.2 the string and term forms agree, and coexist", []() {
+    registry.add( "E7.2 a term two levels deep keeps both", []() {
         Fixture f;
-
-        /*
-         * E7.3 switches LocalSession to the term form; unify-repl keeps the
-         * string one. Both methods therefore have to keep working off the
-         * same job, over the same variables, under the same key names --
-         * which is what collectGoalVarNames() is for. This case is the
-         * thing that fails if the two ever drift apart.
-         *
-         * `deep( $x )` on purpose: every variable in it is BOUND, which is
-         * the only region where the two forms are still required to agree
-         * exactly. E7.4 made them diverge for unbound variables -- the term
-         * form emits a row, the string form omits it (see the divergence
-         * note on getSolutionList() in vault-unify-solvejob.hpp) -- so the
-         * size check below would be wrong for a goal like the E7.4 cases'.
-         * That divergence is pinned by its own case, further down, rather
-         * than weakened away here.
-         */
-        std::vector<SolutionRow> rows = f.runQuery( "query { deep( $x ); }\n" );
+        f.runQuery( "query { deep( $x ); }\n" );
         const vault::unify::SolveJob::GroundedSolutions& solutions =
             f.collector.grounded.at( 0 );
-
-        UT_CHECK_EQ( rows.size(), solutions.size() );
-        for( size_t i = 0; i < rows.size(); ++i ) {
-            UT_CHECK_EQ( rows[i].size(), solutions.at( i ).size() );
-            SolutionRow::const_iterator it, itEnd = rows[i].end();
-            for( it = rows[i].begin(); it != itEnd; ++it ) {
-                UT_CHECK_MSG( solutions.find( i, it->first ) != NULL,
-                              "the string form has a binding for " << it->first
-                                  << " that the term form does not" );
-            }
-        }
-
         /* And the structure really is two levels deep on this side too. */
         const us::Value value = groundedValue( solutions, 0, "$x" );
         UT_CHECK_EQ( value.name, std::string( "outer" ) );
@@ -828,34 +781,6 @@ int main()
                       "an unbound variable must still have a row" );
         UT_CHECK( NULL == solutions.find( 0, "$nosuchvar" ) );
         UT_CHECK( NULL == solutions.find( 99, "$u" ) );
-    } );
-
-    registry.add( "E7.4 the string form deliberately still omits it", []() {
-        Fixture f;
-
-        /*
-         * The divergence, pinned so that it is a decision and not a drift.
-         * getSolutionList() is unchanged: it renders bound terms to text
-         * and skips unbound variables, because there is no honest string
-         * for one and its only remaining caller (unify-repl) has a
-         * user-facing output format nobody has been asked about. If someone
-         * later makes the REPL print open variables, this case is what
-         * tells them the two methods were knowingly out of step and that
-         * the header comment explaining why now needs deleting.
-         */
-        std::vector<SolutionRow> rows =
-            f.runQuery( "query { colour( $y ); unconstrained( $u ); }\n" );
-        const vault::unify::SolveJob::GroundedSolutions& solutions =
-            f.collector.grounded.at( 0 );
-
-        UT_CHECK_EQ( rows.size(), solutions.size() );
-        for( size_t i = 0; i < rows.size(); ++i ) {
-            UT_CHECK_EQ( rows[i].size(), (size_t) 1 );
-            UT_CHECK_MSG( rows[i].find( "$u" ) == rows[i].end(),
-                          "the string form gained an unbound binding: "
-                              << bindingOf( rows[i], "$u" ) );
-            UT_CHECK_EQ( solutions.at( i ).size(), (size_t) 2 );
-        }
     } );
 
     return registry.run( "engine items E7.0/E7.2/E7.4 (nested bindings resolve, "

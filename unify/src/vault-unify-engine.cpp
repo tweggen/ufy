@@ -161,7 +161,7 @@ void Engine::executionLoop()
                  * meant ~SolveJob, and therefore its per-job arena, never
                  * ran). m_onFinished is the last consumer of this job - a
                  * callback that wants the results has already called
-                 * getSolutionList() and consumed them by the time the call
+                 * getGroundedSolutions() and consumed them by the time the call
                  * above returns - so it is safe to just let
                  * spJob go out of scope here: it was already popped off
                  * m_lsReadyJobs above, so this is the only remaining

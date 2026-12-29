@@ -1069,7 +1069,7 @@ All verified by direct code reading, collected here for quick reference.
   (section 6), so `findVarBinding`/`findVarInstance`'s existing parent-chain
   resolution walk (`src/vault-unify-unifycontext.cpp`), `getBoundTerm`
   (`src/vault-unify-terms.cpp`), and every reader built on them (`print`,
-  `resolveTermGrounded`, `SolveJob::getSolutionList`) resolve the aliased
+  `resolveTermGrounded`, `SolveJob::getGroundedSolutions`) resolve the aliased
   variable correctly with no further changes: they were already following
   var-var alias chains generically, one `InstanceId` hop at a time, never
   assuming a binding must live in the exact `UnifyContext` currently on top.
@@ -1231,7 +1231,7 @@ implementation ever gets access to (that signature only ever sees two
    structurally, but instead of substituting via a caller-supplied map, it
    resolves each `VarTerm` against the solution's `UnifyContext`
    (`findVarBinding`/`findVarInstance`, the same pair
-   `SolveJob::getSolutionList()` and `VarTerm::toContextString()` use) and
+   `SolveJob::getGroundedSolutions()` and `VarTerm::toContextString()` use) and
    recursively resolves the bound instance term too (in *its own* binding's
    `UnifyContext` — a variable can be bound to a term that itself still
    contains unresolved variables scoped elsewhere); an unbound variable is
@@ -1280,7 +1280,7 @@ case) to a `collectTermTree()`-based, de-duplicated sweep over every
 adopted term's *entire* tree — the same pattern `World::~World()`/
 `~SolveJob()` already use for their own term trees.
 
-**Variable-scope analysis (why this is correct)**: `SolveJob::getSolutionList()`
+**Variable-scope analysis (why this is correct)**: `SolveJob::getGroundedSolutions()`
 already resolves every top-level query variable via
 `AssignmentId(0, varTerm->getBinding())` — unify-context id `0` meaning "no
 parent scope", exactly what a variable occurring directly in a fresh
@@ -1312,7 +1312,7 @@ either re-resolving `subgoal` (like `resolveTermGrounded` does for `tmpl`)
 before handing it to the nested job, or threading the outer `UnifyContext`
 in as the nested root's parent — both nontrivial (the latter risks
 `UnifyContext` id/scope collisions between the outer chain and the "fresh
-top-level query" invariant `getSolutionList()`-style resolution above
+top-level query" invariant `getGroundedSolutions()`-style resolution above
 depends on) and deliberately left for a later pass; this is the "v1 may
 document a fresh-scope subgoal" option the design explicitly allowed for.
 

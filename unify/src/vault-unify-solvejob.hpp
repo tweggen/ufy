@@ -174,11 +174,6 @@ public:
     SolveJob();
     virtual ~SolveJob();
 
-    typedef std::map<std::string,std::string> SolutionMap;
-    typedef boost::shared_ptr<SolutionMap> SolutionMapPtr;
-    typedef std::list<SolutionMapPtr> SolutionList;
-    typedef boost::shared_ptr<SolutionList> SolutionListPtr;
-
 #if 0
     /**
      * Set the root execution state for this job. The execution state
@@ -229,35 +224,11 @@ public:
     void adoptGoal( const Goal* );
 
     /**
-     * Return a textual representation of the result bindings as key/value pairs.
-     *
-     * Engine item E7.4 -- a DELIBERATE divergence from
-     * getGroundedSolutions() below, and the one place a reader will look
-     * for it: this method still OMITS an unbound variable entirely, while
-     * the term form now emits it as an unbound VarTerm. The two therefore
-     * no longer always have the same key set, and only the term form
-     * satisfies SESSION-API.md's "Var carries the variable's display name
-     * for unbound bindings".
-     *
-     * The reason is that there is no honest string for an unbound
-     * variable. Every candidate ("$x", "_", "$x = $x") is a rendering
-     * choice, and the only surviving caller of this method is
-     * unify-repl.cpp, whose printed output is a user-facing decision
-     * nobody has taken. E7's own plan lists that REPL as something to
-     * leave alone (plans/todo/lens/E7-STRUCTURED-VALUES.md, "Things to
-     * leave alone"). Whoever takes that decision should delete this
-     * paragraph and make the two agree again.
-     */
-    SolutionListPtr getSolutionList() const;
-
-    /**
      * Engine item E7.2 (plans/todo/lens/E7-STRUCTURED-VALUES.md): the
-     * solutions as TERMS instead of as text, owned by the returned object.
-     *
-     * getSolutionList() above flattens every binding to a string, which is
-     * lossy in the one direction a front end cares about: `point( 1, 2 )`
-     * arrives as nine characters somebody has to re-parse. This hands out
-     * the structure instead.
+     * solutions as TERMS, owned by the returned object. Text is what a
+     * front end makes of them: `point( 1, 2 )` flattened here would be
+     * thirteen characters somebody has to re-parse. (There was a string
+     * form, getSolutionList(), until 2026-12-29.)
      *
      * The reason it is a class rather than a plain container of pointers is
      * lifetime. m_listUnifySolutions holds non-owning pointers into this
@@ -356,9 +327,9 @@ public:
     };
 
     /**
-     * See GroundedSolutions above. Like getSolutionList(), this may only be
-     * called while the job is still alive, i.e. from inside its onFinished
-     * callback -- but unlike getSolutionList(), what it returns outlives it.
+     * See GroundedSolutions above. May only be called while the job is
+     * still alive, i.e. from inside its onFinished callback -- but what it
+     * returns outlives it.
      *
      * Engine item E7.4: EVERY variable the goal mentions gets a binding in
      * every solution. An unbound one arrives as an unbound VarTerm rather
@@ -405,7 +376,7 @@ public:
      *
      * LIFETIME: valid only while the job is; ~SolveJob frees the job's
      * whole arena. A consumer that needs these after completion must copy
-     * them inside the onFinished callback, exactly like getSolutionList().
+     * them inside the onFinished callback, exactly like getGroundedSolutions().
      */
     const std::vector<Diagnostic>& getDiagnostics() const
         { return m_lsDiagnostics; }
@@ -465,11 +436,8 @@ private:
      * Collect every variable occurring in this job's goal, as
      * VarTermId -> the variable's original (display) name.
      *
-     * ONE copy of the collection rule, shared by getSolutionList() and
-     * getGroundedSolutions(). They must agree on which variables a
-     * solution has and what each one is called -- two copies of this walk
-     * is exactly how the string form and the term form would quietly grow
-     * different key sets.
+     * The one rule for which variables a solution has and what each is
+     * called.
      */
     void collectGoalVarNames( std::map<VarTermId,std::string>& out_mapVarTerms ) const;
 

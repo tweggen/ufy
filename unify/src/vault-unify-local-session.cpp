@@ -875,9 +875,7 @@ void LocalSession::copySolutions( const vault::unify::SolveJob& job,
                                   std::vector<Bindings>& out_solutions ) const
 {
     /*
-     * getGroundedSolutions() rather than getSolutionList(): the latter
-     * renders every binding with toString() and hands back text, which is
-     * exactly the loss engine item E7 exists to undo. The grounded form
+     * getGroundedSolutions()
      * clones each bound term with resolveTermGrounded(), so the pointers
      * below do NOT aim into the job's arena -- they aim into `grounded`,
      * which owns them.

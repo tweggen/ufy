@@ -234,8 +234,8 @@ with keys in it is wrong the moment a key moves, so `Keymap::respell` shows
 it in the keys in effect; a test fails if a page still names a key the
 profile took away. Its second piece, the editor's keys -- blocks, find and
 replace, line and word edits -- followed the same day (README, "The Borland
-keys"). Not done: the cursor diamond, which wants `C-x`; asking at each place
-in a replace. Reading a file into the text (`C-k r`) came on 2026-12-29.
+keys"). The cursor diamond is left out (decided 2026-12-29): keyboards have arrow
+keys. Not done: asking at each place in a replace. Reading a file into the text (`C-k r`) came on 2026-12-29.
 
 ### Loose ends, none of them blocking
 
@@ -312,10 +312,9 @@ in a replace. Reading a file into the text (`C-k r`) came on 2026-12-29.
   as `d([( 1 )])`), and `f([])` did not parse although `findall` produces
   `[]`. `lens/test/spec/interaction.ufy` was written around both; its
   vocabulary keeps the shape it grew, and its comment says so.
-- `SolveJob::getSolutionList()` (the string form) has one caller left,
-  `unify-repl.cpp:384`, and now diverges from the structured form on
-  unbound variables. Documented and pinned by a test, but it is a decision
-  someone should take rather than inherit.
+- **Decided 2026-12-29:** `SolveJob::getSolutionList()`, the string form, is
+  gone; solutions are terms, and `unify-run`'s prompt prints them as it did.
+- **Decided 2026-12-29:** no engine speed work before the redesign.
 - The `origin` remote URL embeds a personal access token in plaintext in
   `.git/config`. Rotate it and use SSH or a credential helper.
 

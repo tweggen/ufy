@@ -22,6 +22,11 @@ const std::string VarTerm::toContextString(
     const UnifyContext* pUCStackTop,
     const UnifyContext* pUCTerm ) const
 {
+    if( !pUCStackTop ) {
+        // A resolved term (resolveTermGrounded()) has no bindings to look
+        // up: what is still a variable in it is unbound.
+        return toString();
+    }
     UnifyContextId uidOrg;
     if( pUCTerm ) {
         uidOrg = pUCTerm->getUnifyContextId();

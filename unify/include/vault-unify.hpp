@@ -385,7 +385,7 @@ public:
             // (collectTermTree, deleteScratchTermTree,
             // collectVarTermsOrdered, SolveJob's candidate scan); this one
             // did not, so it leaked one iterator per node visited, on every
-            // traversal. Reached from SolveJob::getSolutionList(), which
+            // traversal. Reached from SolveJob's solutions, which
             // batch runs never call -- which is why the golden corpus never
             // showed it and a session that reads solutions immediately does.
             delete ti;
@@ -1240,7 +1240,7 @@ AbstractTerm* cloneTermTree( const AbstractTerm* pTerm, const std::map<const Var
  * template, or a sub-term of one) against a SOLVED UnifyContext
  * pUCStackTop, producing a fully independent, GROUND clone: every VarTerm
  * encountered is resolved via findVarBinding()/findVarInstance() (mirroring
- * SolveJob::getSolutionList()'s own resolution) and, if bound, the bound
+ * SolveJob::getGroundedSolutions()'s own resolution) and, if bound, the bound
  * instance term is itself resolved recursively (in ITS OWN binding's
  * UnifyContext) rather than referenced -- every node returned is a fresh
  * allocation, safe to outlive pUCStackTop's own arena. A still-unbound
@@ -1251,7 +1251,7 @@ AbstractTerm* cloneTermTree( const AbstractTerm* pTerm, const std::map<const Var
  * pTerm -- NULL for the initial call from findall's solver special form
  * (SolveJob::performSlice(), vault-unify-solvejob.cpp), since the template
  * sits directly in the nested job's own top-level goal, exactly like the
- * top-level query variables SolveJob::getSolutionList() resolves via
+ * top-level query variables SolveJob::getGroundedSolutions() resolves via
  * AssignmentId(0, ...); see that function and SPEC.md's findall section
  * for the analysis of why this is correct given findall's (documented,
  * v1) fresh-scope subgoal semantics.
