@@ -283,10 +283,11 @@ in a replace; reading a file into the text (`C-k r`).
   proxy recorded a request as unacknowledged after its Ack had been read.
   Found by chasing a test that failed one run in thirty under load.
 
-- **The builtin help is written for implementers.** F1 on `print` shows
-  SPEC.md section 9 as it stands: class names, source paths. Accurate, and
-  extracted so it stays accurate, but a user-facing paragraph per builtin
-  belongs in LANGUAGE.md and the extractor would pick it up.
+- **Done 2026-12-29: the builtin help is written for users.** LANGUAGE.md's
+  "Builtins, one by one" has a paragraph and an example for each; the
+  extractor puts it first on the page and SPEC.md's text after it, and stops
+  the build if either document has a builtin the other lacks. The examples
+  are run by `unify-language-examples`.
 - **Fixed 2026-11-28: the `-Wdangling-reference` warning was a real bug.**
   `UT_CHECK_EQ` bound `actual` to a `const auto&`, which kept alive only the
   final reference, not the temporary it pointed into. Two menu-bar tests

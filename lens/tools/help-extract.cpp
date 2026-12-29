@@ -9,13 +9,18 @@
  * Usage:
  *     lens-help-extract <SPEC.md> <LANGUAGE.md> <output.inc>
  *
- * Two sources, each read from one place:
+ * Two documents, each read in the places named:
  *
  *   SPEC.md, section 9 "Builtins" -- one topic per builtin, `builtin.<name>`,
  *     from the paragraph that opens with its bold signature:
  *         **`print($x)`** -- PrintBuiltinClause ...
  *     A paragraph may name several (`contains` / `startswith` / `endswith`);
  *     each gets the same text.
+ *
+ *   LANGUAGE.md, "Builtins, one by one" -- the same builtins, for the person
+ *     using them; opened by the same bold signature. This comes first on the
+ *     page and SPEC.md's text, which is for whoever maintains the engine,
+ *     after it. A builtin that only one of the two describes is an error.
  *
  *   LANGUAGE.md, "Reserved words and shapes" -- one topic per reserved form,
  *     `keyword.<name>`, from its table row: what you type, how it is
@@ -236,17 +241,18 @@ std::size_t findHeading( const std::vector<std::string>& lines,
  */
 std::vector<std::string> signatureNames( const std::string& line,
                                          const std::string& file,
-                                         std::size_t lineNumber )
+                                         std::size_t lineNumber,
+                                         const std::string& section )
 {
     const std::string::size_type close = line.find( "**", 2 );
     if( close == std::string::npos ) {
-        fail( file, lineNumber, "a bold line in section 9 that never closes "
+        fail( file, lineNumber, "a bold line in " + section + " that never closes "
                                 "its bold -- expected **`name(args)`**" );
     }
     const std::string head = line.substr( 2, close - 2 );
     const std::vector<std::string> spans = codeSpans( head );
     if( spans.empty() ) {
-        fail( file, lineNumber, "a bold line in section 9 with no `signature` "
+        fail( file, lineNumber, "a bold line in " + section + " with no `signature` "
                                 "in it: '" + head + "'" );
     }
 
@@ -268,18 +274,35 @@ std::vector<std::string> signatureNames( const std::string& line,
 }
 
 
-void extractBuiltins( const std::string& file, std::vector<Topic>& out )
+/** One described builtin: its paragraphs, reflowed, and where they begin. */
+struct Description {
+    std::size_t line = 0;
+    std::vector<std::string> body;
+};
+
+/**
+ * The paragraphs under `heading`, up to the next heading, by the name each
+ * bold signature gives; `order` receives the names as they come.
+ */
+std::map<std::string, Description> signedParagraphs( const std::string& file,
+                                                     const std::string& heading,
+                                                     const std::string& section,
+                                                     std::vector<std::string>& order )
 {
     const std::vector<std::string> lines = readLines( file );
-    const std::size_t start = findHeading( lines, "## 9. Builtins", file );
+    const std::size_t start = findHeading( lines, heading, file );
 
+    /* "## " and "### " alike end a "### " section; only "## " ends a "## ". */
+    const bool sub = startsWith( heading, "### " );
     std::size_t end = start + 1;
-    while( end < lines.size() && !startsWith( lines[end], "## " ) ) {
+    while( end < lines.size() && !startsWith( lines[end], "## " )
+           && !( sub && startsWith( lines[end], "### " ) ) ) {
         ++end;
     }
 
     struct Entry {
         std::vector<std::string> names;
+        std::size_t line = 0;
         std::vector<std::string> body;
     };
     std::vector<Entry> entries;
@@ -299,7 +322,8 @@ void extractBuiltins( const std::string& file, std::vector<Topic>& out )
             i == start + 1 || trim( lines[ i - 1 ] ).empty();
         if( opensParagraph && startsWith( line, "**" ) ) {
             Entry entry;
-            entry.names = signatureNames( line, file, i + 1 );
+            entry.names = signatureNames( line, file, i + 1, section );
+            entry.line = i + 1;
             entries.push_back( entry );
         }
         if( !entries.empty() ) {
@@ -308,22 +332,65 @@ void extractBuiltins( const std::string& file, std::vector<Topic>& out )
     }
 
     if( entries.empty() ) {
-        fail( file, start + 1, "section 9 yielded no builtins -- expected "
+        fail( file, start + 1, section + " yielded no builtins -- expected "
                                "paragraphs opening **`name(args)`**" );
     }
 
-    for( std::size_t e = 0; e < entries.size(); ++e ) {
-        const std::vector<std::string> body = reflow( entries[e].body );
-        for( std::size_t n = 0; n < entries[e].names.size(); ++n ) {
-            Topic topic;
-            topic.id = "builtin." + entries[e].names[n];
-            topic.title = entries[e].names[n] + " \xe2\x80\x94 builtin";
-            topic.lines = body;
-            topic.lines.push_back( std::string() );
-            topic.lines.push_back( "From unify/SPEC.md, section 9 (Builtins). "
-                                   "See [[language]]." );
-            out.push_back( topic );
+    std::map<std::string, Description> found;
+    for( const Entry& entry : entries ) {
+        Description d;
+        d.line = entry.line;
+        d.body = reflow( entry.body );
+        for( const std::string& name : entry.names ) {
+            if( !found.insert( std::make_pair( name, d ) ).second ) {
+                fail( file, entry.line, "'" + name + "' is documented twice" );
+            }
+            order.push_back( name );
         }
+    }
+    return found;
+}
+
+
+void extractBuiltins( const std::string& specFile, const std::string& languageFile,
+                      std::vector<Topic>& out )
+{
+    std::vector<std::string> order;
+    std::vector<std::string> ignored;
+    const std::map<std::string, Description> spec =
+        signedParagraphs( specFile, "## 9. Builtins", "section 9", order );
+    const std::map<std::string, Description> user =
+        signedParagraphs( languageFile, "### Builtins, one by one",
+                          "'Builtins, one by one'", ignored );
+
+    for( const auto& described : user ) {
+        if( spec.find( described.first ) == spec.end() ) {
+            fail( languageFile, described.second.line,
+                  "'" + described.first + "' is described here and not in "
+                  + specFile + ", section 9" );
+        }
+    }
+    for( const std::string& name : order ) {
+        const Description& inside = spec.find( name )->second;
+        const auto described = user.find( name );
+        if( described == user.end() ) {
+            fail( specFile, inside.line,
+                  "'" + name + "' has no paragraph for its users in " + languageFile
+                  + ", 'Builtins, one by one'" );
+        }
+        Topic topic;
+        topic.id = "builtin." + name;
+        topic.title = name + " \xe2\x80\x94 builtin";
+        topic.lines = described->second.body;
+        topic.lines.push_back( std::string() );
+        topic.lines.push_back( "How the engine does it, for whoever maintains it:" );
+        topic.lines.push_back( std::string() );
+        topic.lines.insert( topic.lines.end(), inside.body.begin(), inside.body.end() );
+        topic.lines.push_back( std::string() );
+        topic.lines.push_back( "From unify/LANGUAGE.md, section 12, and "
+                               "unify/SPEC.md, section 9 (Builtins). "
+                               "See [[language]]." );
+        out.push_back( topic );
     }
 }
 
@@ -513,7 +580,7 @@ int main( int argc, char** argv )
 
     std::vector<Topic> topics;
     try {
-        extractBuiltins( argv[1], topics );
+        extractBuiltins( argv[1], argv[2], topics );
         extractKeywords( argv[2], topics );
     }
     catch( const ExtractError& error ) {
