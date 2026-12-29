@@ -3,7 +3,10 @@
  */
 
 #include "image.hpp"
+#include "panel-kit.hpp"
+#include "transcript.hpp"
 
+#include <algorithm>
 #include <sstream>
 
 namespace lens {
@@ -11,6 +14,7 @@ namespace lens {
 bool hasUnsavedChanges( const ImageState& image )
 {
     return image.recovered
+        || image.startupGoal != image.savedStartup
         || ( image.generationKnown && image.generation > image.cleanGeneration );
 }
 
@@ -99,6 +103,15 @@ std::vector<std::string> unsavedChangesLines( const ImageState& image )
         lines.push_back( "facts that queries asserted or retracted" );
     }
 
+    if( image.startupGoal != image.savedStartup ) {
+        lines.push_back( image.startupGoal.empty()
+                             ? "that there is to be no startup goal"
+                             : "the startup goal, " + image.startupGoal );
+        if( lines.size() == 1 && image.generation <= image.cleanGeneration ) {
+            return lines;   /* the world itself is as it was */
+        }
+    }
+
     std::ostringstream os;
     os << "generation " << image.generation << " now, " << image.cleanGeneration;
     if( image.recovered ) {
@@ -140,6 +153,48 @@ std::string loadedSummary( const us::Loaded& loaded )
                                    : " parse errors, as recorded" );
     }
     return os.str();
+}
+
+void takeHistory( ImageState& image, const us::History& history )
+{
+    const std::vector<us::Change>& old = image.history.changes;
+    int selected = 0;
+    if( image.changeSelected > 0 && image.changeSelected < (int) old.size() ) {
+        const std::uint32_t id = old[ (std::size_t) image.changeSelected ].id;
+        for( std::size_t i = 0; i < history.changes.size(); ++i ) {
+            if( history.changes[i].id == id ) { selected = (int) i; break; }
+        }
+    }
+    image.changeTop = std::max( 0, image.changeTop + selected - image.changeSelected );
+    image.changeSelected = selected;
+    image.history = history;
+    image.historyKnown = true;
+    image.historyPending = false;
+}
+
+
+std::string changeLine( const us::Change& c, int width )
+{
+    const auto counted = []( std::uint32_t n, const char* what ) {
+        return std::to_string( n ) + " " + what + ( n == 1 ? "" : "s" );
+    };
+    const std::string key = c.key.name + "/" + std::to_string( c.key.arity );
+    switch( c.kind ) {
+    case us::Change::Kind::Assert:   return "asserted " + renderValue( c.fact );
+    case us::Change::Kind::Retract:  return "retracted " + renderValue( c.fact );
+    case us::Change::Kind::Undefine: return "undefined " + key + ": " + counted( c.clauses, "clause" );
+    case us::Change::Kind::Text:     break;
+    }
+    const bool replaced = c.policy == us::OverwritePolicy::ReplacePredicates;
+    const std::string errors = c.errors > 0 ? ", " + counted( c.errors, "error" ) : "";
+    if( c.origin.kind != us::Origin::Kind::Module ) {
+        return ( replaced ? "redefined " : "typed " ) + c.text + errors;
+    }
+    const std::string verb = replaced ? "replaced from " : "read ";
+    const std::string rest = ( c.origin.line > 1 ? ":" + std::to_string( c.origin.line ) : "" )
+                           + ": " + counted( c.clauses, "clause" ) + errors;
+    return verb + elideFront( c.origin.file, std::max( 8, width - (int) ( verb.size() + rest.size() ) ) )
+         + rest;
 }
 
 } // namespace lens

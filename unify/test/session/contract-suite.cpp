@@ -1465,6 +1465,38 @@ void registerContractSuite( Registry& registry,
             UT_CHECK_MSG( caps.defaultListingPageSize > 0,
                           "a page size of zero makes paging undefined" );
         } );
+
+    registry.add(
+        name( "history answers as describe() says: the changes, or Failed" ),
+        [ factory ]() {
+            SessionDriver d = factory();
+            Recorder rec;
+            d.session->subscribe( rec, 0 );
+            us::Origin origin;
+            origin.kind = us::Origin::Kind::Transcript;
+            d.session->define( "hist( one );\n", origin, us::OverwritePolicy::Append );
+            d.settle();
+            const us::RequestId req = d.session->history( us::HistoryFilter() );
+            d.settle();
+            rec.checkInvariants();
+
+            const std::vector<us::History> answers = rec.all<us::History>();
+            if ( !d.session->describe().history ) {
+                UT_CHECK_EQ( answers.size(), std::size_t( 0 ) );
+                bool refused = false;
+                for ( const us::Failed& f : rec.all<us::Failed>() ) {
+                    refused = refused || ( f.req == req && !f.fatal );
+                }
+                UT_CHECK_MSG( refused, "a core without history must say so" );
+                return;
+            }
+            UT_CHECK_EQ( answers.size(), std::size_t( 1 ) );
+            UT_CHECK_EQ( answers[ 0 ].req, req );
+            UT_CHECK_MSG( answers[ 0 ].total >= 1 && !answers[ 0 ].changes.empty(),
+                          "a define left no change" );
+            UT_CHECK_MSG( answers[ 0 ].changes[ 0 ].kind == us::Change::Kind::Text,
+                          "the newest change is not the define" );
+        } );
 }
 
 } // namespace unify_test

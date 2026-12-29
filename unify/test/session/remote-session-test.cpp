@@ -472,6 +472,8 @@ public:
     us::RequestId load( std::string p ) override { return m_inner->load( std::move( p ) ); }
     us::RequestId insert( std::string p, us::OverwritePolicy o ) override { return m_inner->insert( std::move( p ), o ); }
     us::RequestId journal( std::string p, us::FoundJournal f ) override { return m_inner->journal( std::move( p ), f ); }
+    us::RequestId startup( std::string g ) override { return m_inner->startup( std::move( g ) ); }
+    us::RequestId history( us::HistoryFilter f ) override { return m_inner->history( f ); }
     us::RequestId debug( us::DebugCommand c ) override { return m_inner->debug( std::move( c ) ); }
 
 private:

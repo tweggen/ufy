@@ -36,6 +36,7 @@ namespace us = vault::unify::session;
 struct ImageRequest {
     std::string kind;   //!< "save", "load" or "insert"
     std::string path;
+    std::string startupGoal;   //!< a save's: what it writes into the image
 };
 
 struct ImageState {
@@ -51,6 +52,8 @@ struct ImageState {
 
     /** Written as the image's `@startup` by the next save. One line. */
     std::string startupGoal;
+    /** The one the image has, so that a goal set since counts as unsaved. */
+    std::string savedStartup;
 
     /** Which OverwritePolicy `insert` uses; kPolicyReplace by default. */
     int policy = 1;
@@ -100,7 +103,36 @@ struct ImageState {
     std::string startLoading;
     /** The journal the recovery dialog asks about; `path` empty when none. */
     us::JournalFound found;
+
+    // -- how the world came to be (UI.md sections 3 and 8) ----------------
+
+    /** The files against the disk, and the newest changes; `historyKnown`
+     *  false until the first answer. */
+    us::History   history;
+    bool          historyKnown = false;
+    /**
+     * The world changed since `history` was asked for. It is asked for again
+     * only while a panel is there to show it (Model::takeRequests()): the
+     * core reads the disk for it, and a query may change the world often.
+     */
+    bool          historyStale = true;
+    bool          historyPending = false;
+    us::RequestId historyRequest = us::kNoRequest;
+    /** The change under the cursor, counted from the newest; the first shown. */
+    int           changeSelected = 0;
+    int           changeTop = 0;
 };
+
+/** How many changes the panel asks for: more than anybody scrolls through. */
+const std::uint32_t kHistoryShown = 200;
+
+/** Take a new answer, the cursor staying on the change it was on -- or on
+ *  the newest, if it was on that. */
+void takeHistory( ImageState& image, const us::History& history );
+
+/** One change as a line: `typed size( 1 );`, `asserted seen( 7 )`. A file's
+ *  path is cut from the front to fit `width`: its end is what names it. */
+std::string changeLine( const us::Change& change, int width );
 
 /**
  * Whether a load now would lose something: the world moved since it was

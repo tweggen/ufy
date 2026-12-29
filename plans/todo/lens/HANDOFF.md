@@ -255,15 +255,16 @@ in a replace; reading a file into the text (`C-k r`).
 - **Done 2026-12-29: leaving with unsaved changes asks.** `y` leaves, and
   the journal keeps the changes for the next start; `d` leaves and deletes
   it; `n` stays. A second C-x C-c is `y`. A remote world is not asked about,
-  since it stays with its daemon. Still open: a startup goal set with
-  `image.startup` and never saved is not in the journal, which holds the
-  last image's.
+  since it stays with its daemon. A startup goal set with `image.startup`
+  and never saved is a change like any other, and in the journal: the core
+  is told of it by a new request, `startup`.
 
-- **The Image panel is UI.md section 3's, less two things** (2026-12-01,
-  recorded in UI.md). It does not mark modules whose files changed on disk
-  since the image was made (drift), and it does not list the change log;
-  both need a request the session API does not have yet. `insert` is `i`
-  in the panel, the menu and `M-x`, not `F3`, which stays Redefine.
+- **Done 2026-12-29: the Image panel is UI.md section 3's.** It marks the
+  files the disk has another text of and lists the changes, newest first,
+  through a new request, `history` (SESSION-API.md section 4). The wire
+  format is version 2 for it, so lens and its daemon must be of one build.
+  `insert` is `i` in the panel, the menu and `M-x`, not `F3`, which stays
+  Redefine.
 
 - **The Source panel shows one line.** G5.3 sends it to a diagnostic's
   file, line and column, and all a `Diagnostic` carries is that one line;
@@ -353,7 +354,7 @@ the last three was added *after* a bug got past the ones before it.
 | `lens-browser` (19) | Gate G3 on the model: the catalogue's grouping by provenance, its stubs and pages, `source` for exactly the selected key, refresh on `WorldChanged` with coalescing and no polling, and the filter's 50 ms frame budget over 5,000 keys (optimised builds only). |
 | `lens-inspect` (17) | Gate G5 on the model: the Solutions table and its one demand, the Inspector's tree, cut marks and `inspect` grafting, Diagnostics to Source, and their help. Hand-built session events, because the interesting truncations are easiest to state as the tree they are. |
 | `lens-session` (16) | A Model and a SessionBridge over a **real** LocalSession, driven the way `--script` drives them and asserted on the model. For claims about the pair that no engine-free test can make: 10,000 solutions, cancel, that every builtin `describe()` reports has a help topic, an 11-deep term opened to the bottom through `inspect`, that the core holds at most one retained query, that each definition refreshes the catalogue while walking it asks for nothing, and edit-and-F3 replacing a definition (or, broken, changing nothing). |
-| `lens-image` (36) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
+| `lens-image` (42) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
 | `lens-debug` (22) | Gate G6 from lens's side: the Trace panel "unavailable" and a refused debug command (G6.3), a halt's goal stack (G6.1), F7/F8/F4 with Source marking the goal (G6.2), F9 reading a runaway trace a batch at a time and keeping a bounded number (G6.4), and the help topic. And E11 as lens shows it: an endless generator answering a batch and `waiting`, C-c and the next line letting it go, a traced query stopped for its answers rather than its steps. Hand-built events for what is easiest to state as events, a real LocalSession for the rest. |
 | `lens-pty-interaction` (6) | The real binary on a real pseudo-terminal. The only thing that exercises `src/term/`. Written after two bugs lived there unseen. POSIX only. Two cases drive `unify-run -i` too, for the shared history file; they skip without readline. One SIGKILLs lens mid-session and restarts it, for G4.13. |
 | `lens-history`, `lens-transcript-write` | The shipped binary and a file on disk: a file is not on the screen, so it cannot be a golden screen. |

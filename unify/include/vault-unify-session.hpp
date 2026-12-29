@@ -450,6 +450,7 @@ struct Capabilities {
     bool journal = false;          //!< `journal` usable (IMAGE-FORMAT.md 8)
     bool compact = false;          //!< SaveOptions::compact honoured (G4.14)
     bool retention = false;        //!< E15 landed; false => inspect fails
+    bool history = false;          //!< `history` usable
 
     std::uint32_t defaultListingPageSize = 200;
     std::uint32_t resumeBufferEvents = 0;  //!< how far back subscribe() can go
@@ -560,6 +561,67 @@ struct SourceText {
      *  still the definition. A clause with no text of its own (one a query
      *  asserted) has line 0. */
     std::vector<ClauseSpan> clauses;
+};
+
+// -- history ---------------------------------------------------------------
+
+/** Which of the changes `history` answers with: the newest `limit` of them
+ *  after the newest `offset`. */
+struct HistoryFilter {
+    std::uint32_t offset = 0;
+    std::uint32_t limit = 200;
+};
+
+/**
+ * A file the world was built from, and whether it is still what the world
+ * was given. The core looks, since paths are the core's (SESSION-API.md
+ * section 7), and it looks when asked: nothing is watched.
+ */
+struct ModuleFile {
+    enum class State {
+        Same,       //!< the file is the text the world read
+        Differs,    //!< it was edited since, or the image came from elsewhere
+        Missing     //!< it is not there, or cannot be read
+    };
+
+    std::string file;
+    State       state = State::Same;
+};
+
+/** One entry of the world's change log (IMAGE-FORMAT.md section 3). */
+struct Change {
+    enum class Kind {
+        Text,       //!< a text parsed into the world: `origin` says from where
+        Assert,     //!< a fact a query asserted
+        Retract,    //!< a clause a query retracted
+        Undefine    //!< a predicate taken out whole
+    };
+
+    Kind            kind = Kind::Text;
+    std::uint32_t   id = 0;           //!< 1-based, in the order they happened
+    Gen             generation = 0;
+
+    // -- Text
+    Origin          origin;           //!< Module or Transcript; file and line
+    OverwritePolicy policy = OverwritePolicy::Append;
+    std::string     text;             //!< its first line that says something
+    std::uint32_t   errors = 0;
+
+    // -- Assert, Retract, Undefine
+    PredicateKey    key;
+    Value           fact;             //!< Assert, Retract: the clause's head
+
+    /** Text: the clauses it added. Undefine: the clauses it took out. */
+    std::uint32_t   clauses = 0;
+};
+
+/** The answer to `history`. */
+struct History {
+    RequestId               req = kNoRequest;
+    Gen                     generation = 0;   //!< the world as of this one
+    std::vector<ModuleFile> files;            //!< in the order first read
+    std::vector<Change>     changes;          //!< newest first
+    std::uint32_t           total = 0;        //!< changes there are in all
 };
 
 // -- queries ---------------------------------------------------------------
@@ -741,6 +803,12 @@ struct JournalFound {
     std::uint64_t droppedBytes = 0;  //!< a cut-short end a recovery would leave out
 };
 
+/** The answer to `startup`: the goal is the world's now, and journaled. */
+struct StartupSet {
+    RequestId   req = kNoRequest;
+    std::string goal;
+};
+
 /** One signal every view can invalidate on, instead of each panel polling. */
 struct WorldChanged {
     Gen           generation = 0;
@@ -766,7 +834,9 @@ using EventBody = std::variant<
     Saved,
     Loaded,
     Journaling,
-    JournalFound >;
+    JournalFound,
+    History,
+    StartupSet >;
 
 struct Event {
     EventHeader header;
@@ -792,7 +862,7 @@ public:
 // ---------------------------------------------------------------------------
 
 /**
- * Fifteen requests, fourteen events, one value model.
+ * One value model, and an event stream that answers every request.
  *
  * Every method except describe() returns immediately with an id; the answer
  * arrives on the event stream. Deliberately so even for LocalSession, which
@@ -938,6 +1008,21 @@ public:
      * `load` is. Answered by Journaling, JournalFound, Loaded or Failed.
      */
     virtual RequestId journal( std::string path, FoundJournal found ) = 0;
+
+    /**
+     * The startup goal the world is to have, before a `save` writes it into
+     * an image: so that a journal has it, and a session that ends without
+     * saving does not lose it. Empty for none. Nothing is run, and a goal
+     * other than the image's counts as a change. Answered by StartupSet.
+     */
+    virtual RequestId startup( std::string goal ) = 0;
+
+    /**
+     * How the world came to be: the files it was built from, each with
+     * whether the disk still agrees, and its newest changes. Answered by
+     * History, or Failed by a core that keeps none.
+     */
+    virtual RequestId history( HistoryFilter filter ) = 0;
 
     // -- debug -------------------------------------------------------------
 

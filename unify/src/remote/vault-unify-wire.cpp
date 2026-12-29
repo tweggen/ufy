@@ -483,6 +483,7 @@ void put( Writer& w, const us::Capabilities& v )
     w.b( v.journal );
     w.b( v.compact );
     w.b( v.retention );
+    w.b( v.history );
     w.uv( v.defaultListingPageSize );
     w.uv( v.resumeBufferEvents );
     putVec( w, v.builtins );
@@ -502,6 +503,7 @@ void get( Reader& r, us::Capabilities& v )
     v.journal = r.b();
     v.compact = r.b();
     v.retention = r.b();
+    v.history = r.b();
     v.defaultListingPageSize = r.u32();
     v.resumeBufferEvents = r.u32();
     getVec( r, v.builtins );
@@ -740,6 +742,60 @@ void get( Reader& r, us::JournalFound& v )
     v.droppedBytes = r.uv();
 }
 
+void put( Writer& w, const us::ModuleFile& v ) { w.s( v.file ); putEnum( w, v.state ); }
+void get( Reader& r, us::ModuleFile& v )
+{
+    v.file = r.s();
+    v.state = r.e<us::ModuleFile::State>( 3, "module file state" );
+}
+
+void put( Writer& w, const us::Change& v )
+{
+    putEnum( w, v.kind );
+    w.uv( v.id );
+    w.uv( v.generation );
+    put( w, v.origin );
+    putEnum( w, v.policy );
+    w.s( v.text );
+    w.uv( v.errors );
+    put( w, v.key );
+    put( w, v.fact );
+    w.uv( v.clauses );
+}
+void get( Reader& r, us::Change& v )
+{
+    v.kind = r.e<us::Change::Kind>( 4, "change kind" );
+    v.id = r.u32();
+    v.generation = r.uv();
+    get( r, v.origin );
+    v.policy = r.e<us::OverwritePolicy>( 3, "overwrite policy" );
+    v.text = r.s();
+    v.errors = r.u32();
+    get( r, v.key );
+    get( r, v.fact );
+    v.clauses = r.u32();
+}
+
+void put( Writer& w, const us::History& v )
+{
+    w.uv( v.req );
+    w.uv( v.generation );
+    putVec( w, v.files );
+    putVec( w, v.changes );
+    w.uv( v.total );
+}
+void get( Reader& r, us::History& v )
+{
+    v.req = r.uv();
+    v.generation = r.uv();
+    getVec( r, v.files );
+    getVec( r, v.changes );
+    v.total = r.u32();
+}
+
+void put( Writer& w, const us::StartupSet& v ) { w.uv( v.req ); w.s( v.goal ); }
+void get( Reader& r, us::StartupSet& v ) { v.req = r.uv(); v.goal = r.s(); }
+
 void put( Writer& w, const us::Event& v )
 {
     w.uv( v.header.seq );
@@ -853,6 +909,12 @@ void get( Reader& r, Journal& v )
 
 void put( Writer& w, const Debug& v ) { put( w, v.command ); }
 void get( Reader& r, Debug& v ) { get( r, v.command ); }
+
+void put( Writer& w, const HistoryQ& v ) { w.uv( v.filter.offset ); w.uv( v.filter.limit ); }
+void get( Reader& r, HistoryQ& v ) { v.filter.offset = r.u32(); v.filter.limit = r.u32(); }
+
+void put( Writer& w, const Startup& v ) { w.s( v.goal ); }
+void get( Reader& r, Startup& v ) { v.goal = r.s(); }
 
 template <std::size_t I>
 void getRequestAt( Reader& r, std::uint64_t index, RequestBody& body )

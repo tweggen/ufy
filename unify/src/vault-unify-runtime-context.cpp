@@ -540,7 +540,7 @@ int RuntimeContext::processImport(
         new std::string( buf.str() ) );
     const uint32_t textId = getWorld()->beginText(
         true, resolvedPath.string(), spContent, ChangeEntry::APPEND,
-        strCanonicalKey );
+        strCanonicalKey, true );
 
     // An imported file is a module however it was reached: importing from
     // the prompt yields module clauses, not transcript ones, so the kind is

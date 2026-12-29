@@ -188,6 +188,15 @@ Redefine. One key bound to two commands by focus would make the hint line,
 which is generated from the one keymap, wrong in one of the two places, so
 `F3` stays Redefine. `F2` is Save, as §2 says.)*
 
+*(2026-12-29: both missing parts are built, on a new session request,
+`history` (SESSION-API.md §4). A file the disk has another text of now is
+marked `differs on disk`, one that is gone `not on disk`, and these come
+first. Below the files are the changes, newest first: the change log, not
+the undo stack of §8, because "what was done to this world" includes what
+queries asserted and what an image brought. Up and Down go through them.
+The core compares when the panel appears and when the world changes; `r`
+(`M-x image.check`) after a file does.)*
+
 *(2026-12-03, gate G6: the Trace panel is built. It shows one query, the
 one the Solutions panel shows: the goal stack where it halted, the
 breakpoints, and the trace F9 reads 50 steps at a time. F9 traces the line,
@@ -474,7 +483,8 @@ from the same `@changes` entries the journal already records
 
 *(2026-11-28: built for F3 -- gate G3.8. The inverses are Session requests
 rather than journal entries, since the journal (G4) does not exist yet;
-the change list in the Image panel waits for G4 too. See ACCEPTANCE.md's
+the change list in the Image panel waits for G4 too -- built 2026-12-29,
+see §3. See ACCEPTANCE.md's
 G3.8 note for exactly what is marked and why.)*
 
 ## 9. Smaller things a real environment needs

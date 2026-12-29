@@ -91,6 +91,8 @@ public:
     virtual RequestId load     ( std::string path ) = 0;
     virtual RequestId insert   ( std::string path, OverwritePolicy policy ) = 0;
     virtual RequestId journal  ( std::string path, FoundJournal found ) = 0;
+    virtual RequestId startup  ( std::string goal ) = 0;
+    virtual RequestId history  ( HistoryFilter filter ) = 0;
 
     // -- debug (single verb, behind a capability flag) -------------------
     virtual RequestId debug    ( DebugCommand cmd ) = 0;
@@ -121,6 +123,8 @@ rather than a proxy-private trick (§5).
 | `inspect` | **added in revision** | Expands a `truncated` value node by path. Re-running the query to see a term is wrong: queries are nondeterministic and may have side effects. Needs the solution term trees retained past job completion — engine item **E15**, since `~SolveJob` frees them. *(2026-12-04: E15 is closed as already done. E7's grounded clones outlive the job, and `LocalSession` keeps them until `release`.)* |
 | `save`/`load`/`insert` | requirement (b) | Paths resolve **core-side** (§7) |
 | `journal` | G4.13, **added 2026-12-01** | Only the core sees every change, a query's asserts among them, so only the core can keep the world's journal ([IMAGE-FORMAT.md](IMAGE-FORMAT.md) §8). The front end says where, and what to do about a journal a session left there. The file, like an image, is on the core's filesystem (§7) |
+| `startup` | the journal, **added 2026-12-29** | A startup goal set and not yet saved was known only to the front end, so a journal could not have it. Setting it runs nothing; `StartupSet` answers |
+| `history` | the Image panel, **added 2026-12-29** | How the world came to be: its files, each compared with the disk, and its newest changes. Only the core has the change log, and only the core can compare a file, since paths are the core's (§7). Not part of `listing`: that is what the world holds, asked for on every change, and this reads the disk |
 | `debug` | debugging | One verb over a `DebugCommand` variant (`SetTrace`, `AddBreakpoint`, `RemoveBreakpoint`, `Step`, `StepOver`, `Continue`, `StackAt`) rather than seven methods. Behind `Capabilities.debug`. *(2026-12-03, lens G6 step 2: `LocalSession` reports `debug: true`. The debugger is attached to a query when it starts -- asked for with `QueryOptions.trace`, or a breakpoint is set -- and never later. A query halts at a breakpoint, matched by name and arity at its CALL, or after `Step`/`StepOver`, and waits alone for `Step`, `StepOver` or `Continue`: other queries, `define`, `listing`, `save` go on. Each halt is one `TraceEvent` with `halted` and the goal stack, whatever the credit. A traced query whose trace credit is spent stops before the step it cannot report and does not finish, nor deliver solutions, until `demand( q, Trace, n )`. `cancel` really stops a query the debugger is attached to. `load` and journal recovery end a stopped query, `Aborted`, rather than wait for it: its user cannot step it while the load holds every request.)* |
 | `describe`/`close`/`subscribe` | lifecycle | |
 
@@ -268,6 +272,19 @@ struct JournalFound { RequestId req; std::string path; uint64_t bytes;
                       std::string modified; bool readable; std::string why;
                       uint32_t modules, changes; uint64_t droppedBytes; };
 ```
+
+Eighteen kinds since 2026-12-29: `StartupSet` answers `startup`, and
+`History` answers `history`. `files` are
+the module texts the world was built from, one entry a file, in the order
+first read: `Same` as what the world last read of it, `Differs`, or
+`Missing`. The core looks when it is asked and watches nothing. `changes`
+are change-log entries (IMAGE-FORMAT.md §3), newest first, cut to
+`HistoryFilter`'s `limit` after its `offset`, out of `total`. Each carries a
+line's worth: a text's first telling line, a fact under a small value
+budget. A file re-inserted before an image was saved is recorded there as an
+undo is, so after loading it is compared with the text first read, unless
+the disk holds just what was re-inserted. `Capabilities.history` says
+whether a core answers it. The wire format went to version 2 with it.
 
 Sixteen kinds since 2026-12-01: `Journaling` and `JournalFound` answer
 `journal`. With a journal kept, **no event reaches the front end before

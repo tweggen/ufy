@@ -724,7 +724,8 @@ int Replayer::replayText( const ImageRef& ref, const ImageText& text,
     boost::shared_ptr<const std::string> spText( new std::string( text.text() ) );
     const size_t boundary = world()->clauseStoreSize();
     const uint32_t id = world()->beginText( text.moduleText, text.origin, spText,
-                                            text.policy, key );
+                                            text.policy, key,
+                                            ref.kind == ImageRef::MODULE );
     entryOf( ref ) = id;
     m_refOf[ id ] = ref;
 

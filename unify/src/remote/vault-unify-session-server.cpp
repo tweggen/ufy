@@ -419,6 +419,10 @@ struct SessionServer::Impl : public us::EventSink {
                 mapRequest( s.insert( r.path, r.policy ), id );
             } else if constexpr ( std::is_same_v<T, Journal> ) {
                 mapRequest( s.journal( r.path, r.found ), id );
+            } else if constexpr ( std::is_same_v<T, HistoryQ> ) {
+                mapRequest( s.history( r.filter ), id );
+            } else if constexpr ( std::is_same_v<T, Startup> ) {
+                mapRequest( s.startup( r.goal ), id );
             } else {
                 static_assert( std::is_same_v<T, Debug>, "a request without a case" );
                 mapRequest( s.debug( toServer( r.command ) ), id );

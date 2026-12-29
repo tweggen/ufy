@@ -57,7 +57,7 @@ namespace remote {
 namespace us = vault::unify::session;
 
 /** Bumped on any change a peer of the previous version could misread. */
-constexpr std::uint32_t kProtocolVersion = 1;
+constexpr std::uint32_t kProtocolVersion = 2;   // 2: history, startup
 
 /** The first bytes of every Hello: a stray connection says what it is not. */
 constexpr const char* kMagic = "unify-session";
@@ -110,10 +110,13 @@ struct Load      { std::string path; };
 struct Insert    { std::string path; us::OverwritePolicy policy = us::OverwritePolicy::Append; };
 struct Journal   { std::string path; us::FoundJournal found = us::FoundJournal::Ask; };
 struct Debug     { us::DebugCommand command; };
+struct HistoryQ  { us::HistoryFilter filter; };
+struct Startup   { std::string goal; };
 
 using RequestBody = std::variant<
     Define, Undefine, ListingQ, Source, Solve, Demand, Cancel, Release,
-    Inspect, Save, Load, Insert, Journal, Debug >;
+    Inspect, Save, Load, Insert, Journal, Debug, HistoryQ,
+    Startup >;
 
 /**
  * A request, under the id the PROXY gave it: the RequestId it returned to

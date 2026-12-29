@@ -481,6 +481,9 @@ public:
      */
     std::vector<CommandRequest> takeRequests();
 
+    /** Whether takeRequests() has any: for a loop that waits for answers. */
+    bool hasRequests() const;
+
     /**
      * The answer to a request the app performed for a module: handed to
      * that module's onLocalAnswer(). What it asks for in turn it queues.

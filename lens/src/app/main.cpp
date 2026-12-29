@@ -813,7 +813,7 @@ int runScript( const Options& options )
 
             const std::vector<CommandRequest> requests = fold( model, event );
             dispatchRequests( model, requests, [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
-            if( !requests.empty() ) {
+            if( !requests.empty() || model.hasRequests() ) {
                 settle();
             }
             emitTrace( step.keys[k].toString() );

@@ -795,6 +795,16 @@ us::RequestId ProxySession::journal( std::string path, us::FoundJournal found )
     return m_impl->request( Journal{ std::move( path ), found } );
 }
 
+us::RequestId ProxySession::startup( std::string goal )
+{
+    return m_impl->request( Startup{ std::move( goal ) } );
+}
+
+us::RequestId ProxySession::history( us::HistoryFilter filter )
+{
+    return m_impl->request( HistoryQ{ filter } );
+}
+
 us::RequestId ProxySession::debug( us::DebugCommand command )
 {
     return m_impl->request( Debug{ std::move( command ) } );

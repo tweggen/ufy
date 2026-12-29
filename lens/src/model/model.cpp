@@ -614,8 +614,39 @@ void Model::resyncSession( bool replaced, const std::vector<us::QueryId>& starti
 }
 
 
+namespace {
+
+/** The Image panel is there to show the history, and has none of this world. */
+bool historyDue( const Model& model )
+{
+    const ImageState& im = model.image();
+    return im.historyStale && !im.historyPending && model.capabilities().history
+        && kindOnScreen( model, PanelKind::Image );
+}
+
+} // namespace
+
+
+bool Model::hasRequests() const
+{
+    return !m_outbox.empty() || historyDue( *this );
+}
+
+
 std::vector<CommandRequest> Model::takeRequests()
 {
+    /*
+     * Here, where every key and event passes on its way out, because there
+     * are many ways to bring the Image panel on screen and one to need this.
+     */
+    if( historyDue( *this ) ) {
+        m_image.historyStale = false;
+        m_image.historyPending = true;
+        CommandRequest request;
+        request.kind = "history";
+        request.index = kHistoryShown;
+        m_outbox.push_back( request );
+    }
     std::vector<CommandRequest> out;
     out.swap( m_outbox );
     return out;
@@ -1628,6 +1659,7 @@ void Model::noteImageRequest( us::RequestId req, const std::string& kind,
     ImageRequest request;
     request.kind = kind;
     request.path = path;
+    request.startupGoal = m_image.startupGoal;
     m_image.pending[ req ] = request;
 }
 
@@ -1942,8 +1974,26 @@ bool Model::foldImage( const us::Event& event )
         buffer->transcript.entries.push_back( entry );
     };
 
+    if( std::get_if<us::WorldChanged>( &event.body ) ) {
+        im.historyStale = true;
+        return false;   /* the catalogue wants it too */
+    }
+
+    if( std::get_if<us::StartupSet>( &event.body ) ) {
+        return true;   /* the panel shows it since it was set */
+    }
+
+    if( const us::History* history = std::get_if<us::History>( &event.body ) ) {
+        takeHistory( im, *history );
+        return true;
+    }
+
     if( const us::Saved* saved = std::get_if<us::Saved>( &event.body ) ) {
-        im.pending.erase( saved->req );
+        const std::map<us::RequestId, ImageRequest>::iterator asked = im.pending.find( saved->req );
+        if( asked != im.pending.end() ) {
+            im.savedStartup = asked->second.startupGoal;
+            im.pending.erase( asked );
+        }
         im.path = saved->path;
         im.pathLoaded = false;
         im.pathNew = false;
@@ -1986,6 +2036,7 @@ bool Model::foldImage( const us::Event& event )
         im.startLoading.clear();
         im.pathNew = false;
         im.startupGoal = loaded->startupGoal;
+        im.savedStartup = loaded->startupGoal;
         im.lastFailed = false;
         im.journal = loaded->journal;
         if( loaded->recovered ) {
@@ -2071,6 +2122,12 @@ bool Model::foldImage( const us::Event& event )
     }
 
     if( const us::Failed* failed = std::get_if<us::Failed>( &event.body ) ) {
+        if( im.historyPending && failed->req == im.historyRequest ) {
+            /* What is shown stays; the next change, or r, asks again. */
+            im.historyPending = false;
+            m_message = "the changes cannot be shown: " + failed->reason;
+            return true;
+        }
         const std::map<us::RequestId, ImageRequest>::iterator it =
             im.pending.find( failed->req );
         if( it == im.pending.end() ) {

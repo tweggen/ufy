@@ -545,7 +545,7 @@ public:
     struct Event {
         enum Kind { OPEN, CLAUSE, CLOSE, ALIAS };
         Event() : kind( CLAUSE ), moduleText( true ), policy( ChangeEntry::APPEND )
-                , pClause( NULL ), errors( 0 ) {}
+                , wholeFile( false ), pClause( NULL ), errors( 0 ) {}
         Kind kind;
         // OPEN
         bool        moduleText;
@@ -553,6 +553,7 @@ public:
         boost::shared_ptr<const std::string> text;
         ChangeEntry::Policy policy;
         std::string key;          //!< OPEN: an import's canonical key; ALIAS: the key
+        bool        wholeFile;    //!< OPEN: as ChangeEntry's
         // CLAUSE
         Clause*      pClause;
         ClauseOrigin origin;
@@ -2559,11 +2560,13 @@ public:
      * entry opened while another is open is nested in it -- that is how an
      * import is recorded inside the text that imported it. `canonicalKey`
      * names an imported file for noteImportAlias(); empty otherwise.
+     * `wholeFile`: see ChangeEntry.
      */
     uint32_t beginText( bool moduleText, const std::string& uri,
                         const boost::shared_ptr<const std::string>& text,
                         ChangeEntry::Policy policy,
-                        const std::string& canonicalKey = std::string() );
+                        const std::string& canonicalKey = std::string(),
+                        bool wholeFile = false );
     void endText( uint32_t id, uint32_t errors );
 
     /** An `import` the once-registry answered: see ChangeEntry::aliases. */
@@ -2588,6 +2591,17 @@ public:
     void snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
                             uint64_t& out_generation,
                             std::vector<SnapshotClause>& out_lsClauses );
+
+    /**
+     * What a front end shows of the log, without copying the whole of it:
+     * up to `limit` entries after the newest `offset`, newest first, each
+     * with its id; every module text, oldest first; and how many entries
+     * there are. In one critical section with the generation.
+     */
+    void copyHistory( size_t offset, size_t limit,
+                      std::vector<std::pair<uint32_t, ChangeEntry> >& out_lsNewest,
+                      std::vector<ChangeEntry>& out_lsModuleTexts,
+                      size_t& out_total, uint64_t& out_generation );
 
     /**
      * Log an append or a runtime retract. LOCKING: the caller holds
