@@ -165,11 +165,20 @@ Goal: defined semantics, defined ownership, real error reporting.
       negation on undefined predicates, arrays desugared to maps).)*
 - [ ] Return solutions as structured terms (term tree / JSON), not
       `toString()` output; REST layer consumes the structured form.
-- [ ] Unit tests for the binding machinery (`findVarBinding` /
+- [x] Unit tests for the binding machinery (`findVarBinding` /
       `findVarInstance` / `genericUnifyVarWithKnown`) including
       var–var chains and cross-context bindings.
+      *(2026-12-29: `test/engine/binding-test.cpp`. Writing them found a
+      wrong answer: two groups of equal variables made equal before either
+      had a value were joined at one variable only, so
+      `$a = $b; $c = $d; $a = $c; $b = 1; $d = 2;` succeeded. Fixed;
+      SPEC.md section 10.)*
 - [ ] Decide on and document the occurs-check policy (Prolog default: off;
       optionally `unify_with_occurs_check`-style builtin).
+      *(2026-12-29: today there is no check, and no protection either:
+      `$x = f( $x );` succeeds, and whatever then walks the term recurses
+      until the stack is gone. `print( $x )` ends `unify-run` that way, and
+      typing the goal ends lens, since a session reads every solution.)*
 
 ## Phase 2 — Language completeness (PoC feature bar)
 
@@ -311,6 +320,10 @@ the reference workload).
       limitations with workarounds). Complements the normative SPEC.md.)*
 - [ ] Better runtime diagnostics: warnings for unbound-variable printing,
       unknown predicates (typo detection via name/arity index).
+      *(2026-12-29: unknown predicates done -- `SolveJob::warnIfUnknown()`,
+      a warning to an installed diagnostic sink, once per query and
+      predicate, with the nearest name there is. `unify-run` installs none
+      and prints what it did. Printing an unbound variable is still open.)*
       *(2026-09-06: the name/arity index this needs now exists — engine item
       E2's definition catalogue, `World::copyCatalogue()`. The diagnostics
       themselves are still to write.)*
@@ -547,7 +560,8 @@ not be filed under Phase 4 tooling.
       between cycles 10 and 100. Measured over 1,000 cycles, the heap
       moves by 2.7 KB between cycles 200 and 1,000, which is allocator
       noise. ROADMAP 5.1, an actual Engine shutdown, is still open, and
-      `~RuntimeContext` still leaks its Engine, once per context.
+      `~RuntimeContext` still leaked its Engine, once per context, until
+      2026-12-29 (5.1).
 - [x] **E13 — Image replay, imports from the image.** *(2026-11-30.)*
       `readImage()` reads a `#!ufy-image 1` whole or refuses it, saying
       where. A version 2 is refused on line 1. `replayImage()`
@@ -682,8 +696,9 @@ workers running N independent queries:
       "Job %lld ..." trace line in the engine has always been wrong.
       Measured with TSan over the whole corpus: 164 race reports before,
       13 after.)*
-- [ ] Lock (or make atomic) the `Job` state machine (`state()`,
+- [x] Lock (or make atomic) the `Job` state machine (`state()`,
       `setDebugTargetState()` — the `TXWTODO: Mutex` items).
+      *(2026-12-29: atomic.)*
 - [x] Implement the commented-out locking in `ExecutionState::appendClause` /
       `fork`, or make the clause database append-only + snapshot-read.
       *(2026-09-06, as engine item E16 — the second of the two options, and
@@ -696,17 +711,26 @@ workers running N independent queries:
       than a benign word-sized race. Deliberately a SEPARATE lock from
       `clauseDbMutex()`, which `appendClause` already holds when it calls
       in; lock order is clause-db first, debug-info second.)*
-- [ ] Implement `removeUserEventListener`; make listener dispatch safe against
-      concurrent add/remove.
-- [ ] Engine shutdown and job cancellation: `executionLoop` must be able to
+- [x] Implement `removeUserEventListener`; make listener dispatch safe against
+      concurrent add/remove. *(2026-12-29: once it returns the listener is
+      not called again.)*
+- [x] Engine shutdown and job cancellation: `executionLoop` must be able to
       exit; jobs must be stoppable. *(2026-12-05: a `SolveJob` is
-      stoppable -- E8, above. The loop's exit is still open.)*
+      stoppable -- E8, above. 2026-12-29: `Engine::shutdown()` stops the
+      running job and joins the workers, and `~RuntimeContext` uses it and
+      deletes the engine, which was leaked with its thread until then.)*
 - [ ] Fix `vault::BoostAsioIoService` (the vendored `include/vault/vault.hpp`,
       shared with the vault repository): its constructor lets a joinable
       `boost::thread` local go out of scope — the same `std::terminate()`
       bug fixed in `Engine::addWorkerThread()`. Only reached from
       `XDebugTCPClient::connect()` within unify, but every module using the
       singleton is affected under modern Boost.
+      *(2026-12-29: measured. It terminates only with
+      `BOOST_THREAD_VERSION` 3 or later; by default the thread is let go
+      instead and goes on using the service while that is destroyed. A
+      member thread, stopped and joined in the destructor, cures both. To be
+      fixed in the vault repository and vendored again, not patched here:
+      `plans/todo/vault-io-service-thread.patch`.)*
 - [ ] Run the full test suite under TSan with 2+ workers.
       *(2026-09-06: done for ONE worker, which is what the engine creates
       today — `ctest` and the whole `.ufy` corpus are TSan-clean as of E16,

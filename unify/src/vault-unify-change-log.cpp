@@ -21,7 +21,7 @@ void ChangeLog::anchor( ChangeEntry& e )
 uint32_t ChangeLog::openText( bool moduleText, const std::string& uri,
                               const boost::shared_ptr<const std::string>& text,
                               ChangeEntry::Policy policy, uint64_t generation,
-                              const std::string& canonicalKey )
+                              const std::string& canonicalKey, bool wholeFile )
 {
     ChangeEntry e;
     e.kind = ChangeEntry::TEXT;
@@ -31,6 +31,7 @@ uint32_t ChangeLog::openText( bool moduleText, const std::string& uri,
     e.text = text;
     e.policy = policy;
     e.open = true;
+    e.wholeFile = wholeFile;
     anchor( e );
     m_entries.push_back( e );
     const uint32_t id = (uint32_t) m_entries.size();

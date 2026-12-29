@@ -444,6 +444,13 @@ int main()
                      std::string( "probe-input.txt" ) );
         UT_CHECK_MSG( issued.empty(), "the module's I/O reached the session" );
 
+        /* A directory opens like a file and reads as nothing: said, not read. */
+        static_cast<ProbeState&>( *model.moduleState( "probe" ) ).readPath = dir.u8string();
+        dispatchRequests( model, model.commands().find( "probe.read" )->run( model ),
+                          []( const CommandRequest& ) {} );
+        UT_CHECK_MSG( probeState( model ).why.find( "it is not a file" ) != std::string::npos,
+                      probeState( model ).why );
+
         std::error_code ignored;
         fs::remove_all( dir, ignored );
     } );

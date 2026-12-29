@@ -233,7 +233,10 @@ takes Alt-F3's bytes (`ESC [ 1 ; 3 R`) for a cursor position report, so
 `lens/cmake/patch-ftxui.cmake` patches the pinned source. And help written
 with keys in it is wrong the moment a key moves, so `Keymap::respell` shows
 it in the keys in effect; a test fails if a page still names a key the
-profile took away. Next in the profile: blocks, find and replace, line edits.
+profile took away. Its second piece, the editor's keys -- blocks, find and
+replace, line and word edits -- followed the same day (README, "The Borland
+keys"). The cursor diamond is left out (decided 2026-12-29): keyboards have arrow
+keys. Not done: asking at each place in a replace. Reading a file into the text (`C-k r`) came on 2026-12-29.
 
 ### Loose ends, none of them blocking
 
@@ -250,18 +253,19 @@ profile took away. Next in the profile: blocks, find and replace, line edits.
   is not yet accounted for. LeakSanitizer finds nothing. See
   `unify/ROADMAP.md`, E15's note.
 
-- **Quitting lens with unsaved changes keeps the journal** (2026-12-01).
-  C-x C-c does not ask, so the next start offers to recover what the
-  session left. That is safe, but it will surprise someone who meant to
-  throw the changes away. A "quit without saving?" question belongs with
-  it. Also: a startup goal set with `image.startup` and never saved is
-  not in the journal, which holds the last image's.
+- **Done 2026-12-29: leaving with unsaved changes asks.** `y` leaves, and
+  the journal keeps the changes for the next start; `d` leaves and deletes
+  it; `n` stays. A second C-x C-c is `y`. A remote world is not asked about,
+  since it stays with its daemon. A startup goal set with `image.startup`
+  and never saved is a change like any other, and in the journal: the core
+  is told of it by a new request, `startup`.
 
-- **The Image panel is UI.md section 3's, less two things** (2026-12-01,
-  recorded in UI.md). It does not mark modules whose files changed on disk
-  since the image was made (drift), and it does not list the change log;
-  both need a request the session API does not have yet. `insert` is `i`
-  in the panel, the menu and `M-x`, not `F3`, which stays Redefine.
+- **Done 2026-12-29: the Image panel is UI.md section 3's.** It marks the
+  files the disk has another text of and lists the changes, newest first,
+  through a new request, `history` (SESSION-API.md section 4). The wire
+  format is version 2 for it, so lens and its daemon must be of one build.
+  `insert` is `i` in the panel, the menu and `M-x`, not `F3`, which stays
+  Redefine.
 
 - **The Source panel shows one line.** G5.3 sends it to a diagnostic's
   file, line and column, and all a `Diagnostic` carries is that one line;
@@ -271,15 +275,30 @@ profile took away. Next in the profile: blocks, find and replace, line edits.
   always answered before the next key arrives. The real-engine case pins
   the path end to end instead, and says why in a comment.
 
-- **A goal that does not parse is reported against the engine's wrapper**,
-  `<session>:1:1: parse error` over `query {`, not against what the user
-  typed. It has been that way since G2.2; recording G2.9's golden made it
-  visible. `LocalSession` wraps the goal before parsing (`wrapGoal`), so
-  the column is the wrapper's too.
-- **The builtin help is written for implementers.** F1 on `print` shows
-  SPEC.md section 9 as it stands: class names, source paths. Accurate, and
-  extracted so it stays accurate, but a user-facing paragraph per builtin
-  belongs in LANGUAGE.md and the extractor would pick it up.
+- **Done 2026-12-29: a goal that does not parse is reported as typed**, not
+  against the `query {` that `LocalSession` wraps it in
+  (`unwrapGoalPosition`). The position is still where the parser gave up on
+  the whole goal, its beginning -- not where the mistake is; that needs the
+  grammar to report how far it got.
+
+- **Fixed 2026-12-29: a wrong answer from the solver.** Two groups of equal
+  variables made equal before either had a value were joined at one variable
+  only (SPEC.md section 10). Found by the binding-machinery unit tests the
+  roadmap asked for. With it, from the same list: the engine shuts down
+  instead of leaking itself and its thread, listeners can be removed, `Job`'s
+  state is atomic, and a goal nothing defines is a warning in Diagnostics,
+  with the name it may be a slip for. **Left**: the thread fix in
+  `include/vault/vault.hpp`, which is the vault repository's file too.
+
+- **Fixed 2026-12-29: a restarted daemon could be sent an old request.** The
+  proxy recorded a request as unacknowledged after its Ack had been read.
+  Found by chasing a test that failed one run in thirty under load.
+
+- **Done 2026-12-29: the builtin help is written for users.** LANGUAGE.md's
+  "Builtins, one by one" has a paragraph and an example for each; the
+  extractor puts it first on the page and SPEC.md's text after it, and stops
+  the build if either document has a builtin the other lacks. The examples
+  are run by `unify-language-examples`.
 - **Fixed 2026-11-28: the `-Wdangling-reference` warning was a real bug.**
   `UT_CHECK_EQ` bound `actual` to a `const auto&`, which kept alive only the
   final reference, not the temporary it pointed into. Two menu-bar tests
@@ -294,10 +313,9 @@ profile took away. Next in the profile: blocks, find and replace, line edits.
   as `d([( 1 )])`), and `f([])` did not parse although `findall` produces
   `[]`. `lens/test/spec/interaction.ufy` was written around both; its
   vocabulary keeps the shape it grew, and its comment says so.
-- `SolveJob::getSolutionList()` (the string form) has one caller left,
-  `unify-repl.cpp:384`, and now diverges from the structured form on
-  unbound variables. Documented and pinned by a test, but it is a decision
-  someone should take rather than inherit.
+- **Decided 2026-12-29:** `SolveJob::getSolutionList()`, the string form, is
+  gone; solutions are terms, and `unify-run`'s prompt prints them as it did.
+- **Decided 2026-12-29:** no engine speed work before the redesign.
 - The `origin` remote URL embeds a personal access token in plaintext in
   `.git/config`. Rotate it and use SSH or a credential helper.
 
@@ -336,7 +354,7 @@ the last three was added *after* a bug got past the ones before it.
 | `lens-browser` (19) | Gate G3 on the model: the catalogue's grouping by provenance, its stubs and pages, `source` for exactly the selected key, refresh on `WorldChanged` with coalescing and no polling, and the filter's 50 ms frame budget over 5,000 keys (optimised builds only). |
 | `lens-inspect` (17) | Gate G5 on the model: the Solutions table and its one demand, the Inspector's tree, cut marks and `inspect` grafting, Diagnostics to Source, and their help. Hand-built session events, because the interesting truncations are easiest to state as the tree they are. |
 | `lens-session` (16) | A Model and a SessionBridge over a **real** LocalSession, driven the way `--script` drives them and asserted on the model. For claims about the pair that no engine-free test can make: 10,000 solutions, cancel, that every builtin `describe()` reports has a help topic, an 11-deep term opened to the bottom through `inspect`, that the core holds at most one retained query, that each definition refreshes the catalogue while walking it asks for nothing, and edit-and-F3 replacing a definition (or, broken, changing nothing). |
-| `lens-image` (36) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
+| `lens-image` (42) | Gate G4 from lens's side, on a real LocalSession: save, load and insert as a user reaches them (F2, the Image menu, M-x, the Image panel's keys), the startup goal's output in the transcript (G4.10), the confirmation before a load over unsaved changes and that declining it changes nothing (G4.12), 100 confirmed loads leaving one retained query, what the dialog counts as lost (each kind of change, and nothing else) and from where, the start-up journal flow (recover, set aside, `image.recover`), saving compacted (G4.14), and every link in the image help pages. |
 | `lens-debug` (22) | Gate G6 from lens's side: the Trace panel "unavailable" and a refused debug command (G6.3), a halt's goal stack (G6.1), F7/F8/F4 with Source marking the goal (G6.2), F9 reading a runaway trace a batch at a time and keeping a bounded number (G6.4), and the help topic. And E11 as lens shows it: an endless generator answering a batch and `waiting`, C-c and the next line letting it go, a traced query stopped for its answers rather than its steps. Hand-built events for what is easiest to state as events, a real LocalSession for the rest. |
 | `lens-pty-interaction` (6) | The real binary on a real pseudo-terminal. The only thing that exercises `src/term/`. Written after two bugs lived there unseen. POSIX only. Two cases drive `unify-run -i` too, for the shared history file; they skip without readline. One SIGKILLs lens mid-session and restarts it, for G4.13. |
 | `lens-history`, `lens-transcript-write` | The shipped binary and a file on disk: a file is not on the screen, so it cannot be a golden screen. |

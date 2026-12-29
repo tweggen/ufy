@@ -53,12 +53,16 @@ expect_refusal spec-bad-signature.md language-good.md "spec-bad-signature.md:9: 
 expect_refusal spec-empty.md         language-good.md "yielded no builtins"
 expect_refusal spec-duplicate.md     language-good.md "documented twice"
 expect_refusal spec-good.md          language-bad-row.md "language-bad-row.md:5: a reserved-words row with 2 cells"
+expect_refusal spec-good.md          language-missing-builtin.md "'emit' is described here and not in"
+expect_refusal spec-good.md          language-extra-builtin.md "language-extra-builtin.md:13: 'emit' is described here and not in"
+expect_refusal spec-two.md           language-good.md "spec-two.md:5: 'emit' has no paragraph for its users"
 
 # And the control: good input still works, and a bold word that merely
 # starts a wrapped line is not mistaken for a heading.
 if "$TOOL" "$DIR/spec-good.md" "$DIR/language-good.md" "$WORKDIR/good.inc" \
         2> "$WORKDIR/stderr" \
    && grep -q '"builtin.print"' "$WORKDIR/good.inc" \
+   && grep -q 'Writes a line' "$WORKDIR/good.inc" \
    && grep -q '"keyword.cut"' "$WORKDIR/good.inc"; then
     echo "ok   good input extracts"
 else

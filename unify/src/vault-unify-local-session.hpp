@@ -120,6 +120,8 @@ public:
     virtual RequestId load  ( std::string path );
     virtual RequestId insert( std::string path, OverwritePolicy policy );
     virtual RequestId journal( std::string path, FoundJournal found );
+    virtual RequestId startup( std::string goal );
+    virtual RequestId history( HistoryFilter filter );
 
     virtual RequestId debug( DebugCommand command );
 
@@ -273,6 +275,9 @@ private:
         Gen         cleanGeneration = 0;
         /** The journal on disk holds the world as of this generation. */
         Gen         syncedGeneration = 0;
+        /** The same two for the startup goal, which no generation counts. */
+        std::string cleanStartup;
+        std::string syncedStartup;
         /** What was written, so a change can be appended rather than the
          *  whole rewritten; empty when not known. */
         std::string written;
@@ -284,6 +289,8 @@ private:
         std::string failure;          //!< the last write that failed, said once
     };
 
+    void doStartup( RequestId req, std::string goal );
+    void doHistory( RequestId req, HistoryFilter filter );
     void doJournal( RequestId req, std::string path, FoundJournal found );
     void doRecover( RequestId req, std::string path );
 
@@ -301,7 +308,7 @@ private:
     std::string claimJournal( const std::string& next );
 
     JournalState m_journal;
-    std::string  m_startupGoal;   //!< the image's, for the journal's header
+    std::string  m_startupGoal;   //!< the image's, or `startup`'s since
 
     /** Queue a job that finishes once every job queued before it has. */
     void submitBarrier(
@@ -398,6 +405,11 @@ private:
      * onEngineDiagnostic().
      */
     RequestId m_currentRequest;
+
+    /** The goal being parsed, as `solve` was given it, or null. Session
+     *  thread only: it turns a parse error's position from the wrapped
+     *  segment's into the goal's (onEngineDiagnostic()). */
+    const std::string* m_pParsingGoal = nullptr;
 
     std::deque<std::function<void()>> m_requests;
     std::deque<Event>                 m_events;

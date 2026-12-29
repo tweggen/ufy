@@ -25,8 +25,8 @@
 │                                                                        ││                                            │
 │modules   (none: nothing was read from a file)                          ││                                            │
 │                                                                        ││                                            │
-│                                                                        ││                                            │
-│                                                                        ││                                            │
+│changes   1, newest first                                               ││                                            │
+│  1  typed colour( red );                                               ││                                            │
 │                                                                        ││                                            │
 │                                                                        ││                                            │
 │s Save  c Compact  l Load  i Insert  g Startup goal  ◂▸ Policy  F1 Help ││-- 1 solution                               │

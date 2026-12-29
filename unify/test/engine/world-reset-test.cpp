@@ -4,8 +4,8 @@
  * Engine item E9 -- world reset (plans/todo/lens/IMAGE-FORMAT.md section 7,
  * gate G4.12's second half). `load` replaces the world, and a RuntimeContext
  * used to bind one World for its whole life: the only way to get a fresh
- * one was a fresh RuntimeContext, which leaks its Engine and the Engine's
- * worker thread (there is no shutdown path, ROADMAP 5.1). In a session where
+ * one was a fresh RuntimeContext, which leaked its Engine and the Engine's
+ * worker thread (until 2026-12-29, ROADMAP 5.1). In a session where
  * load is an ordinary gesture that is a thread per load.
  *
  * So the claims, each a case:
@@ -28,6 +28,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/weak_ptr.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -42,6 +43,7 @@
 #endif
 
 #include "../session/test-harness.hpp"
+#include "solution-rows.hpp"
 
 namespace {
 
@@ -59,13 +61,9 @@ struct Jobs {
     {
         std::vector<std::string> mine;
         if( vault::unify::SolveJob* p = dynamic_cast<vault::unify::SolveJob*>( spJob.get() ) ) {
-            vault::unify::SolveJob::SolutionListPtr spList = p->getSolutionList();
-            if( spList ) {
-                for( const vault::unify::SolveJob::SolutionMapPtr& spMap : *spList ) {
-                    if( !spMap ) { continue; }
-                    for( const auto& kv : *spMap ) {
-                        mine.push_back( kv.first + "=" + kv.second );
-                    }
+            for( const SolutionRow& row : solutionRows( p->getGroundedSolutions() ) ) {
+                for( const auto& kv : row ) {
+                    mine.push_back( kv.first + "=" + kv.second );
                 }
             }
         }
@@ -259,7 +257,13 @@ int main()
 
     registry.add( "G4.12 100 resets: the same engine and worker, and nothing accumulates", []() {
         Fixture f;
-        const int threadsBefore = threadCount();
+        /* The case before joined its worker, but the system may list a thread
+         * a moment longer than it takes to join it. */
+        int threadsBefore = threadCount();
+        for( int i = 0; i < 10; ++i ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+            threadsBefore = std::min( threadsBefore, threadCount() );
+        }
         vault::unify::Engine* const pEngine = f.rt.getEngine();
         long long heapAtTen = -1;
         for( int cycle = 1; cycle <= 100; ++cycle ) {

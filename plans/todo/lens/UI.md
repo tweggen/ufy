@@ -188,6 +188,15 @@ Redefine. One key bound to two commands by focus would make the hint line,
 which is generated from the one keymap, wrong in one of the two places, so
 `F3` stays Redefine. `F2` is Save, as §2 says.)*
 
+*(2026-12-29: both missing parts are built, on a new session request,
+`history` (SESSION-API.md §4). A file the disk has another text of now is
+marked `differs on disk`, one that is gone `not on disk`, and these come
+first. Below the files are the changes, newest first: the change log, not
+the undo stack of §8, because "what was done to this world" includes what
+queries asserted and what an image brought. Up and Down go through them.
+The core compares when the panel appears and when the world changes; `r`
+(`M-x image.check`) after a file does.)*
+
 *(2026-12-03, gate G6: the Trace panel is built. It shows one query, the
 one the Solutions panel shows: the goal stack where it halted, the
 breakpoints, and the trace F9 reads 50 steps at a time. F9 traces the line,
@@ -364,10 +373,15 @@ assertable value in a test.
 > Texts that name a key are still written in the stock keys, and shown through
 > `Keymap::respell`, which replaces each key whose command has moved: help
 > pages, messages, command descriptions and the panels' own lines follow a
-> profile, and any rebinding in `lens.toml`, without a second copy. The
-> WordStar editing keys (blocks, find and replace, line edits) are the next
-> step of the profile and are not started; they will want `C-x`, which the
-> split keys, `C-x 1` and world undo still use under it.
+> profile, and any rebinding in `lens.toml`, without a second copy.
+>
+> **Later the same day: the editing keys.** Blocks, find and replace, and line
+> and word edits are commands (`edit.*`, the Edit menu), and the profile gives
+> them WordStar's keys. A block is Turbo Pascal's, two marks that stay on their
+> text, not a selection that typing replaces. Replace does every place at once,
+> in the block or the whole text, as one undo step, rather than asking at each.
+> The cursor diamond is left out: it wants `C-x`, which the split keys, `C-x 1`
+> and world undo still use under the profile.
 
 ## 7. Extensibility — other IDE modules (requirement (f))
 
@@ -469,7 +483,8 @@ from the same `@changes` entries the journal already records
 
 *(2026-11-28: built for F3 -- gate G3.8. The inverses are Session requests
 rather than journal entries, since the journal (G4) does not exist yet;
-the change list in the Image panel waits for G4 too. See ACCEPTANCE.md's
+the change list in the Image panel waits for G4 too -- built 2026-12-29,
+see §3. See ACCEPTANCE.md's
 G3.8 note for exactly what is marked and why.)*
 
 ## 9. Smaller things a real environment needs

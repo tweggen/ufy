@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "../session/test-harness.hpp"
+#include "solution-rows.hpp"
 #include "../../tools/unify-tool-support.hpp"
 
 namespace {
@@ -181,16 +182,10 @@ struct Fixture {
         std::lock_guard<std::mutex> lock( mutex );
         ++finished;
         if( !pJob ) { return; }
-        SolveJob::SolutionListPtr spList = pJob->getSolutionList();
-        if( !spList ) { return; }
-        for( SolveJob::SolutionList::const_iterator it = spList->begin();
-             it != spList->end(); ++it ) {
+        for( const SolutionRow& solution : solutionRows( pJob->getGroundedSolutions() ) ) {
             std::string row;
-            if( *it ) {
-                for( SolveJob::SolutionMap::const_iterator v = ( *it )->begin();
-                     v != ( *it )->end(); ++v ) {
-                    row += v->first + "=" + v->second + " ";
-                }
+            for( const auto& kv : solution ) {
+                row += kv.first + "=" + kv.second + " ";
             }
             rows.push_back( row );
         }

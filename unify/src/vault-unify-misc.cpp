@@ -14,28 +14,31 @@
 
 #include <vault-unification.hpp>
 
+#include <atomic>
+
 namespace vault {
 namespace unify {
 
 namespace {
 
 /// See isDebugTraceEnabled()/setDebugTraceEnabled() (include/vault-unify.hpp).
-/// Written once, before any worker thread is started, by whoever wants the
-/// engine quiet; read from every thread afterwards.
-bool s_isDebugTraceEnabled = true;
+/// Written by whoever wants the engine quiet, usually before any worker
+/// starts -- but a second session does so while the first one's worker reads
+/// it. Relaxed: it orders nothing.
+std::atomic<bool> s_isDebugTraceEnabled( true );
 
 } // anonymous namespace
 
 
 bool isDebugTraceEnabled()
 {
-    return s_isDebugTraceEnabled;
+    return s_isDebugTraceEnabled.load( std::memory_order_relaxed );
 }
 
 
 void setDebugTraceEnabled( bool enabled )
 {
-    s_isDebugTraceEnabled = enabled;
+    s_isDebugTraceEnabled.store( enabled, std::memory_order_relaxed );
 }
 
 

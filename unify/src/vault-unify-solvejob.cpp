@@ -78,6 +78,7 @@ SolveContext::SolveContext(
     , m_pMyGoalPart( pNewGoalPart )
     , m_csCurrent( csCurrent )
     , m_sliceCount( 0 )
+    , m_hasUnified( false )
     , m_traceCalled( false )
     , m_traceExited( false )
     , m_traceBacktracked( false )
@@ -94,10 +95,7 @@ namespace {
 /**
  * Visitor collecting all var terms in a goal.
  *
- * File scope rather than local to getSolutionList(), because
- * getGroundedSolutions() has to collect exactly the same variables under
- * exactly the same names -- see SolveJob::collectGoalVarNames(), the single
- * caller of this that both of them go through.
+ * See SolveJob::collectGoalVarNames(), its one caller.
  */
 class CollectVarTermsVisitor {
 public:
@@ -122,81 +120,6 @@ void SolveJob::collectGoalVarNames(
 {
     CollectVarTermsVisitor varTermCollector( out_mapVarTerms );
     m_pGoal->applyVisitor( varTermCollector );
-}
-
-
-SolveJob::SolutionListPtr SolveJob::getSolutionList() const
-{
-    VAULT_UNIFY_DI( SOLUTION, "Called.\n" );
-
-    /*
-     * First, collect the var terms.
-     */
-    std::map<VarTermId,std::string> mapVarTerms;
-    collectGoalVarNames( mapVarTerms );
-
-    SolutionList* l = new SolutionList;
-    SolutionListPtr spList( l );
-
-    /* 
-        case DebugListener::CRASHED:
-     * Now, iterate through the possible solutions.
-     * For each of the solutions, find a set of assignments for the
-     * list of variables collected above.
-     */
-    std::vector<UnifyContext*>::const_iterator itSol, itSolEnd = m_listUnifySolutions.cend();
-    for( itSol=m_listUnifySolutions.begin(); itSol != itSolEnd; ++itSol ) {
-        /*
-         * In this data structure, we will collect the results.
-         */
-        SolutionMap* m = new SolutionMap;
-        SolutionMapPtr spMap( m );
-
-        UnifyContext* uc = *itSol;
-        /*
-         * Iterate and resolve all variables that have been found in the goal.
-         */
-        std::map<VarTermId,std::string>::const_iterator itVar, itVarEnd = mapVarTerms.end();
-        for( itVar=mapVarTerms.begin(); itVar != itVarEnd; ++itVar ) {
-            AssignmentId aid( 0, itVar->first );
-            InstanceId iid = 0;
-            /*
-             * findVarBinding() answers 1 or 0 and nothing else, so testing
-             * its result decides nothing: an unbound variable simply has
-             * no instance, and the spInstance test below is the only real
-             * guard. Take the instance id and let that test do the work.
-             */
-            (void) uc->findVarBinding( aid, iid );
-            boost::shared_ptr<SingleVarInstance> spInstance;
-            // We have to find the instance recursively starting at the uc leaf.
-            (void) uc->findVarInstance( iid, spInstance );
-            if( spInstance && spInstance->getTerm() ) {
-                const AbstractTerm* pTerm = spInstance->getTerm();
-                /*
-                 * Render in the solution's context, not bare. A variable
-                 * sitting INSIDE the bound term is bound as well, and
-                 * toString() has no context to look it up in -- it would
-                 * ship "wrapper( VT17 )" where the caller asked what $x is.
-                 * `uc` is the solved stack top; the instance knows the
-                 * scope its own term was built in.
-                 */
-                std::string value = pTerm->toContextString(
-                    uc, spInstance->getUnifyContext() );
-                VAULT_UNIFY_DI( SOLUTION, "Var %s is \"%s\".\n", itVar->second.c_str(), value.c_str() );
-                (*m)[itVar->second] = value.c_str();
-            } else {
-                VAULT_UNIFY_DI( SOLUTION, "%lld::VT%lld" /* ",%lld" */ "= %lld does not seem to be instantiated yet.\n"
-                    , (long long) aid.getUnifyContextId()
-                    , (long long) aid.getVarTermId()
-                    , (long long) iid
-                    );
-            }
-        }
-        // TXWTODO: Do not break, but extend the data structure we return.
-        l->push_back( spMap );
-    }
-
-    return spList;
 }
 
 
@@ -292,10 +215,6 @@ SolveJob::GroundedSolutions SolveJob::getGroundedSolutions( size_t first ) const
 {
     VAULT_UNIFY_DI( SOLUTION, "Called.\n" );
 
-    /*
-     * The same variables, under the same names, as getSolutionList() --
-     * that is the whole reason collectGoalVarNames() exists.
-     */
     std::map<VarTermId,std::string> mapVarTerms;
     collectGoalVarNames( mapVarTerms );
 
@@ -312,9 +231,7 @@ SolveJob::GroundedSolutions SolveJob::getGroundedSolutions( size_t first ) const
         std::map<VarTermId,std::string>::const_iterator itVar, itVarEnd = mapVarTerms.end();
         for( itVar = mapVarTerms.begin(); itVar != itVarEnd; ++itVar ) {
             /*
-             * Resolution is deliberately byte-for-byte the same as
-             * getSolutionList()'s: AssignmentId's UnifyContextId is 0
-             * because these are the TOP-LEVEL query's own variables, which
+             * AssignmentId's UnifyContextId is 0 because these are the TOP-LEVEL query's own variables, which
              * live in the job's root (parentless) UnifyContext -- the same
              * fresh-top-level-query assumption findall's nested solve
              * relies on, analysed at the __builtin_findall block in
@@ -335,9 +252,7 @@ SolveJob::GroundedSolutions SolveJob::getGroundedSolutions( size_t first ) const
                  * The pivot of E7. The instance term points into THIS job's
                  * arena and would dangle the moment ~SolveJob() runs;
                  * resolveTermGrounded() returns an independent clone with
-                 * every nested variable already followed -- the term-shaped
-                 * sibling of the toContextString() call getSolutionList()
-                 * makes on the very same term.
+                 * every nested variable already followed.
                  */
                 AbstractTerm* pGrounded = resolveTermGrounded(
                     spInstance->getTerm(), uc, spInstance->getUnifyContext() );
@@ -363,9 +278,7 @@ SolveJob::GroundedSolutions SolveJob::getGroundedSolutions( size_t first ) const
                  * Engine item E7.4: the variable is UNBOUND in this
                  * solution, and it still gets a row.
                  *
-                 * getSolutionList() drops it on the floor here (see the
-                 * divergence note on that method in the header). Dropping
-                 * it is what SESSION-API.md section 3 rules out: "Var
+                 * Dropping it is what SESSION-API.md section 3 rules out: "Var
                  * carries the variable's display name for unbound
                  * bindings -- a Prolog front end that loses this is
                  * unusable for the debugging cases that matter most". A
@@ -669,7 +582,7 @@ int SolveJob::getDebugProperties( std::list<DebugProperty>& out_lsProperties, ui
                     for( it=pUC->m_mapVarMappings.begin(); it!=itEnd; ++it ) {
                         boost::shared_ptr<SingleVarInstance> spInstance;
                         AssignmentId aid = it->first;
-                        InstanceId iid = it->second;
+                        InstanceId iid = pUC->standingInstance( it->second );
                         pUC->findVarInstance( iid, spInstance );
                         DebugLocation debugLocation;
 
@@ -1223,6 +1136,9 @@ int SolveJob::performSlice()
              * When there is no next child clause to test, we finished
              * one depth-first branch. So pop out again.
              */
+            if( !sc->m_hasUnified ) {
+                warnIfUnknown( sc );
+            }
             discardTop( sc );
             continue;
         }
@@ -1369,11 +1285,9 @@ int SolveJob::performSlice()
          * v1 scope limitation: only bindings the subgoal itself creates,
          * during its own nested solve, are visible when resolving the
          * template). This is exactly the fresh-top-level-query shape
-         * SolveJob::getSolutionList() already assumes when it resolves
-         * every query variable via AssignmentId(0, ...) -- see
-         * resolveTermGrounded() (vault-unify-terms.cpp), which mirrors that
-         * resolution for the (grounded, cloned) template instead of a
-         * string.
+         * SolveJob::getGroundedSolutions() already assumes when it
+         * resolves every query variable via AssignmentId(0, ...); both
+         * use resolveTermGrounded() (vault-unify-terms.cpp).
          *
          * Each solution's template instance is grounded (every bound
          * VarTerm resolved to a fresh CLONE, since the nested job's entire
@@ -1410,6 +1324,7 @@ int SolveJob::performSlice()
                 nestedJob.setGoal( &nestedGoal );
                 // E8: stopping this job stops the search inside it.
                 nestedJob.m_spStop = m_spStop;
+                nestedJob.m_spLookedUp = m_spLookedUp;
                 nestedJob.startJob( m_pEngine );
                 // REGULAR is the default debug target state (Job::Job(),
                 // vault-unify-job.cpp) for a job never handed to a
@@ -1889,6 +1804,7 @@ int SolveJob::performSlice()
             /*
              * We only have a new goal part, if the clause had a right hand side.
              */
+            sc->m_hasUnified = true;
             SolveContext* scChild = NULL;
             
             bool haveNewGoal;
@@ -2083,11 +1999,9 @@ SolveJob::~SolveJob()
      *    test/conformance/if-statement.ufy.
      *
      *    Nothing outside this job still needs these term trees once we get
-     *    here, and since engine item E7.2 that is a property of the two
-     *    accessors rather than of strings: both are called from
-     *    onFinished(), before a job is ever destroyed, and neither lets an
-     *    arena pointer escape. getSolutionList() flattens every solution to
-     *    plain text; getGroundedSolutions() hands out resolveTermGrounded()
+     *    here, and that is a property of the one accessor: it is
+     *    called before a job is destroyed, and lets no arena pointer
+     *    escape. getGroundedSolutions() hands out resolveTermGrounded()
      *    CLONES, freshly allocated and owned by the returned
      *    GroundedSolutions, which is exactly why a caller may read those
      *    terms after this destructor has run. A future accessor that
@@ -2158,6 +2072,47 @@ SolveJob::SolveJob()
  * silently treating it as "did not unify"). Increments the error count and
  * remembers the message so it can be retrieved via getLastError().
  */
+void SolveJob::warnIfUnknown( const SolveContext* sc )
+{
+    const ConsTerm* pGoal =
+        dynamic_cast<const ConsTerm*>( sc->m_csCurrent.getAbstractTerm() );
+    if( !pGoal ) {
+        return;
+    }
+    const std::string name = pGoal->getName().value();
+    const int arity = pGoal->getArity();
+    // The parser's own names are no slip of the user's; cut, findall, assert
+    // and retract come through here too, and are in no catalogue.
+    if( name.compare( 0, 2, "__" ) == 0
+        || !m_spLookedUp->insert( std::make_pair( name, arity ) ).second ) {
+        return;
+    }
+    std::string strSimilar;
+    if( m_spWorld->knowsPredicate( name, arity, strSimilar ) ) {
+        return;
+    }
+
+    Diagnostic diagnostic;
+    diagnostic.severity = Diagnostic::WARNING;
+    diagnostic.message = "nothing defines " + name + "/" + std::to_string( arity )
+                       + ", so it fails";
+    if( !strSimilar.empty() ) {
+        diagnostic.message += "; there is " + strSimilar;
+    }
+    diagnostic.column = 0;
+    const DebugLocation debugLocation = getDebugLocation();
+    diagnostic.uriFile = debugLocation.uriFile.empty() ? std::string( "<goal>" )
+                                                       : debugLocation.uriFile;
+    diagnostic.line = debugLocation.line;
+    m_lsDiagnostics.push_back( diagnostic );
+    if( m_pEngine ) {
+        // Silent without a sink, as runtime errors are: unify-run's output
+        // does not move.
+        m_pEngine->writeDiagnostic( diagnostic, Engine::DIAGNOSTIC_SILENT );
+    }
+}
+
+
 void SolveJob::recordError( const std::string& strError )
 {
     ++m_errorCount;

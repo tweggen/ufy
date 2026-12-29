@@ -11,6 +11,7 @@
 
 #include "../model/module.hpp"
 #include "../model/panel-kit.hpp"
+#include "../model/scroll.hpp"
 #include "../model/completion.hpp"
 #include "../model/text-wrap.hpp"
 #include "../model/unicode.hpp"
@@ -50,6 +51,13 @@ void stepInsertPolicy( Model& model, int step )
  */
 std::vector<CommandRequest> foldImagePanel( Model& model, const Key& key )
 {
+    ImageState& im = model.image();
+    const int moved = moveListCursor( key, im.changeSelected,
+                                      (int) im.history.changes.size(), 10 );
+    if( moved >= 0 ) {
+        im.changeSelected = moved;
+        return {};
+    }
     if( key.code == Key::Code::Left )  { stepInsertPolicy( model, -1 ); return {}; }
     if( key.code == Key::Code::Right ) { stepInsertPolicy( model, +1 ); return {}; }
     if( key.code != Key::Code::Char || key.ctrl || key.alt ) {
@@ -62,6 +70,7 @@ std::vector<CommandRequest> foldImagePanel( Model& model, const Key& key )
     case U'i': return runCommand( model, "image.insert" );
     case U'g': return runCommand( model, "image.startup" );
     case U'p': return runCommand( model, "image.policy" );
+    case U'r': return runCommand( model, "image.check" );
     default:   break;
     }
     return std::vector<CommandRequest>();
@@ -112,36 +121,48 @@ void promptSave( Model& m, bool compact )
         } );
 }
 
+/** A line of the panel's upper part: what it is, and what it says. */
+struct ImageLine {
+    std::string name;
+    std::string value;
+    Attr        attr;
+};
+
+const int kNameWidth = 10;
+
+/** Where things are in a tile of this size: drawing and scrolling agree. */
+struct ImageLayout {
+    std::vector<ImageLine> lines;   //!< the upper part, from the first row
+    int listRow = 0;                //!< the first change's row, from the top
+    int listRows = 0;               //!< how many changes fit; 0 for none shown
+};
+
 /**
  * G4: the Image panel. What this world's image is, whether the world has
  * moved since, what a save would write as its startup goal, what an
- * insert would do, and the files the world was built from. Its keys on
- * the last line, so the panel says how to use it.
+ * insert would do, the files the world was built from and whether the disk
+ * still agrees; then what was done to the world, newest first.
  */
-void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
+ImageLayout layoutImage( const Model& model, const Rect& inner )
 {
+    ImageLayout out;
     const ImageState& im = model.image();
-    Attr label;
-    label.colour = Colour::Dim;
     Attr dim;
     dim.colour = Colour::Dim;
 
-    /* The key line is kept whatever else has to go. */
-    const int keyRow = inner.h > 1 ? inner.y + inner.h - 1 : -1;
-    const int lastRow = keyRow >= 0 ? keyRow : inner.y + inner.h;
-    int y = inner.y;
+    const int rows = inner.h > 1 ? inner.h - 1 : inner.h;   /* the key line */
 
     const auto row = [ & ]( const char* name, const std::string& value,
                             const Attr& attr ) {
-        if( y >= lastRow ) { return; }
-        const int at = grid.drawText( inner.x, y, name, inner.w, label );
-        grid.drawText( inner.x + std::max( at, 10 ), y, value,
-                       inner.w - std::max( at, 10 ), attr );
-        ++y;
+        ImageLine line;
+        line.name = name;
+        line.value = value;
+        line.attr = attr;
+        out.lines.push_back( line );
     };
 
     /* A path's end names the file; its start is what a narrow tile drops. */
-    const int valueWidth = std::max( 1, inner.w - 10 );
+    const int valueWidth = std::max( 1, inner.w - kNameWidth );
     if( im.path.empty() ) {
         row( "image", "none yet \xc2\xb7 s saves this world as one", dim );
     } else if( im.pathNew ) {
@@ -167,6 +188,8 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
         std::ostringstream os;
         if( im.recovered ) {
             os << "unsaved \xc2\xb7 recovered from its journal, never saved since";
+        } else if( im.generation <= im.cleanGeneration ) {
+            os << "unsaved \xc2\xb7 the startup goal was changed";
         } else {
             os << "unsaved \xc2\xb7 changed since generation " << im.cleanGeneration
                << ", now " << im.generation;
@@ -220,44 +243,117 @@ void drawImage( CellGrid& grid, const Model& model, const Rect& inner )
     }
 
     /*
-     * The files the world was built from, as the catalogue knows them --
-     * by module, in the order they were read. No digest-drift marker yet:
-     * the boundary does not report a module's digest, and lens reading
-     * the image itself would be wrong for a remote core.
+     * The files the world was built from: as the core compared them with the
+     * disk, those that differ first, so that they are never the ones a short
+     * tile leaves out. Without a history, as the catalogue knows them, by
+     * module, in the order they were read.
      */
-    std::vector<std::pair<us::ModuleId, std::string>> modules;
-    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
-        if( e.origin.kind != us::Origin::Kind::Module || e.origin.file.empty() ) {
-            continue;
-        }
-        bool seen = false;
-        for( const auto& m : modules ) {
-            if( m.second == e.origin.file ) { seen = true; break; }
-        }
-        if( !seen ) { modules.emplace_back( e.key.module, e.origin.file ); }
-    }
-    std::sort( modules.begin(), modules.end() );
-    if( y < lastRow ) { ++y; }
-    if( modules.empty() ) {
-        row( "modules", model.catalogue().loaded ? "(none: nothing was read from a file)"
-                                                 : "(no listing yet)", dim );
+    std::vector<us::ModuleFile> files;
+    if( im.historyKnown ) {
+        files = im.history.files;
+        std::stable_partition( files.begin(), files.end(), []( const us::ModuleFile& f ) {
+            return f.state != us::ModuleFile::State::Same;
+        } );
     } else {
-        const int room = lastRow - y;
-        for( std::size_t i = 0; i < modules.size() && y < lastRow; ++i ) {
-            const bool lastFitting = (int) i == room - 1 && i + 1 < modules.size();
-            if( lastFitting ) {
-                std::ostringstream os;
-                os << "(+" << ( modules.size() - i ) << " more)";
-                row( "", os.str(), dim );
-                break;
+        std::vector<std::pair<us::ModuleId, std::string>> modules;
+        for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+            if( e.origin.kind != us::Origin::Kind::Module || e.origin.file.empty() ) {
+                continue;
             }
-            row( i == 0 ? "modules" : "", elideFront( modules[i].second, valueWidth ),
-                 Attr() );
+            bool seen = false;
+            for( const auto& m : modules ) {
+                if( m.second == e.origin.file ) { seen = true; break; }
+            }
+            if( !seen ) { modules.emplace_back( e.key.module, e.origin.file ); }
+        }
+        std::sort( modules.begin(), modules.end() );
+        for( const auto& m : modules ) {
+            us::ModuleFile file;
+            file.file = m.second;
+            files.push_back( file );
         }
     }
 
-    if( keyRow >= 0 ) {
-        grid.drawText( inner.x, keyRow,
+    row( "", "", Attr() );
+    const int changes = im.historyKnown ? (int) im.history.changes.size() : 0;
+    if( files.empty() ) {
+        row( "modules", im.historyKnown || model.catalogue().loaded
+                            ? "(none: nothing was read from a file)" : "(no listing yet)", dim );
+    } else {
+        /* With changes to show below, the files leave them half the room. */
+        const int room = rows - (int) out.lines.size();
+        const int most = changes > 0 ? std::max( 1, ( room - 2 ) / 2 ) : std::max( 1, room );
+        for( std::size_t i = 0; i < files.size(); ++i ) {
+            const char* const name = i == 0 ? "modules" : "";
+            if( (int) i == most - 1 && i + 1 < files.size() && i > 0 ) {
+                std::ostringstream os;
+                os << "(+" << ( files.size() - i ) << " more)";
+                row( name, os.str(), dim );
+                break;
+            }
+            Attr attr;
+            std::string mark;
+            if( files[i].state == us::ModuleFile::State::Differs ) {
+                attr.colour = Colour::Warning;
+                attr.bold = true;   /* G8.4: not by hue alone */
+                mark = "  differs on disk";
+            } else if( files[i].state == us::ModuleFile::State::Missing ) {
+                attr = dim;
+                mark = "  not on disk";
+            }
+            row( name, elideFront( files[i].file,
+                                   std::max( 1, valueWidth - displayWidth( mark ) ) ) + mark, attr );
+        }
+    }
+
+    if( changes > 0 && rows - (int) out.lines.size() >= 3 ) {
+        row( "", "", Attr() );
+        std::ostringstream os;
+        os << im.history.total << ", newest first";
+        row( "changes", os.str(), Attr() );
+        out.listRow = (int) out.lines.size();
+        out.listRows = rows - out.listRow;
+    }
+    return out;
+}
+
+
+void drawImage( CellGrid& grid, const Model& model, const Rect& inner, bool focused )
+{
+    const ImageState& im = model.image();
+    const ImageLayout at = layoutImage( model, inner );
+    Attr dim;
+    dim.colour = Colour::Dim;
+    const int rows = inner.h > 1 ? inner.h - 1 : inner.h;
+
+    for( int i = 0; i < (int) at.lines.size() && i < rows; ++i ) {
+        const ImageLine& line = at.lines[ (std::size_t) i ];
+        grid.drawText( inner.x, inner.y + i, line.name, inner.w, dim );
+        grid.drawText( inner.x + kNameWidth, inner.y + i, line.value,
+                       inner.w - kNameWidth, line.attr );
+    }
+
+    const int total = (int) im.history.changes.size();
+    const int top = ensureVisible( im.changeSelected, total, at.listRows, im.changeTop );
+    const int idWidth = (int) std::to_string( im.history.total ).size();
+    for( int i = 0; i < at.listRows && top + i < total; ++i ) {
+        const us::Change& change = im.history.changes[ (std::size_t) ( top + i ) ];
+        const int y = inner.y + at.listRow + i;
+        Attr attr;
+        if( top + i == im.changeSelected && focused ) {
+            attr.reverse = true;
+            grid.fill( inner.x, y, inner.w, 1, U' ', attr );
+        }
+        const std::string id = std::to_string( change.id );
+        grid.drawText( inner.x, y,
+                       "  " + std::string( (std::size_t) std::max( 0, idWidth - (int) id.size() ), ' ' )
+                           + id + "  " + changeLine( change, inner.w - idWidth - 4 ),
+                       inner.w, attr );
+    }
+
+    /* Kept whatever else has to go: the panel says how to use it. */
+    if( inner.h > 1 ) {
+        grid.drawText( inner.x, inner.y + inner.h - 1,
                        model.keymap().respell(
                            "s Save  c Compact  l Load  i Insert  g Startup goal  "
                            "\xe2\x97\x82\xe2\x96\xb8 Policy  F1 Help" ),
@@ -284,11 +380,33 @@ public:
         return foldImagePanel( model, key );
     }
 
+    void followCursor( Model& model, Buffer& buffer, const Rect& inner ) const override
+    {
+        ImageState& im = model.image();
+        const int total = (int) im.history.changes.size();
+        im.changeSelected = std::max( 0, std::min( im.changeSelected, total - 1 ) );
+        im.changeTop = ensureVisible( im.changeSelected, total,
+                                      layoutImage( model, inner ).listRows, im.changeTop );
+        (void) buffer;
+    }
+
+    bool observeScroll( const Model& model, const Buffer& buffer,
+                        const Rect& inner, ScrollView& out ) const override
+    {
+        const ImageState& im = model.image();
+        out.cursorLine = im.changeSelected;
+        out.topLine = im.changeTop;
+        out.viewportRows = layoutImage( model, inner ).listRows;
+        out.totalLines = (int) im.history.changes.size();
+        (void) buffer;
+        return out.viewportRows > 0;
+    }
+
     void view( CellGrid& grid, const Model& model, const Buffer& buffer,
                const Rect& inner, bool focused ) const override
     {
-        drawImage( grid, model, inner );
-        (void) buffer; (void) focused;
+        drawImage( grid, model, inner, focused );
+        (void) buffer;
     }
 };
 
@@ -407,7 +525,15 @@ public:
                                        ? std::string( "no startup goal; the next save writes none" )
                                        : "the next save runs " + model.image().startupGoal
                                              + " on load" );
-                                   return std::vector<CommandRequest>();
+                                   std::vector<CommandRequest> requests;
+                                   if( model.capabilities().journal ) {
+                                       /* So a crash before that save keeps it. */
+                                       CommandRequest request;
+                                       request.kind = "startup";
+                                       request.text = model.image().startupGoal;
+                                       requests.push_back( request );
+                                   }
+                                   return requests;
                                } );
                            return std::vector<CommandRequest>();
                        } ) );
@@ -419,6 +545,19 @@ public:
                        .helpTopic( "image.insert" )
                        .onRun( []( Model& m ) {
                            stepInsertPolicy( m, +1 );
+                           return std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "image.check", "Check files against the disk",
+                            "Compare the files the world was built from with "
+                            "what the disk holds now. The Image panel marks "
+                            "those that differ, and those that are gone." )
+                       .helpTopic( "image" )
+                       .enabledWhen( []( const Model& m ) { return m.capabilities().history; } )
+                       .onRun( []( Model& m ) {
+                           m.showPanel( PanelKind::Image );
+                           m.image().historyStale = true;
+                           m.setMessage( "comparing the files with the disk" );
                            return std::vector<CommandRequest>();
                        } ) );
 
@@ -462,7 +601,10 @@ public:
             "  insert    what insert does to a predicate that exists",
             "  world     how many predicates and clauses it holds",
             "  last      what the last save, load or insert did",
-            "  modules   the source files the world was built from",
+            "  modules   the source files the world was built from; marked, if",
+            "            the disk has another text now, or none",
+            "  changes   what was done to the world, newest first: files read,",
+            "            definitions typed, facts queries asserted, ...",
             "",
             "Its keys:",
             "",
@@ -472,6 +614,12 @@ public:
             "  i            insert a source file",
             "  g            set the startup goal",
             "  Left/Right   change the insert policy  (p steps it too)",
+            "  Up/Down      go through the changes",
+            "  r            compare the files with the disk again",
+            "",
+            "The files are compared when the panel appears and when the world",
+            "changes, not when a file does: press r after editing one. The",
+            "world keeps the text it read; i reads the file again.",
             "",
             "An image is text: the files the world was built from, byte for",
             "byte, then every change made since, in order -- definitions typed",
@@ -640,7 +788,9 @@ public:
             "",
             "g in the Image panel, or M-x image.startup, sets it; an empty",
             "answer clears it. The NEXT save writes it. Loading an image",
-            "takes the image's goal, so saving again keeps it.",
+            "takes the image's goal, so saving again keeps it. Until that",
+            "save the world counts as changed, and the journal has the goal:",
+            "see [[image.journal]].",
             "",
             "On load it runs exactly as if typed at the prompt: it appears",
             "in the transcript as an input line, its answers and output",

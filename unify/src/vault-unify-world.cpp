@@ -547,7 +547,7 @@ size_t World::undefinePredicate( const std::string& strName, int nArity )
 uint32_t World::beginText( bool moduleText, const std::string& uri,
                            const boost::shared_ptr<const std::string>& text,
                            ChangeEntry::Policy policy,
-                           const std::string& canonicalKey )
+                           const std::string& canonicalKey, bool wholeFile )
 {
     if( Staging* pStaging = staging() ) {
         Staging::Event e;
@@ -557,12 +557,13 @@ uint32_t World::beginText( bool moduleText, const std::string& uri,
         e.text = text;
         e.policy = policy;
         e.key = canonicalKey;
+        e.wholeFile = wholeFile;
         pStaging->events.push_back( e );
         return (uint32_t) pStaging->events.size();
     }
     Guard g( clauseDbMutex() );
     return m_changeLog.openText( moduleText, uri, text, policy,
-                                 currentGeneration(), canonicalKey );
+                                 currentGeneration(), canonicalKey, wholeFile );
 }
 
 
@@ -619,6 +620,29 @@ void World::snapshotChangeLog( std::vector<ChangeEntry>& out_lsEntries,
         const Clause* pClause = pRoot->m_clauseStore.at( i );
         if( pClause && pClause->getOrigin().changeEntry ) {
             out_lsClauses.push_back( SnapshotClause( pClause, !pClause->isRetired() ) );
+        }
+    }
+}
+
+
+void World::copyHistory( size_t offset, size_t limit,
+                         std::vector<std::pair<uint32_t, ChangeEntry> >& out_lsNewest,
+                         std::vector<ChangeEntry>& out_lsModuleTexts,
+                         size_t& out_total, uint64_t& out_generation )
+{
+    out_lsNewest.clear();
+    out_lsModuleTexts.clear();
+    Guard g( clauseDbMutex() );
+    const std::vector<ChangeEntry>& entries = m_changeLog.entries();
+    out_total = entries.size();
+    out_generation = currentGeneration();
+    for( size_t i = offset; i < entries.size() && out_lsNewest.size() < limit; ++i ) {
+        const size_t at = entries.size() - 1 - i;
+        out_lsNewest.push_back( std::make_pair( (uint32_t) ( at + 1 ), entries[at] ) );
+    }
+    for( size_t i = 0; i < entries.size(); ++i ) {
+        if( entries[i].kind == ChangeEntry::TEXT && entries[i].moduleText ) {
+            out_lsModuleTexts.push_back( entries[i] );
         }
     }
 }
@@ -790,7 +814,7 @@ bool World::commitStaging( Staging& s, bool replace, bool failIfDefined,
         switch( e.kind ) {
         case Staging::Event::OPEN:
             open.push_back( m_changeLog.openText( e.moduleText, e.uri, e.text, e.policy,
-                                                  generation, e.key ) );
+                                                  generation, e.key, e.wholeFile ) );
             break;
         case Staging::Event::CLAUSE:
             pRoot->appendClauseLocked( this, e.pClause, e.origin, generation );
@@ -938,6 +962,65 @@ bool World::findCatalogueEntry( const PredicateKey& key,
     }
     out_entry = it->second;
     return true;
+}
+
+
+namespace {
+
+/** Letters to add, drop or change to make one of the other; `most`+1 if more. */
+size_t editDistance( const std::string& a, const std::string& b, size_t most )
+{
+    if( a.size() > b.size() + most || b.size() > a.size() + most ) {
+        return most + 1;
+    }
+    std::vector<size_t> row( b.size() + 1 );
+    for( size_t j = 0; j <= b.size(); ++j ) { row[j] = j; }
+    for( size_t i = 1; i <= a.size(); ++i ) {
+        size_t diagonal = row[0];
+        row[0] = i;
+        for( size_t j = 1; j <= b.size(); ++j ) {
+            const size_t changed = diagonal + ( a[i - 1] == b[j - 1] ? 0 : 1 );
+            diagonal = row[j];
+            row[j] = std::min( changed, std::min( row[j], row[j - 1] ) + 1 );
+        }
+    }
+    return row[ b.size() ];
+}
+
+} // anonymous namespace
+
+
+bool World::knowsPredicate( const std::string& name, int arity, std::string& out_similar )
+{
+    out_similar.clear();
+    // Short names are near everything; one letter in three is a slip.
+    size_t best = std::min<size_t>( name.size() / 3, 2 ) + 1;
+
+    Guard g( clauseDbMutex() );
+    bool sameName = false;
+    for( const auto& known : m_mapCatalogue ) {
+        const PredicateKey& key = known.first;
+        if( key.name == name && key.arity == arity ) {
+            out_similar.clear();
+            return true;
+        }
+        if( 0 == known.second.clauseCount || key.name.compare( 0, 2, "__" ) == 0 ) {
+            continue;
+        }
+        if( key.name == name ) {
+            if( !sameName ) {
+                out_similar = key.name + "/" + std::to_string( key.arity );
+            }
+            sameName = true;
+        } else if( !sameName && key.arity == arity && best > 0 ) {
+            const size_t distance = editDistance( name, key.name, best - 1 );
+            if( distance < best ) {
+                best = distance;
+                out_similar = key.name + "/" + std::to_string( key.arity );
+            }
+        }
+    }
+    return false;
 }
 
 

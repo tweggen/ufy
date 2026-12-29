@@ -716,6 +716,32 @@ int main( int argc, char** argv )
         UT_CHECK( WIFEXITED( status ) && WEXITSTATUS( status ) == 0 );
     } );
 
+    registry.add( "borland: C-q, C-k and C-s arrive -- a terminal may keep them for itself", []() {
+        /* C-q and C-s are the terminal driver's "go on" and "stop"; left to
+         * it, the second freezes the screen. */
+        LensOnPty lens( 120, 40, g_lensBinary,
+                        { "--no-welcome", "--no-config", "--no-history", "--no-journal",
+                          "--profile", "borland" } );
+        UT_CHECK_MSG( lens.waitFor( kWelcomeMarker, 5000 ),
+                      "no first frame within 5s; lens wrote:\n" << tail( lens.text() ) );
+        lens.drainFor( 300 );
+        lens.clear();
+        lens.send( "\x13" );
+        lens.send( "\x0B\x02" );                /* C-k C-b, outside Source */
+        UT_CHECK_MSG( lens.waitFor( "in the Source panel", 3000 ),
+                      "C-k C-b did not arrive:\n" << tail( lens.text() ) );
+
+        lens.clear();
+        lens.send( "\x1B[1;2P" );                /* S-F1: every command */
+        UT_CHECK_MSG( lens.waitFor( "S-F1 _", 3000 ), tail( lens.text() ) );
+        lens.send( "source.new\r" );
+        UT_CHECK_MSG( lens.waitFor( "not yet defined", 3000 ), tail( lens.text() ) );
+        lens.clear();
+        lens.send( "red\x11\x06" );             /* C-q C-f */
+        UT_CHECK_MSG( lens.waitFor( "Find:", 3000 ),
+                      "C-q C-f did not arrive:\n" << tail( lens.text() ) );
+    } );
+
     // -- G8.2: what the terminal shows is the golden ------------------------
     //
     // The golden screens come from --script, which never touches a terminal,

@@ -12,6 +12,7 @@
 #include <boost/shared_ptr.hpp>
 #include <boost/thread.hpp>
 
+#include <algorithm>
 #include <list>
 
 #include <vault-unification.hpp>
@@ -97,7 +98,7 @@ void Engine::executionLoop()
 {
     Guard g( m_mutex );
 
-    while(1) {
+    while( !m_isShutdown ) {
         /*
          * If there is no ready job available, or if the engine
          * is debug halted, then wait for a signal.
@@ -112,11 +113,16 @@ void Engine::executionLoop()
         } // else:
         boost::shared_ptr<Job> spJob = m_lsReadyJobs.front();
         m_lsReadyJobs.pop_front();
+        m_lsRunningJobs.push_back( spJob );
         DebugListener::ChangeReason debugTargetState = m_debugTargetState;
         g.unlock();
         spJob->setDebugTargetState( debugTargetState );
         spJob->performSlice();
         Job::State jobState = spJob->state();
+        {
+            Guard g( m_mutex );
+            m_lsRunningJobs.remove( spJob );
+        }
 
         switch( jobState ) {
 
@@ -155,7 +161,7 @@ void Engine::executionLoop()
                  * meant ~SolveJob, and therefore its per-job arena, never
                  * ran). m_onFinished is the last consumer of this job - a
                  * callback that wants the results has already called
-                 * getSolutionList() and consumed them by the time the call
+                 * getGroundedSolutions() and consumed them by the time the call
                  * above returns - so it is safe to just let
                  * spJob go out of scope here: it was already popped off
                  * m_lsReadyJobs above, so this is the only remaining
@@ -215,29 +221,33 @@ void Engine::executionLoop()
 
 void Engine::addUserEventListener( UserEventListener* listener )
 {
-    {
-        Guard g( m_mutex );
-        m_vecUserEventListener.push_back( listener );
-    }
+    boost::unique_lock<boost::recursive_mutex> g( m_listenerMutex );
+    m_vecUserEventListener.push_back( listener );
 }
 
 
-void Engine::removeUserEventListener( UserEventListener* /*listener*/ )
+void Engine::removeUserEventListener( UserEventListener* listener )
 {
-    // TXWTODO: Write me
+    boost::unique_lock<boost::recursive_mutex> g( m_listenerMutex );
+    m_vecUserEventListener.erase(
+        std::remove( m_vecUserEventListener.begin(), m_vecUserEventListener.end(), listener ),
+        m_vecUserEventListener.end() );
 }
 
 
 void Engine::emitEvent( const std::string& str )
 {
     VAULT_UNIFY_DI( SERVER, "Called with \"%s\".\n", str.c_str() );
-    std::vector<UserEventListener*> vec;
-    {
-        Guard g( m_mutex );
-        vec = m_vecUserEventListener;
-    }
-    std::vector<UserEventListener*>::iterator it, itEnd = vec.end();
+    boost::unique_lock<boost::recursive_mutex> g( m_listenerMutex );
+    // A copy, since a listener may add or remove one -- and each looked up
+    // again, since one removed meanwhile may be gone.
+    const std::vector<UserEventListener*> vec = m_vecUserEventListener;
+    std::vector<UserEventListener*>::const_iterator it, itEnd = vec.end();
     for( it=vec.begin(); it != itEnd; ++it ) {
+        if( std::find( m_vecUserEventListener.begin(), m_vecUserEventListener.end(), *it )
+            == m_vecUserEventListener.end() ) {
+            continue;
+        }
         VAULT_UNIFY_DI( SERVER, "Calling listener.\n" );
         (*it)->userEvent( this, str );
     }
@@ -254,12 +264,46 @@ void Engine::addWorkerThread()
      * Modern boost::thread (like std::thread) calls std::terminate() if a
      * still-joinable thread object is destroyed. A local here would go out
      * of scope (and terminate the process) as soon as this function
-     * returns, so keep it alive on the heap, owned by the engine.
-     * TXWTODO: join on engine shutdown (ROADMAP Phase 5.1)
+     * returns, so keep it alive on the heap, owned by the engine until
+     * shutdown() joins it.
      */
     boost::thread* pbtWorker = new boost::thread( &Engine::executionLoop, this );
     Guard g( m_mutex );
     m_lsWorkerThreads.push_back( pbtWorker );
+}
+
+
+bool Engine::shutdown()
+{
+    std::list<boost::thread*> lsWorkers;
+    std::list<boost::shared_ptr<Job> > lsDropped;
+    {
+        Guard g( m_mutex );
+        m_isShutdown = true;
+        for( const boost::shared_ptr<Job>& spJob : m_lsRunningJobs ) {
+            spJob->requestStop();
+        }
+        for( boost::thread* pbtWorker : m_lsWorkerThreads ) {
+            if( pbtWorker->get_id() == boost::this_thread::get_id() ) {
+                m_cond.notify_all();
+                return false;
+            }
+        }
+        lsWorkers.swap( m_lsWorkerThreads );
+        m_cond.notify_all();
+    }
+    for( boost::thread* pbtWorker : lsWorkers ) {
+        pbtWorker->join();
+        delete pbtWorker;
+    }
+    {
+        // Only now: the job that was running may have queued itself again.
+        Guard g( m_mutex );
+        lsDropped.splice( lsDropped.end(), m_lsReadyJobs );
+        lsDropped.splice( lsDropped.end(), m_lsBlockedJobs );
+    }
+    // The jobs go here, outside the lock: a job's end runs its owner's code.
+    return true;
 }
 
 
@@ -594,6 +638,7 @@ bool Engine::isDebuggerAttached() const
 
 Engine::~Engine()
 {
+    shutdown();
 }
 
 

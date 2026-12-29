@@ -294,6 +294,21 @@ starts from Turbo Pascal's window keys instead of the usual ones:
 | `M-F3` | close the tile | | `S-F1` | every command (`M-x` otherwise) |
 | `M-1` … `M-9` | the tile with that number | | `M-x` | leave lens |
 
+and, in the Source panel, its editor's:
+
+| Key | Does | | Key | Does |
+| --- | --- | --- | --- | --- |
+| `C-k b` / `C-k k` | mark the block's beginning / end | | `C-q f` / `C-l` | find / find again |
+| `C-k t` | mark the word | | `C-q a` | replace, in the block or everywhere |
+| `C-k c` / `C-k v` | copy / move the block to the cursor | | `C-y` / `C-t` | delete the line / the word |
+| `C-k y` / `C-k h` | delete / hide the block | | `C-q y` | delete to the end of the line |
+| `C-k w` / `C-k r` | write the block to a file / read a file in | | `C-n` / `C-u` | insert a line / put back what was deleted |
+
+`C-k C-b` is `C-k b`. All of these are commands in the Edit menu, so without
+the profile they are there too, and `[keys]` can bind them. `C-x` still begins
+the split keys and `C-x C-z`, so WordStar's cursor diamond is not there: use
+the arrows.
+
 It is a switch, not an addition: `C-x 0`, `C-x o` and `C-x C-c` do nothing
 under it, and the menus, the hint line, the messages and the help all name
 the keys in effect. `[keys]` still wins over the profile, and `--profile`

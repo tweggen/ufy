@@ -965,8 +965,8 @@ statement grammar.
 
 No parenthesized grouping exists anywhere — this table is the only way
 precedence is controlled. Prefix `!` (negation) applies to a whole goal
-statement, parsed separately from this expression grammar. Prefix `-` does
-**not** negate a number (see limitations below) — avoid it.
+statement, parsed separately from this expression grammar. Prefix `-` negates
+what follows it: `-3` is a number, and `-$x` means `0 - $x`.
 
 ### Builtins
 
@@ -978,6 +978,155 @@ arithmetic `=` and `< <= > >= == !=` desugar to), array-at and range (what
 `foreach`/ranges desugar to), `concat`, `strlen`, `contains`, `startswith`,
 `endswith`. `print`/`emit` are variadic in practice — they comma-join
 however many arguments you give, despite a declared arity of one.
+
+### Builtins, one by one
+
+What each one is for, and what it does with what you give it. The `//` lines
+are what the example prints. Names beginning with `__builtin_` are what the
+parser writes for a piece of syntax; you will meet them in a trace or an error,
+and never need to type them.
+
+**`unify($a, $b)`**
+
+Makes two terms equal, which is what `=` does: a variable takes the other
+side's value, two structures are matched part by part, and anything that
+cannot be made equal fails. It gives an answer in both directions, so the
+unknown may be on either side, or inside. Write `=`.
+
+```
+query { f( 1, 2 ) = f( $x, 2 ); print( $x ); }
+// print: 1
+```
+
+**`print($x)`**
+
+Writes a line: `print:` and the value. Give it several and they are joined by
+commas. A variable that has no value yet is shown by its name. It always
+succeeds, so it can stand anywhere in a rule to show how far a solution got --
+and it prints again each time backtracking comes back through it.
+
+```
+query { $x = 3; print( "x is", $x, [1, $x] ); }
+// print: x is,3,[1, 3]
+```
+
+**`emit($x)`**
+
+`print` for another program to read: the line begins `emit:` and the values are
+JSON. Numbers are written as strings. A program that embeds Unify also receives
+it as an event.
+
+```
+query { emit( {name: "Ada", tags: [1, new]} ); }
+// emit: {"name": "Ada", "tags": ["1", "new"]}
+```
+
+**`contains($s, $sub)`**
+
+Succeeds if the second text is somewhere in the first. Capitals count, and the
+empty text is in every text. It only checks: both must have a value already,
+and an unbound variable is an error rather than a question. If you define a
+`contains` of your own, it is tried after this one.
+
+```
+query { contains( "colour", "lo" ); print( yes ); }
+// print: yes
+```
+
+**`startswith($s, $prefix)`**
+
+Succeeds if the first text begins with the second. Otherwise as `contains`.
+
+```
+query { startswith( "colour", "col" ); print( yes ); }
+// print: yes
+```
+
+**`endswith($s, $suffix)`**
+
+Succeeds if the first text ends with the second. Otherwise as `contains`.
+
+```
+query { endswith( "colour", "our" ); print( yes ); }
+// print: yes
+```
+
+**`__builtin_concat($args, $out)`**
+
+What `$s = concat( a, b, ... )` becomes: the texts put together, in order. It
+takes two or more, numbers too, and each must have a value already. `concat`
+means this only as one whole side of an `=`.
+
+```
+query { $s = concat( "room ", 12, "a" ); print( $s ); }
+// print: room 12a
+```
+
+**`__builtin_strlen($s, $out)`**
+
+What `$n = strlen( $s )` becomes: how long a text is, in bytes. That is the
+number of characters for plain ASCII; an accented letter counts two or more.
+
+```
+query { $n = strlen( "colour" ); print( $n ); }
+// print: 6
+```
+
+**`__builtin_eval($expr, $out)`**
+
+What an `=` with arithmetic on one side becomes: the value is worked out, then
+unified with the other side. Whole numbers only, so division drops the
+remainder. Every variable in it must have a value already: an unbound one, a
+text that is not a number and a division by zero are errors, not just "no".
+
+```
+query { $y = 2 + 3 * 4; $z = 7 / 2; print( $y, $z ); }
+// print: 14,3
+```
+
+**`__builtin_compare($op, $a, $b)`**
+
+What `<` `<=` `>` `>=` `==` and `!=` become. Two numbers are compared as
+numbers, anything else as text. Either side may be arithmetic, and both must
+have values: unlike `=`, a comparison never gives a variable one.
+
+```
+query { $x = 10; $x > 9; $x == 5 * 2; abc < abd; print( yes ); }
+// print: yes
+```
+
+**`__builtin_member_deref($map, $key, $out)`**
+
+What `$m->name` becomes: the value a map has under that name. Fails if the map
+has no such name, or if what is before the arrow is not a map.
+
+```
+query { $m = {name: "Ada", age: 36}; $n = $m->name; print( $n ); }
+// print: Ada
+```
+
+**`__builtin_range($a, $b, $out)`**
+
+What `$a .. $b` becomes when an end is not a plain number: the array of every
+whole number from the first to the last, both included, and the empty array if
+the last is smaller. Both ends must have values, and more than 100000 elements
+is an error.
+
+```
+query { $n = 3; $r = 1 .. $n; print( $r ); }
+// print: [1, 2, 3]
+```
+
+**`__builtin_array_at($arr, $idx, $out)`**
+
+How `foreach` fetches the next element. Counting is from 0; past the end it
+fails, which is what ends the loop.
+
+```
+query { foreach ( $x : [red, green] ) { print( $x ); } }
+// print: red
+// print: green
+```
 
 ### Error and diagnostic behavior
 
@@ -1010,8 +1159,6 @@ however many arguments you give, despite a declared arity of one.
 - **`strlen` counts UTF-8 bytes, not codepoints** — reliable for ASCII only.
 - **No array indexing syntax** — `arr[i]` parses but never succeeds. Use
   `foreach`/`for` (chapter 7) or `findall` (chapter 8) instead.
-- **Prefix `-` does not negate a number** — an unfinished, unused operator.
-  Use `0 - x` instead of `-x`.
 - **Negating an undefined predicate fails, not succeeds** (chapter 7) — the
   opposite of textbook negation-as-failure. Make sure a clause of the
   negated name/arity exists before relying on `!` over it.

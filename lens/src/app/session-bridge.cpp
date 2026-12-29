@@ -304,6 +304,18 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         return;
     }
 
+    if( request.kind == "startup" ) {
+        m_session->startup( request.text );
+        return;
+    }
+
+    if( request.kind == "history" ) {
+        us::HistoryFilter filter;
+        filter.limit = (std::uint32_t) request.index;
+        model.image().historyRequest = m_session->history( filter );
+        return;
+    }
+
     if( request.kind == "journal" ) {
         /* G4.13: index says what to do with a journal found there. */
         us::FoundJournal found = us::FoundJournal::Ask;

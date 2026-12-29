@@ -1050,6 +1050,32 @@ us::RequestId FakeSession::journal( std::string path, us::FoundJournal )
     return req;
 }
 
+/* Nothing keeps it here, so it is refused with the journal it is for. */
+us::RequestId FakeSession::startup( std::string )
+{
+    std::lock_guard<std::mutex> guard( m_mutex );
+    const us::RequestId req = nextRequest();
+    emitStarted( req );
+    Action a;
+    a.streamKey = requestStream( req );
+    a.body = us::Failed{ req, "no journal in this core", false };
+    enqueue( std::move( a ) );
+    return req;
+}
+
+/* Nor a change log. */
+us::RequestId FakeSession::history( us::HistoryFilter )
+{
+    std::lock_guard<std::mutex> guard( m_mutex );
+    const us::RequestId req = nextRequest();
+    emitStarted( req );
+    Action a;
+    a.streamKey = requestStream( req );
+    a.body = us::Failed{ req, "no history in this core", false };
+    enqueue( std::move( a ) );
+    return req;
+}
+
 // ---------------------------------------------------------------------------
 // Session: debug
 // ---------------------------------------------------------------------------

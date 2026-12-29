@@ -314,6 +314,14 @@ public:
     {
         return m_inner->journal( std::move( path ), f );
     }
+    us::RequestId startup( std::string goal ) override
+    {
+        return m_inner->startup( std::move( goal ) );
+    }
+    us::RequestId history( us::HistoryFilter f ) override
+    {
+        return m_inner->history( f );
+    }
     us::RequestId debug( us::DebugCommand c ) override
     {
         return m_inner->debug( std::move( c ) );

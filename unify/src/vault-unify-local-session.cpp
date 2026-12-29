@@ -70,6 +70,20 @@ std::uint32_t linesBeforeHead( const std::string& strText )
     return lines;
 }
 
+std::vector<std::string> splitGoalLines( const std::string& strGoal )
+{
+    std::vector<std::string> lines;
+    std::string line;
+    std::istringstream in( strGoal );
+    while( std::getline( in, line ) ) {
+        if( !line.empty() && '\r' == line[ line.size() - 1 ] ) {
+            line.erase( line.size() - 1 );
+        }
+        lines.push_back( line );
+    }
+    return lines;
+}
+
 /**
  * Wrap a goal in a `query { ... }` block unless it already is one.
  *
@@ -101,6 +115,48 @@ std::string wrapGoal( const std::string& strGoal )
         strBody += ";";
     }
     return "query {\n" + strBody + "\n}\n";
+}
+
+/**
+ * Turn `diag`, a parse error in wrapGoal( strGoal ), into one in strGoal.
+ *
+ * What the user reads must be what the user typed: an error at 1:1 of a
+ * `query {` they never wrote points at nothing. A position in the wrapper
+ * itself -- where the parser gives up on the block as a whole -- is the
+ * goal's beginning, and one past the goal is its end.
+ */
+void unwrapGoalPosition( const std::string& strGoal, Diagnostic& diag )
+{
+    const std::string::size_type first = strGoal.find_first_not_of( " \t\r\n" );
+    if( std::string::npos == first ) {
+        return;
+    }
+    const std::vector<std::string> lines = splitGoalLines( strGoal );
+    const std::size_t firstLine =
+        (std::size_t) std::count( strGoal.begin(), strGoal.begin() + (std::ptrdiff_t) first, '\n' );
+    const std::string::size_type lineBegin =
+        first == 0 ? std::string::npos : strGoal.rfind( '\n', first - 1 );
+    const std::uint32_t indent = (std::uint32_t)
+        ( std::string::npos == lineBegin ? first : first - lineBegin - 1 );
+    const bool wrapped = 0 != strGoal.compare( first, 5, "query" );
+
+    /* The segment's line, counted from the goal's first with text. */
+    long line = (long) diag.line - ( wrapped ? 2 : 1 );
+    std::uint32_t column = diag.column;
+    if( line < 0 ) {
+        line = 0;
+        column = 1;
+    }
+    std::size_t index = firstLine + (std::size_t) line;
+    if( index >= lines.size() ) {
+        index = lines.size() - 1;
+        column = (std::uint32_t) lines[index].size() + 1;
+    } else if( 0 == line ) {
+        column += indent;   /* wrapGoal() took the blanks before the goal */
+    }
+    diag.line = (std::uint32_t) index + 1;
+    diag.column = column;
+    diag.sourceLine = lines[index];
 }
 
 /**
@@ -259,10 +315,10 @@ LocalSession::~LocalSession()
     }
 
     if( m_pSinks ) {
-        // Detach before the engine outlives us. RuntimeContext deliberately
-        // leaks its Engine (no shutdown path, ROADMAP 5.1), so the Engine
-        // WILL outlive this object and would otherwise hold a dangling sink.
+        // The worker writes to the sinks and calls back into this object,
+        // so it stops first; close() has already stopped the queries.
         if( m_started ) {
+            m_rt.getEngine()->shutdown();
             m_rt.getEngine()->setOutputSink( NULL );
             m_rt.getEngine()->setDiagnosticSink( NULL );
         }
@@ -617,6 +673,7 @@ Capabilities LocalSession::describe() const
     caps.journal = true;                // IMAGE-FORMAT.md section 8
     caps.compact = true;                // SaveOptions::compact, gate G4.14
     caps.retention = true;              // solutions are copied out and kept
+    caps.history = true;                // the change log, and files against disk
 
     if( m_started ) {
         std::vector<vault::unify::CatalogueEntry> entries;
@@ -743,6 +800,9 @@ void LocalSession::onEngineDiagnostic( const vault::unify::Diagnostic& d )
     diag.column = (std::uint32_t) d.column;
     diag.message = d.message;
     diag.sourceLine = d.sourceLine;
+    if( onSessionThread && m_pParsingGoal && diag.file == kSessionFileUri ) {
+        unwrapGoalPosition( *m_pParsingGoal, diag );
+    }
 
     QueryId qid = kNoQuery;
     RequestId req = kNoRequest;
@@ -815,9 +875,7 @@ void LocalSession::copySolutions( const vault::unify::SolveJob& job,
                                   std::vector<Bindings>& out_solutions ) const
 {
     /*
-     * getGroundedSolutions() rather than getSolutionList(): the latter
-     * renders every binding with toString() and hands back text, which is
-     * exactly the loss engine item E7 exists to undo. The grounded form
+     * getGroundedSolutions()
      * clones each bound term with resolveTermGrounded(), so the pointers
      * below do NOT aim into the job's arena -- they aim into `grounded`,
      * which owns them.
@@ -1352,12 +1410,15 @@ void LocalSession::doSolve( QueryId qid )
         } );
     } );
 
+    m_pParsingGoal = &strGoal;
     const int errorCount = m_rt.parseExecuteSegment(
         strSegment.begin(), strSegment.end(),
         [this, qid]( boost::shared_ptr<vault::unify::Job> spJob ) {
             onJobFinished( qid, spJob );
         },
         m_pDefineFileDebugInfo, vault::unify::ClauseOrigin::TRANSCRIPT );
+
+    m_pParsingGoal = nullptr;
 
     m_rt.setQueryPreparer( boost::function<void (vault::unify::SolveJob&)>() );
 
@@ -1919,6 +1980,7 @@ void LocalSession::doSave( RequestId req, std::string path, SaveOptions options 
      * moment when neither holds it.
      */
     m_startupGoal = options.startupGoal;
+    m_journal.cleanStartup = m_startupGoal;
     m_journal.cleanGeneration = generation;
     m_journal.recovered = false;
     if( !m_journal.path.empty() ) {
@@ -2021,6 +2083,7 @@ void LocalSession::doLoad( RequestId req, std::string path )
      * image's, so nothing is journaled until it changes.
      */
     m_startupGoal = image.meta.startupGoal;
+    m_journal.cleanStartup = m_startupGoal;
     m_journal.cleanGeneration = m_rt.getWorld()->currentGeneration();
     m_journal.recovered = false;
     std::string journalSetAside;
@@ -2139,6 +2202,200 @@ std::string setAside( const std::string& path )
 }
 
 } // namespace
+
+
+RequestId LocalSession::startup( std::string goal )
+{
+    RequestId req;
+    {
+        Guard g( m_mutex );
+        req = m_nextRequest++;
+    }
+    emit( Started{ req } );
+    post( [this, req, goal]() { doStartup( req, goal ); } );
+    return req;
+}
+
+
+void LocalSession::doStartup( RequestId req, std::string goal )
+{
+    m_startupGoal = goal;
+    syncJournal();
+    emit( StartupSet{ req, goal } );
+}
+
+
+RequestId LocalSession::history( HistoryFilter filter )
+{
+    RequestId req;
+    {
+        Guard g( m_mutex );
+        req = m_nextRequest++;
+    }
+    emit( Started{ req } );
+    post( [this, req, filter]() { doHistory( req, filter ); } );
+    return req;
+}
+
+
+namespace {
+
+/**
+ * Whether the file at `path` is `text` now. Its size answers most of the
+ * time without reading it. Only a regular file is opened: a FIFO would hold
+ * the session thread until somebody wrote to it.
+ */
+ModuleFile::State compareFile( const std::string& path, const std::string& text )
+{
+    boost::system::error_code ec;
+    if( !boost::filesystem::is_regular_file( path, ec ) || ec ) {
+        return ModuleFile::State::Missing;
+    }
+    const boost::uintmax_t size = boost::filesystem::file_size( path, ec );
+    if( ec ) {
+        return ModuleFile::State::Missing;
+    }
+    if( size != text.size() ) {
+        return ModuleFile::State::Differs;
+    }
+    std::ifstream in( path.c_str(), std::ios::binary );
+    if( !in ) {
+        return ModuleFile::State::Missing;
+    }
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return buf.str() == text ? ModuleFile::State::Same : ModuleFile::State::Differs;
+}
+
+
+/**
+ * Each file of `texts` once, compared with what the world last read of it.
+ *
+ * Not every module text is a file's: undoing a redefinition sends one
+ * predicate back under its file's name. The log says which are whole
+ * (ChangeEntry::wholeFile), except for a file re-inserted before the world
+ * was saved and loaded, which an image records as it does an undo. So a
+ * text not known to be whole counts if it is the file's first -- there is
+ * nothing it could be a part of -- or if it is just what the file holds.
+ */
+std::vector<ModuleFile> moduleFiles( const std::vector<vault::unify::ChangeEntry>& texts )
+{
+    std::vector<ModuleFile> files;
+    std::map<std::string, std::vector<size_t> > textsOf;
+    for( size_t i = 0; i < texts.size(); ++i ) {
+        std::vector<size_t>& mine = textsOf[ texts[i].uri ];
+        if( mine.empty() ) {
+            ModuleFile file;
+            file.file = texts[i].uri;
+            files.push_back( file );
+        }
+        mine.push_back( i );
+    }
+    for( size_t f = 0; f < files.size(); ++f ) {
+        const std::vector<size_t>& mine = textsOf[ files[f].file ];
+        for( size_t n = mine.size(); n-- > 0; ) {
+            const vault::unify::ChangeEntry& e = texts[ mine[n] ];
+            files[f].state = compareFile( files[f].file, e.text ? *e.text : std::string() );
+            if( e.wholeFile || files[f].state != ModuleFile::State::Differs ) {
+                break;
+            }
+        }
+    }
+    return files;
+}
+
+
+/** The first line of `text` that is neither blank nor a comment, or else the
+ *  first that is not blank; cut to what a list shows, between characters. */
+std::string tellingLine( const std::string& text )
+{
+    const size_t kMost = 200;
+    std::string first;
+    size_t at = 0;
+    while( at < text.size() ) {
+        const size_t end = std::min( text.find( '\n', at ), text.size() );
+        const size_t from = text.find_first_not_of( " \t\r", at );
+        if( from != std::string::npos && from < end ) {
+            size_t to = std::min( end, from + kMost );
+            while( to < end && to > from && ( text[to] & 0xC0 ) == 0x80 ) { --to; }
+            while( to > from && ( text[to - 1] == '\r' || text[to - 1] == ' ' ) ) { --to; }
+            const std::string line = text.substr( from, to - from );
+            const std::string start = line.substr( 0, 2 );
+            if( start != "//" && start != "/*" && line[0] != '*' ) {
+                return line;
+            }
+            if( first.empty() ) { first = line; }
+        }
+        at = end + 1;
+    }
+    return first;
+}
+
+} // namespace
+
+
+void LocalSession::doHistory( RequestId req, HistoryFilter filter )
+{
+    // Held, so the clauses the entries point at outlive this.
+    const vault::unify::WorldPtr spWorld = m_rt.getWorld();
+    std::vector<std::pair<uint32_t, vault::unify::ChangeEntry> > newest;
+    std::vector<vault::unify::ChangeEntry> texts;
+    size_t total = 0;
+    uint64_t generation = 0;
+    spWorld->copyHistory( filter.offset, filter.limit, newest, texts, total, generation );
+
+    // A line's worth of each fact: this is a list to read, not to inspect.
+    ValueBudget budget;
+    budget.maxDepth = 6;
+    budget.maxNodes = 40;
+    budget.maxStringBytes = 200;
+
+    History history;
+    history.req = req;
+    history.generation = generation;
+    history.total = (std::uint32_t) total;
+    history.files = moduleFiles( texts );
+    for( size_t i = 0; i < newest.size(); ++i ) {
+        const vault::unify::ChangeEntry& e = newest[i].second;
+        Change c;
+        c.id = newest[i].first;
+        c.generation = e.generation;
+        switch( e.kind ) {
+        case vault::unify::ChangeEntry::TEXT:
+            c.kind = Change::Kind::Text;
+            c.origin.kind = e.moduleText ? Origin::Kind::Module : Origin::Kind::Transcript;
+            if( e.moduleText ) { c.origin.file = e.uri; }
+            c.policy = e.policy == vault::unify::ChangeEntry::REPLACE_PREDICATES
+                ? OverwritePolicy::ReplacePredicates : OverwritePolicy::Append;
+            if( e.text ) {
+                const size_t lead = e.text->find_first_not_of( '\n' );
+                c.origin.line = lead == std::string::npos ? 1 : (std::uint32_t) lead + 1;
+                c.text = tellingLine( *e.text );
+            }
+            c.clauses = e.clauses;
+            c.errors = e.errors;
+            break;
+        case vault::unify::ChangeEntry::ASSERT:
+        case vault::unify::ChangeEntry::RETRACT: {
+            c.kind = e.kind == vault::unify::ChangeEntry::ASSERT ? Change::Kind::Assert
+                                                                 : Change::Kind::Retract;
+            const vault::unify::ConsTerm* pHead = e.pClause->leftHandTerm();
+            c.key.name = pHead->getName().value();
+            c.key.arity = (std::uint32_t) pHead->getArity();
+            c.fact = applyBudget( toSessionValue( pHead ), budget );
+            break;
+        }
+        case vault::unify::ChangeEntry::UNDEFINE:
+            c.kind = Change::Kind::Undefine;
+            c.key.name = e.name;
+            c.key.arity = (std::uint32_t) e.arity;
+            c.clauses = e.retired;
+            break;
+        }
+        history.changes.push_back( c );
+    }
+    emit( history );
+}
 
 
 RequestId LocalSession::journal( std::string path, FoundJournal found )
@@ -2277,6 +2534,8 @@ void LocalSession::doRecover( RequestId req, std::string path )
      */
     const std::string previous = m_journal.onDisk ? m_journal.path : std::string();
     m_startupGoal = image.meta.startupGoal;
+    m_journal.cleanStartup = m_startupGoal;
+    m_journal.syncedStartup = m_startupGoal;
     m_journal.path = path;
     m_journal.onDisk = true;
     m_journal.written.clear();
@@ -2358,7 +2617,8 @@ void LocalSession::syncJournal()
     j.lastSync = std::chrono::steady_clock::now();
     vault::unify::World* pWorld = m_rt.getWorld().get();
 
-    if( !j.recovered && pWorld->currentGeneration() <= j.cleanGeneration ) {
+    if( !j.recovered && pWorld->currentGeneration() <= j.cleanGeneration
+        && m_startupGoal == j.cleanStartup ) {
         /* As saved or loaded: nothing to recover, so no journal. */
         if( j.onDisk ) {
             std::remove( j.path.c_str() );
@@ -2366,13 +2626,15 @@ void LocalSession::syncJournal()
         }
         j.written.clear();
         j.syncedGeneration = pWorld->currentGeneration();
+        j.syncedStartup = m_startupGoal;
         return;
     }
 
     std::vector<vault::unify::ChangeEntry> log;
     uint64_t generation = 0;
     pWorld->snapshotChangeLog( log, generation );
-    if( j.onDisk && generation <= j.syncedGeneration ) {
+    if( j.onDisk && generation <= j.syncedGeneration
+        && m_startupGoal == j.syncedStartup ) {
         return;
     }
 
@@ -2436,6 +2698,7 @@ void LocalSession::syncJournal()
     j.written = text;
     j.onDisk = true;
     j.syncedGeneration = generation;
+    j.syncedStartup = m_startupGoal;
 }
 
 
@@ -2515,7 +2778,7 @@ void LocalSession::doInsert( RequestId req, std::string path, OverwritePolicy po
     const uint32_t textId = spWorld->beginText(
         true, path, spText,
         replacing ? vault::unify::ChangeEntry::REPLACE_PREDICATES
-                  : vault::unify::ChangeEntry::APPEND );
+                  : vault::unify::ChangeEntry::APPEND, std::string(), true );
     std::uint32_t errors = (std::uint32_t) m_rt.parseExecuteSegment(
         spText->begin(), spText->end(),
         []( boost::shared_ptr<vault::unify::Job> ) {},

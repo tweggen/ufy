@@ -203,7 +203,7 @@ int main( int argc, char** argv )
         }
         const std::vector<std::string> expected = {
             "view.image", "image.save", "image.compact", "image.load", "image.insert",
-            "image.startup", "image.policy", "image.recover" };
+            "image.startup", "image.policy", "image.check", "image.recover" };
         UT_CHECK_MSG( ids == expected, "the Image menu holds " << ids.size() << " items" );
 
         KeySeq f2;
@@ -935,7 +935,8 @@ int main( int argc, char** argv )
         UT_CHECK( answers( other, "colour( $x )" ) == std::vector<std::string>{ "$x = blue" } );
         command( other, "view.image" );
         const std::string screen = view( other.model() ).toText();
-        UT_CHECK_MSG( mentions( screen, "lib.ufy\xe2\x94\x82" )   /* the file, then the border */
+        UT_CHECK_MSG( mentions( screen, "lib.ufy  not on disk" )
+                          && mentions( screen, "lib.ufy: 1 clause" )
                           && mentions( screen, "loaded from \xe2\x80\xa6" )
                           && mentions( screen, "lib.ufyimg" )
                           && mentions( screen, "unchanged since loaded" ),
@@ -1119,6 +1120,78 @@ int main( int argc, char** argv )
         }
     } );
 
+    // -- leaving with changes unsaved -----------------------------------------
+
+    registry.add( "leaving asks when something is unsaved, and only then", []() {
+        Scratch scratch;
+        Rig clean;
+        clean.press( "C-x C-c" );
+        UT_CHECK( clean.model().quitting() );
+
+        Rig rig;
+        rig.submit( "colour( red );" );
+        const std::string before = rig.model().layout().describe();
+        rig.press( "C-x C-c" );
+        if ( lens_test::remoteSubject() ) {
+            /* The world stays with its daemon: there is nothing to ask. */
+            UT_CHECK( rig.model().quitting() && !rig.model().confirmActive() );
+            return;
+        }
+        UT_CHECK_MSG( rig.model().confirmActive() && !rig.model().quitting(), rig.dump() );
+        UT_CHECK_EQ( rig.model().contextualTopicId(), std::string( "quitting" ) );
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "Lost unless saved first (F2)" )
+                          && mentions( screen, "1 definition, insert or undefine" ), screen );
+        /* No journal: nothing to discard, so `d` is no answer. */
+        UT_CHECK_MSG( !mentions( screen, "discard" ), screen );
+        rig.press( "d" );
+        UT_CHECK( !rig.model().quitting() );
+
+        for ( const char* stay : { "n", "Esc", "C-g" } ) {
+            if ( !rig.model().confirmActive() ) { rig.press( "C-x C-c" ); }
+            rig.press( stay );
+            UT_CHECK_MSG( !rig.model().quitting() && !rig.model().confirmActive(), stay );
+            UT_CHECK_EQ( rig.model().layout().describe(), before );
+        }
+
+        rig.press( "C-x C-c" );
+        rig.press( "y" );
+        UT_CHECK( rig.model().quitting() && !rig.model().discardingJournal() );
+
+        Rig twice;
+        twice.submit( "colour( red );" );
+        twice.press( "C-x C-c" );
+        twice.press( "C-x C-c" );
+        UT_CHECK( twice.model().quitting() );
+
+        Rig saved;
+        saved.submit( "colour( red );" );
+        save( saved, scratch.path( "w.ufyimg" ) );
+        saved.press( "C-x C-c" );
+        UT_CHECK( saved.model().quitting() );
+    } );
+
+    registry.add( "leaving with a journal says it keeps the changes, and d gives them up", []() {
+        Scratch scratch;
+        Rig rig;
+        for( const CommandRequest& r : rig.model().beginImageSession( scratch.path( "w.ufyimg" ), true ) ) {
+            rig.issue( r );
+        }
+        rig.submit( "colour( red );" );
+        rig.press( "C-x C-c" );
+        if ( lens_test::remoteSubject() ) {
+            UT_CHECK( rig.model().quitting() && !rig.model().discardingJournal() );
+            return;
+        }
+        const std::string screen = view( rig.model() ).toText();
+        UT_CHECK_MSG( mentions( screen, "The next start offers these again" )
+                          && mentions( screen, "w.ufyjournal" )
+                          && mentions( screen, "d leave and discard" )
+                          && !mentions( screen, "Lost unless" ), screen );
+        rig.press( "d" );
+        UT_CHECK( rig.model().quitting() && rig.model().discardingJournal() );
+    } );
+
     registry.add( "G4.13 M-x image.recover asks again, naming what recovering would lose", []() {
         Scratch scratch;
         const std::string image = scratch.path( "w.ufyimg" );
@@ -1237,6 +1310,165 @@ int main( int argc, char** argv )
             if( mentions( line, "[[image.startup]]" ) ) { linked = true; }
         }
         UT_CHECK( linked );
+    } );
+
+    registry.add( "a startup goal set and not saved counts as unsaved, and a crash keeps it", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "w.ufyimg" );
+        {
+            Rig rig;
+            rig.submit( "colour( red );" );
+            save( rig, image );
+        }
+        {
+            Rig rig;
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+            setStartup( rig, "colour( $c )" );
+            UT_CHECK( hasUnsavedChanges( rig.model().image() ) );
+            UT_CHECK( rig.model().loadLosses()
+                      == std::vector<std::string>{ "the startup goal, colour( $c )" } );
+            command( rig, "view.image" );
+            UT_CHECK( mentions( view( rig.model() ).toText(), "the startup goal was changed" ) );
+            setStartup( rig, "" );
+            UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+            UT_CHECK( !fs::exists( scratch.path( "w.ufyjournal" ) ) );
+            setStartup( rig, "colour( $c )" );
+        }
+        {
+            Rig rig;
+            for( const CommandRequest& r : rig.model().beginImageSession( image, true ) ) {
+                rig.issue( r );
+            }
+            rig.press( "y" );
+            UT_CHECK_EQ( rig.model().image().startupGoal, std::string( "colour( $c )" ) );
+            save( rig, image );
+            UT_CHECK( !hasUnsavedChanges( rig.model().image() ) );
+        }
+        UT_CHECK( mentions( readText( image ), "@startup colour( $c )" ) );
+    } );
+
+    // -- the files against the disk, and the changes (UI.md sections 3, 8) ---
+
+    registry.add( "the panel marks a file the disk has another text of, and one that is gone", []() {
+        Scratch scratch;
+        const std::string a = scratch.path( "a.ufy" );
+        writeFile( a, "colour( red );\n" );
+        Rig rig;
+        command( rig, "image.insert" );
+        answer( rig, a );
+        command( rig, "view.image" );
+        UT_CHECK( rig.model().image().historyKnown );
+        UT_CHECK_EQ( rig.model().image().history.files.size(), std::size_t( 1 ) );
+        UT_CHECK( !mentions( view( rig.model() ).toText(), "on disk" ) );
+
+        writeFile( a, "colour( blue );\n" );
+        rig.press( "r" );
+        UT_CHECK( mentions( view( rig.model() ).toText(), "a.ufy  differs on disk" ) );
+        fs::remove( a );
+        rig.press( "r" );
+        UT_CHECK( mentions( view( rig.model() ).toText(), "a.ufy  not on disk" ) );
+    } );
+
+    registry.add( "the panel lists what was done, newest first, and Up and Down go through it", []() {
+        Rig rig;
+        rig.submit( "colour( red );" );
+        rig.submit( "assert( seen( 7 ) )" );
+        rig.submit( "retract( seen( 7 ) )" );
+        command( rig, "view.image" );
+        const std::string screen = view( rig.model() ).toText();
+        const std::size_t retracted = screen.find( "3  retracted seen( 7 )" );
+        const std::size_t asserted = screen.find( "2  asserted seen( 7 )" );
+        const std::size_t typed = screen.find( "1  typed colour( red );" );
+        UT_CHECK_MSG( retracted < asserted && asserted < typed && typed != std::string::npos,
+                      "the changes are not all there, newest first:\n" << screen );
+        UT_CHECK( mentions( screen, "changes   3, newest first" ) );
+
+        rig.press( "Down" );
+        UT_CHECK_EQ( rig.model().image().changeSelected, 1 );
+        rig.press( "End" );
+        UT_CHECK_EQ( rig.model().image().changeSelected, 2 );
+        rig.press( "Up" );
+
+        /* A new change does not move the cursor off the one it is on. */
+        const std::uint32_t id = rig.model().image().history.changes[1].id;
+        rig.focus( PanelKind::Transcript );
+        rig.submit( "size( 1 );" );
+        const ImageState& im = rig.model().image();
+        UT_CHECK_EQ( im.history.changes.size(), std::size_t( 4 ) );
+        UT_CHECK_EQ( im.history.changes[ (std::size_t) im.changeSelected ].id, id );
+    } );
+
+    registry.add( "the core is asked for the changes only while the panel shows them", []() {
+        Rig rig;
+        rig.submit( "colour( red );" );
+        UT_CHECK_EQ( rig.asked( "history" ), std::size_t( 0 ) );
+        command( rig, "view.image" );
+        UT_CHECK_EQ( rig.asked( "history" ), std::size_t( 1 ) );
+        rig.press( "Down" );
+        UT_CHECK_EQ( rig.asked( "history" ), std::size_t( 1 ) );
+        rig.focus( PanelKind::Transcript );
+        rig.submit( "colour( blue );" );
+        UT_CHECK_EQ( rig.asked( "history" ), std::size_t( 2 ) );
+    } );
+
+    registry.add( "a history refused, or a core with none, leaves the panel as it was", []() {
+        Model model = engineless();
+        model.showPanel( PanelKind::Image );
+        for( const CommandRequest& r : model.takeRequests() ) {
+            UT_CHECK( r.kind != "history" );
+        }
+        us::Capabilities caps = model.capabilities();
+        caps.history = true;
+        model.setCapabilities( caps );
+        std::size_t asked = 0;
+        for( const CommandRequest& r : model.takeRequests() ) { asked += r.kind == "history"; }
+        UT_CHECK_EQ( asked, std::size_t( 1 ) );
+        model.image().historyRequest = 9;
+        model.foldSession( at( 1, us::Failed{ 9, "gone", false } ) );
+        UT_CHECK( !model.image().historyPending && !model.image().historyKnown );
+        UT_CHECK_EQ( model.takeRequests().size(), std::size_t( 0 ) );
+        UT_CHECK( mentions( view( model ).toText(), "Image" ) );
+    } );
+
+    registry.add( "in a tile of any size the panel keeps its key line, and the cursor in view", []() {
+        Model model = engineless();
+        model.showPanel( PanelKind::Image );
+        us::History h;
+        for( int i = 0; i < 12; ++i ) {
+            us::ModuleFile f;
+            f.file = "file" + std::to_string( i ) + ".ufy";
+            f.state = i == 11 ? us::ModuleFile::State::Differs : us::ModuleFile::State::Same;
+            h.files.push_back( f );
+        }
+        for( std::uint32_t i = 60; i > 0; --i ) {
+            us::Change c;
+            c.id = i;
+            c.origin.kind = us::Origin::Kind::Transcript;
+            c.text = "n( " + std::to_string( i ) + " );";
+            h.changes.push_back( c );
+        }
+        h.total = 60;
+        model.foldSession( at( 1, h ) );
+        for( int rows = 12; rows <= 60; ++rows ) {
+            model.setGeometry( 120, rows );
+            Event event;
+            event.kind = Event::Kind::Key;
+            event.key.code = rows % 2 ? Key::Code::End : Key::Code::Home;
+            (void) fold( model, event );
+            bool valid = false;
+            const ScrollView v = model.observeFocusedScroll( valid );
+            UT_CHECK_MSG( !valid || v.cursorVisible(), "the cursor is out of view at " << rows );
+            const std::string screen = view( model ).toText();
+            if( valid ) {
+                UT_CHECK_MSG( mentions( screen, rows % 2 ? "1  typed n( 1 );" : "60  typed n( 60 );" ),
+                              "the change under the cursor is not drawn at " << rows );
+                UT_CHECK_MSG( mentions( screen, "file11.ufy  differs on disk" ),
+                              "the file that differs is not drawn at " << rows );
+            }
+        }
     } );
 
     return registry.run( "lens image: save, load, insert and the confirmation "

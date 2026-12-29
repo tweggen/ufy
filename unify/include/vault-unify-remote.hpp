@@ -176,6 +176,8 @@ public:
     us::RequestId load( std::string path ) override;
     us::RequestId insert( std::string path, us::OverwritePolicy policy ) override;
     us::RequestId journal( std::string path, us::FoundJournal found ) override;
+    us::RequestId startup( std::string goal ) override;
+    us::RequestId history( us::HistoryFilter filter ) override;
 
     us::RequestId debug( us::DebugCommand command ) override;
 

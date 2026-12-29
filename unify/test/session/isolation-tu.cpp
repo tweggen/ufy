@@ -94,6 +94,8 @@ public:
     RequestId load( std::string ) override { return 0; }
     RequestId insert( std::string, OverwritePolicy ) override { return 0; }
     RequestId journal( std::string, FoundJournal ) override { return 0; }
+    RequestId startup( std::string ) override { return 0; }
+    RequestId history( HistoryFilter ) override { return 0; }
 
     RequestId debug( DebugCommand ) override { return 0; }
 };

@@ -84,6 +84,7 @@ struct ChangeEntry {
         , clauses( 0 )
         , errors( 0 )
         , open( false )
+        , wholeFile( false )
         , pClause( NULL )
         , targetEntry( 0 )
         , targetOrdinal( 0 )
@@ -124,6 +125,13 @@ struct ChangeEntry {
     uint32_t clauses;
     uint32_t errors;
     bool     open;
+
+    /**
+     * `text` is all of the file `uri` names, as it was read: an import, an
+     * insert, an image's `@module`. False for a text that only says it is
+     * from there -- an undo putting one predicate back.
+     */
+    bool     wholeFile;
 
     /**
      * Other spellings an `import` reached this text by: a second `import`
@@ -177,7 +185,7 @@ public:
     uint32_t openText( bool moduleText, const std::string& uri,
                        const boost::shared_ptr<const std::string>& text,
                        ChangeEntry::Policy policy, uint64_t generation,
-                       const std::string& canonicalKey );
+                       const std::string& canonicalKey, bool wholeFile );
 
     /** Close the innermost open TEXT, which must be `id`. */
     void closeText( uint32_t id, uint32_t errors );

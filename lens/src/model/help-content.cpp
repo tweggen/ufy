@@ -221,6 +221,25 @@ void HelpBook::addBuiltinTopics()
         "[[getting-started]].",
     } );
 
+    add( m_topics, "quitting", "Leaving lens", {
+        "C-x C-c leaves. With changes that are not saved it asks first:",
+        "",
+        "  y            leave. If a journal is kept -- it is, unless lens was",
+        "               started with --no-journal -- the next start offers",
+        "               the changes again; see [[image.journal]].",
+        "  d            leave, and delete that journal: the changes are gone.",
+        "               Only offered when there is a journal.",
+        "  n, Esc, C-g  stay.",
+        "",
+        "C-x C-c again, while it asks, is y.",
+        "",
+        "An edit in the Source panel that F3 has not sent is in no journal,",
+        "and is lost by leaving. The dialog names it.",
+        "",
+        "With an engine in another process the world stays there, so only",
+        "such an edit is asked about. See [[remote]] and [[image.save]].",
+    } );
+
     add( m_topics, "config", "Rebinding keys: lens.toml", {
         "Every key lens binds -- its own, the panels', and any module's --",
         "can be bound to something else in a file, lens.toml:",
@@ -377,7 +396,11 @@ void HelpBook::addProfileTopic( const CommandTable& commands )
         const std::string keys = b.keys;
         const Command* command = commands.find( b.command );
         if( std::string( b.command ).empty() ) {
-            gone.push_back( keys );
+            bool begins = false;   /* C-k does something still: it begins C-k b */
+            for( const ProfileBinding& other : keyProfileBindings( "borland" ) ) {
+                begins = begins || std::string( other.keys ).compare( 0, keys.size() + 1, keys + " " ) == 0;
+            }
+            if( !begins ) { gone.push_back( keys ); }
         } else if( command ) {
             topic.lines.push_back( "  " + keys + std::string( keys.size() < 8 ? 8 - keys.size() : 1, ' ' )
                                    + command->title() );
@@ -391,6 +414,9 @@ void HelpBook::addProfileTopic( const CommandTable& commands )
         "",
         "M- is Alt, C- is Ctrl and S- is Shift. Each tile shows the number",
         "that Alt finds it by. " + without + " do nothing.",
+        "",
+        "Ctrl may stay down for the second key: C-k C-b is C-k b. The keys",
+        "that edit are for the Source panel; [[editing]] says what they do.",
         "",
         "Zoom keeps the other tiles: the same key brings them back, and the",
         "next-tile key leafs through them one at a time.",

@@ -927,6 +927,14 @@ if(BASH_PROGRAM)
     )
     set_tests_properties(lens-config PROPERTIES TIMEOUT 60)
 
+    # Leaving with changes unsaved: what the answer leaves on the disk.
+    add_test(
+        NAME lens-quit
+        COMMAND "${BASH_PROGRAM}" "${CMAKE_CURRENT_SOURCE_DIR}/test/check-quit.sh"
+                "$<TARGET_FILE:unify-lens>"
+    )
+    set_tests_properties(lens-quit PROPERTIES TIMEOUT 60)
+
     # G1.3 on the screen: an equivalence between two runs, so a script
     # rather than a golden -- it stays true when the screen changes.
     add_test(

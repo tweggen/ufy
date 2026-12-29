@@ -536,5 +536,36 @@ int main()
         UT_CHECK_EQ( core.answers( "colour( $c )" ), std::string( "$c=red\n" ) );
     } );
 
+    registry.add( "a startup goal set and never saved is in the journal, and is a change", []() {
+        Scratch scratch;
+        const std::string image = scratch.path( "a.ufyimg" );
+        const std::string j = scratch.path( "a.ufyjournal" );
+        const auto startup = []( Core& core, const std::string& goal ) {
+            const us::RequestId req = core.session.startup( goal );
+            core.session.waitUntilQuiet();
+            const std::vector<us::StartupSet> set = core.rec.forRequest<us::StartupSet>( req );
+            UT_CHECK( set.size() == 1 && set[0].goal == goal );
+        };
+        {
+            Core core;
+            journal( core, j, us::FoundJournal::Ask );
+            core.transcript( "colour( red );\n" );
+            core.save( image, "first" );
+            UT_CHECK( !exists( j ) );
+            startup( core, "second" );
+            UT_CHECK( contains( readFile( j ), "@startup second" ) );
+            startup( core, "first" );       // the image's again: nothing to keep
+            UT_CHECK( !exists( j ) );
+            startup( core, "third" );
+            core.transcript( "colour( green );\n" );
+            UT_CHECK( contains( readFile( j ), "@startup third" ) );
+            startup( core, "fourth" );      // after a change, written whole again
+            bfs::copy_file( j, scratch.path( "kept.ufyjournal" ) );
+        }
+        us::Loaded loaded;
+        recovered( scratch.path( "kept.ufyjournal" ), scratch.path( "r.ufyimg" ), &loaded );
+        UT_CHECK_EQ( loaded.startupGoal, std::string( "fourth" ) );
+    } );
+
     return registry.run( "unify engine: the journal and its recovery (lens G4.13)" ) == 0 ? 0 : 1;
 }

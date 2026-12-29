@@ -22,6 +22,11 @@ const std::string VarTerm::toContextString(
     const UnifyContext* pUCStackTop,
     const UnifyContext* pUCTerm ) const
 {
+    if( !pUCStackTop ) {
+        // A resolved term (resolveTermGrounded()) has no bindings to look
+        // up: what is still a variable in it is unbound.
+        return toString();
+    }
     UnifyContextId uidOrg;
     if( pUCTerm ) {
         uidOrg = pUCTerm->getUnifyContextId();
@@ -332,10 +337,11 @@ UnifyResult VarTerm::unifyVarTerm(
         if( !spOtherInstance ) {
             /*
              * Neither term has an instance created.
-             * Both have iids. Override the other variable binding
-             * with my iid (also could be other way round).
+             * Both have iids. Make mine stand for the other's (also could
+             * be other way round) -- for every variable that shares it, not
+             * only for the one at hand.
              */
-            pUCStackTop->bindVarBindingUsing( aidOther, iidMine );
+            pUCStackTop->joinInstances( iidOther, iidMine );
             // unifies.
             return UnifyLast;
         } else /* !spOtherInstance */ {

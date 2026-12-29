@@ -32,6 +32,15 @@ set(UNIFY_GOLDEN_RUNNER "${CMAKE_CURRENT_SOURCE_DIR}/run-golden-test.sh")
 set(UNIFY_GOLDEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/golden")
 set(UNIFY_MODULE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+# The examples in LANGUAGE.md's builtin reference, which is also lens's help.
+add_test(
+    NAME unify-language-examples
+    COMMAND "${BASH_PROGRAM}" "${CMAKE_CURRENT_SOURCE_DIR}/check-language-examples.sh"
+            "$<TARGET_FILE:unify-run>"
+            "${UNIFY_MODULE_DIR}/LANGUAGE.md"
+)
+set_tests_properties(unify-language-examples PROPERTIES TIMEOUT 60)
+
 # name -> path to the .ufy program (relative to the module root).
 set(UNIFY_GOLDEN_TESTS
     "test-engine|${UNIFY_MODULE_DIR}/test-engine.ufy"

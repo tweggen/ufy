@@ -76,6 +76,67 @@ public:
      */
     void insertStep( const std::string& text );
 
+    /** The whole line the point is on, newline and all; a kill, as C-k is.
+     *  The point keeps its column, on the line that moves up. */
+    bool deleteLine();
+
+    /** From the point: a word and the blanks after it, or the blanks, or one
+     *  other character and the blanks after it; at the end of a line, the
+     *  newline. A kill. */
+    bool deleteWordRight();
+
+    /** A newline after the point, which stays: the rest of the line moves
+     *  down. */
+    void openLine();
+
+    // -- the block ------------------------------------------------------------
+
+    /*
+     * Turbo Pascal's block: two marks, set separately, that stay on their
+     * text while the cursor goes elsewhere and the text around them changes
+     * -- so it is marked in one place and copied or moved to where the
+     * cursor then is. Not a selection: typing does not replace it.
+     */
+    void setBlockBegin();
+    void setBlockEnd();
+    /** The word the point is on or right after; false if there is none. */
+    bool markWord();
+    void toggleBlockHidden();
+
+    /** There is a block, and it is not hidden: what the rest work on. */
+    bool blockVisible() const;
+    std::size_t blockBegin() const;
+    std::size_t blockEnd() const;
+    std::string blockText() const;
+
+    /** `text` at the point, and the block then. One undo step. */
+    void insertBlock( const std::string& text );
+    /** To the point; the copy is the block then. One undo step. */
+    bool copyBlock();
+    /** To the point; false when that is in the block. One undo step. */
+    bool moveBlock();
+    /** Into the kill ring, so yank brings it back. */
+    bool deleteBlock();
+
+    // -- finding ---------------------------------------------------------------
+
+    enum class Found { No, Yes, Wrapped };
+
+    /**
+     * The next `what` at or after the point, going on from the start of the
+     * text if there is none; the point goes to its end, so that asking
+     * again finds the one after. Exact, and only whole characters.
+     */
+    Found find( const std::string& what );
+
+    /**
+     * Every `what` in the block if one is visible, else in the text; the
+     * point and the block stay on their text. One undo step.
+     *
+     * @return how many
+     */
+    std::size_t replaceAll( const std::string& what, const std::string& with );
+
     // -- movement -------------------------------------------------------------
 
     void setPoint( std::size_t offset );      //!< clamped, snapped back to a boundary
@@ -118,6 +179,9 @@ private:
         std::string text;
         std::size_t pointBefore = 0;
         std::size_t pointAfter = 0;
+        /** One step with the change before it: a move is a deletion and an
+         *  insertion, and undoing half of it would leave neither text. */
+        bool        joined = false;
     };
 
     /** What the last edit was, so the next one knows whether it continues it. */
@@ -134,6 +198,17 @@ private:
     void record( const Change& change, Burst burst );
     void apply( const Change& change, bool forward );
     void endBurst();
+
+    /** Erase or insert as a step of its own, leaving the point at `pointAfter`
+     *  (snapped to a character). */
+    std::string eraseStep( std::size_t from, std::size_t to, std::size_t pointAfter );
+    void insertStepAt( std::size_t at, const std::string& text, std::size_t pointAfter,
+                       bool joined );
+    /** eraseStep(), into the kill ring: onto its newest entry if `append`. */
+    void kill( std::size_t from, std::size_t to, std::size_t pointAfter, bool append );
+    /** Where `what` next is whole characters, in [from, to); npos if nowhere. */
+    std::size_t findWhole( const std::string& text, const std::string& what,
+                           std::size_t from, std::size_t to ) const;
 
     std::size_t previousBoundary( std::size_t offset ) const;
     std::size_t nextBoundary( std::size_t offset ) const;
@@ -156,6 +231,12 @@ private:
     std::vector<Change> m_undo;
     std::vector<Change> m_redo;
     Burst m_burst = Burst::None;
+
+    /** The block's marks. Kept by rawInsert and rawErase, so every edit,
+     *  undo included, moves them. npos until set. */
+    std::size_t m_blockBegin = std::string::npos;
+    std::size_t m_blockEnd = std::string::npos;
+    bool m_blockHidden = false;
 
     std::deque<std::string> m_killRing;
     bool m_killing = false;      //!< the last command was a kill

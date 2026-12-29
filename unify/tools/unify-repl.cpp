@@ -39,7 +39,7 @@
  * exactly as in a batch run. On top of that -- and this is the one place
  * where the REPL genuinely shows more than `unify-run program.ufy` does --
  * every finished query reports its variable bindings, one line per
- * solution, from SolveJob::getSolutionList(), followed by a solution
+ * solution, from SolveJob::getGroundedSolutions(), followed by a solution
  * count. That is what makes a query at the prompt useful without having
  * to litter it with `print(...)` calls.
  */
@@ -68,7 +68,7 @@
  * Private engine headers (live in src/, not include/); reachable here the
  * same way the module's own .cpp files reach them -- see the identical
  * note in unify-run.cpp.
- *   - vault-unify-solvejob.hpp: SolveJob::getSolutionList()/getErrorCount(),
+ *   - vault-unify-solvejob.hpp: SolveJob::getGroundedSolutions()/getErrorCount(),
  *     i.e. everything the per-query report below is made of.
  *   - vault-unify-debug.hpp: vault-unify.hpp only forward-declares
  *     `class FileDebugInfo;`; the full definition is needed to construct
@@ -361,7 +361,7 @@ struct SessionCounters {
  * True for the variables the parser invents while desugaring (`$__0`,
  * `$__1`, ... -- see ClauseContext::nextAnonVarName() in
  * vault-unify-parser.hpp). They appear in a goal's term tree, and
- * therefore in SolveJob::getSolutionList(), exactly like the ones the user
+ * therefore in SolveJob::getGroundedSolutions(), exactly like the ones the user
  * typed, but they are an implementation detail of `if`/`for`/`foreach`/
  * member-deref lowering and would be pure noise at the prompt.
  */
@@ -380,39 +380,29 @@ bool isInternalVarName( const std::string& strName )
  */
 void reportQueryResult( vault::unify::SolveJob* pSolveJob )
 {
-    vault::unify::SolveJob::SolutionListPtr spSolutions =
-        pSolveJob->getSolutionList();
+    const vault::unify::SolveJob::GroundedSolutions solutions =
+        pSolveJob->getGroundedSolutions();
+    const size_t solutionCount = solutions.size();
 
-    int solutionCount = 0;
-    if( spSolutions ) {
-        vault::unify::SolveJob::SolutionList::const_iterator it, itEnd = spSolutions->end();
-        for( it = spSolutions->begin(); it != itEnd; ++it ) {
-            ++solutionCount;
-            const vault::unify::SolveJob::SolutionMapPtr& spMap = *it;
-            if( !spMap ) {
+    for( const auto& bindings : solutions ) {
+        // Sorted by variable name (BindingMap is a std::map) -- a stable
+        // order the user can rely on, rather than whatever order the goal's
+        // term tree happened to be visited in.
+        std::string strLine;
+        for( const auto& binding : bindings ) {
+            // An unbound variable has nothing to say here: `$x = $x`.
+            if( isInternalVarName( binding.first )
+                || dynamic_cast<const vault::unify::VarTerm*>( binding.second ) ) {
                 continue;
             }
-
-            // SolutionMap is a std::map, so this comes out sorted by
-            // variable name -- a stable order the user can rely on,
-            // rather than whatever order the goal's term tree happened to
-            // be visited in.
-            std::string strLine;
-            vault::unify::SolveJob::SolutionMap::const_iterator itVar, itVarEnd = spMap->end();
-            for( itVar = spMap->begin(); itVar != itVarEnd; ++itVar ) {
-                if( isInternalVarName( itVar->first ) ) {
-                    continue;
-                }
-                if( !strLine.empty() ) {
-                    strLine += ", ";
-                }
-                strLine += itVar->first;
-                strLine += " = ";
-                strLine += itVar->second;
-            }
             if( !strLine.empty() ) {
-                printf( "%s\n", strLine.c_str() );
+                strLine += ", ";
             }
+            // Spelled as `print` spells it.
+            strLine += binding.first + " = " + binding.second->toContextString( NULL, NULL );
+        }
+        if( !strLine.empty() ) {
+            printf( "%s\n", strLine.c_str() );
         }
     }
 
@@ -421,7 +411,7 @@ void reportQueryResult( vault::unify::SolveJob* pSolveJob )
     } else if( 1 == solutionCount ) {
         printf( "-- 1 solution\n" );
     } else {
-        printf( "-- %d solutions\n", solutionCount );
+        printf( "-- %zu solutions\n", solutionCount );
     }
 
     const int errorCount = pSolveJob->getErrorCount();

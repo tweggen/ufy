@@ -134,7 +134,7 @@ public:
                     m_lastQuery = transcript().liveQuery;
                 }
             }
-            if ( !m_issued.empty() && m_autoSettle ) {
+            if ( ( !m_issued.empty() || m_model.hasRequests() ) && m_autoSettle ) {
                 settle();
             }
         }

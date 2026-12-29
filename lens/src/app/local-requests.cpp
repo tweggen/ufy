@@ -69,6 +69,14 @@ LocalAnswer answerTo( const CommandRequest& request )
 LocalAnswer readFile( const CommandRequest& request )
 {
     LocalAnswer answer = answerTo( request );
+    /* A directory opens and reads as nothing; a FIFO would stop lens until
+     * somebody wrote to it. */
+    std::error_code error;
+    const std::filesystem::file_status status = std::filesystem::status( request.path, error );
+    if( std::filesystem::is_directory( status ) || std::filesystem::is_fifo( status ) ) {
+        answer.why = "cannot read " + request.path + ": it is not a file";
+        return answer;
+    }
     std::ifstream in( request.path.c_str(), std::ios::binary );
     if( !in ) {
         answer.why = "cannot read " + request.path;

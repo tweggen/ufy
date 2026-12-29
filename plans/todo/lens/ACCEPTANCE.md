@@ -668,8 +668,8 @@ Three harnesses, all in the repo's established golden style
 > - the panel's unsaved state, and the dialog's "(+N more)" when its tile
 >   is too short.
 >
-> The Image panel does not yet show the drift markers or the change list
-> from UI.md section 3; see the dated note there. `insert` is `i` in the
+> The Image panel did not show the drift markers or the change list from
+> UI.md section 3 until 2026-12-29; see the dated notes there. `insert` is `i` in the
 > panel and in the menu, and `F3` stays Redefine.
 >
 > **Discharged: G4.10, G4.12 and H.**

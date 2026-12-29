@@ -619,6 +619,31 @@ std::string startSession( SessionBridge& bridge, const Options& options )
 }
 
 
+/**
+ * The user left with `d`: the journal of this session, and only that, goes.
+ *
+ * On destruction, and declared before the bridge -- so when the session is
+ * gone and will not write the file again.
+ */
+class JournalDiscard {
+public:
+    ~JournalDiscard()
+    {
+        if( !m_path.empty() ) {
+            std::remove( m_path.c_str() );
+        }
+    }
+    void noteQuit( const Model& model )
+    {
+        if( model.quitting() && model.discardingJournal() ) {
+            m_path = model.image().journal;
+        }
+    }
+private:
+    std::string m_path;
+};
+
+
 int runScript( const Options& options )
 {
     /*
@@ -654,6 +679,7 @@ int runScript( const Options& options )
     const std::string historyPath = historyPathFor( options, false );
     loadHistory( model, historyPath );
 
+    JournalDiscard discard;   /* before the bridge, so it acts after it */
     SessionBridge bridge;
     if( options.session ) {
         const std::string error = startSession( bridge, options );
@@ -787,7 +813,7 @@ int runScript( const Options& options )
 
             const std::vector<CommandRequest> requests = fold( model, event );
             dispatchRequests( model, requests, [ & ]( const CommandRequest& r ) { bridge.issue( model, r ); } );
-            if( !requests.empty() ) {
+            if( !requests.empty() || model.hasRequests() ) {
                 settle();
             }
             emitTrace( step.keys[k].toString() );
@@ -797,6 +823,7 @@ int runScript( const Options& options )
             break;
         }
     }
+    discard.noteQuit( model );
 
     settle();
     checkMonochrome( "the script" );
@@ -879,6 +906,7 @@ int runInteractive( const Options& options )
         return status;
     };
 
+    JournalDiscard discard;   /* before the bridge, so it acts after it */
     SessionBridge bridge;
     if( options.session ) {
         const std::string sessionError = startSession( bridge, options );
@@ -940,6 +968,7 @@ int runInteractive( const Options& options )
             break;
         }
     }
+    discard.noteQuit( model );
 
     return finish( 0 );
 }

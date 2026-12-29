@@ -47,6 +47,8 @@ void EditBuffer::setText( const std::string& text )
     m_killing = false;
     m_vertical = false;
     m_linesValid = false;
+    m_blockBegin = m_blockEnd = std::string::npos;
+    m_blockHidden = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +117,9 @@ void EditBuffer::rawInsert( std::size_t at, const std::string& text )
     std::copy( text.begin(), text.end(), m_storage.begin() + (std::ptrdiff_t) m_gapStart );
     m_gapStart += text.size();
     m_linesValid = false;
+    /* Text put against either edge of the block is outside it. */
+    if( m_blockBegin != std::string::npos && m_blockBegin >= at ) { m_blockBegin += text.size(); }
+    if( m_blockEnd != std::string::npos && m_blockEnd > at )      { m_blockEnd += text.size(); }
 }
 
 
@@ -125,6 +130,11 @@ std::string EditBuffer::rawErase( std::size_t at, std::size_t count )
                             m_storage.begin() + (std::ptrdiff_t)( m_gapEnd + count ) );
     m_gapEnd += count;
     m_linesValid = false;
+    for( std::size_t* mark : { &m_blockBegin, &m_blockEnd } ) {
+        if( *mark != std::string::npos && *mark > at ) {
+            *mark = *mark > at + count ? *mark - count : at;
+        }
+    }
     return gone;
 }
 
@@ -321,11 +331,15 @@ bool EditBuffer::undo()
     m_vertical = false;
     endBurst();
     if( m_undo.empty() ) { return false; }
-    const Change change = m_undo.back();
-    m_undo.pop_back();
-    apply( change, false );
-    m_point = change.pointBefore;
-    m_redo.push_back( change );
+    bool more = true;
+    while( more && !m_undo.empty() ) {
+        const Change change = m_undo.back();
+        m_undo.pop_back();
+        apply( change, false );
+        m_point = change.pointBefore;
+        m_redo.push_back( change );
+        more = change.joined;
+    }
     return true;
 }
 
@@ -336,11 +350,13 @@ bool EditBuffer::redo()
     m_vertical = false;
     endBurst();
     if( m_redo.empty() ) { return false; }
-    const Change change = m_redo.back();
-    m_redo.pop_back();
-    apply( change, true );
-    m_point = change.pointAfter;
-    m_undo.push_back( change );
+    do {
+        const Change change = m_redo.back();
+        m_redo.pop_back();
+        apply( change, true );
+        m_point = change.pointAfter;
+        m_undo.push_back( change );
+    } while( !m_redo.empty() && m_redo.back().joined );
     return true;
 }
 
@@ -423,23 +439,307 @@ bool EditBuffer::killLine()
     } else {
         while( to < n && byteAt( to ) != '\n' ) { ++to; }
     }
-    Change change;
-    change.inserted = false;
-    change.at = m_point;
-    change.pointBefore = m_point;
-    change.text = rawErase( m_point, to - m_point );
-    change.pointAfter = snapBack( m_point );
-    m_point = change.pointAfter;
-    record( change, Burst::None );
-
-    if( m_killing && !m_killRing.empty() ) {
-        m_killRing.front() += change.text;
-    } else {
-        m_killRing.push_front( change.text );
-        while( m_killRing.size() > kKillRingDepth ) { m_killRing.pop_back(); }
-    }
+    kill( m_point, to, m_point, m_killing );
     m_killing = true;
     return true;
+}
+
+
+void EditBuffer::kill( std::size_t from, std::size_t to, std::size_t pointAfter, bool append )
+{
+    const std::string gone = eraseStep( from, to, pointAfter );
+    if( append && !m_killRing.empty() ) {
+        m_killRing.front() += gone;
+    } else {
+        m_killRing.push_front( gone );
+        while( m_killRing.size() > kKillRingDepth ) { m_killRing.pop_back(); }
+    }
+}
+
+
+std::string EditBuffer::eraseStep( std::size_t from, std::size_t to, std::size_t pointAfter )
+{
+    Change change;
+    change.inserted = false;
+    change.at = from;
+    change.pointBefore = m_point;
+    change.text = rawErase( from, to - from );
+    change.pointAfter = snapBack( std::min( pointAfter, size() ) );
+    m_point = change.pointAfter;
+    record( change, Burst::None );
+    return change.text;
+}
+
+
+void EditBuffer::insertStepAt( std::size_t at, const std::string& text, std::size_t pointAfter,
+                               bool joined )
+{
+    Change change;
+    change.inserted = true;
+    change.at = at;
+    change.text = text;
+    change.pointBefore = m_point;
+    change.joined = joined;
+    rawInsert( at, text );
+    change.pointAfter = snapBack( std::min( pointAfter, size() ) );
+    m_point = change.pointAfter;
+    record( change, Burst::None );
+}
+
+
+bool EditBuffer::deleteLine()
+{
+    m_vertical = false;
+    const std::size_t index = pointLine();
+    const std::size_t from = lineStart( index );
+    const std::size_t to = lineStart( index + 1 );   // past the last line: the end
+    if( from == to ) { return false; }
+    setVerticalGoal();
+    const std::size_t goal = m_goalColumn;
+    kill( from, to, from, m_killing );
+    m_point = offsetAtColumn( index, goal );
+    m_undo.back().pointAfter = m_point;
+    m_killing = true;
+    return true;
+}
+
+
+bool EditBuffer::deleteWordRight()
+{
+    m_vertical = false;
+    const std::size_t n = size();
+    if( m_point >= n ) { return false; }
+    const auto blank = [ this ]( std::size_t at ) {
+        return byteAt( at ) == ' ' || byteAt( at ) == '\t';
+    };
+    std::size_t to = m_point;
+    if( byteAt( to ) == '\n' ) {
+        ++to;
+    } else {
+        if( wordByte( byteAt( to ) ) ) {
+            while( to < n && wordByte( byteAt( to ) ) ) { to = nextBoundary( to ); }
+        } else if( !blank( to ) ) {
+            to = nextBoundary( to );
+        }
+        while( to < n && blank( to ) ) { to = nextBoundary( to ); }
+    }
+    kill( m_point, to, m_point, m_killing );
+    m_killing = true;
+    return true;
+}
+
+
+void EditBuffer::openLine()
+{
+    m_killing = false;
+    m_vertical = false;
+    insertStepAt( m_point, "\n", m_point, false );
+}
+
+// ---------------------------------------------------------------------------
+// The block
+// ---------------------------------------------------------------------------
+
+void EditBuffer::setBlockBegin()
+{
+    m_killing = false;
+    m_blockBegin = m_point;
+    m_blockHidden = false;
+}
+
+
+void EditBuffer::setBlockEnd()
+{
+    m_killing = false;
+    m_blockEnd = m_point;
+    m_blockHidden = false;
+}
+
+
+bool EditBuffer::markWord()
+{
+    m_killing = false;
+    std::size_t from = m_point;
+    std::size_t to = m_point;
+    while( from > 0 && wordByte( byteAt( previousBoundary( from ) ) ) ) { from = previousBoundary( from ); }
+    while( to < size() && wordByte( byteAt( to ) ) ) { to = nextBoundary( to ); }
+    if( from == to ) { return false; }
+    m_blockBegin = from;
+    m_blockEnd = to;
+    m_blockHidden = false;
+    return true;
+}
+
+
+void EditBuffer::toggleBlockHidden()
+{
+    m_killing = false;
+    m_blockHidden = !m_blockHidden;
+}
+
+
+/* An edit can put a mark inside a character -- an accent typed after a letter
+ * that ended the block. The block is then all of that character. */
+std::size_t EditBuffer::blockBegin() const
+{
+    return m_blockBegin == std::string::npos ? 0 : snapBack( m_blockBegin );
+}
+
+
+std::size_t EditBuffer::blockEnd() const
+{
+    return m_blockEnd == std::string::npos ? 0 : snapForward( m_blockEnd );
+}
+
+
+bool EditBuffer::blockVisible() const
+{
+    return !m_blockHidden && m_blockBegin != std::string::npos
+        && m_blockEnd != std::string::npos && m_blockBegin < m_blockEnd;
+}
+
+
+std::string EditBuffer::blockText() const
+{
+    return blockVisible() ? text().substr( blockBegin(), blockEnd() - blockBegin() )
+                          : std::string();
+}
+
+
+void EditBuffer::insertBlock( const std::string& text )
+{
+    m_killing = false;
+    m_vertical = false;
+    const std::size_t at = m_point;
+    insertStepAt( at, text, at, false );
+    m_blockBegin = at;
+    m_blockEnd = at + text.size();
+    m_blockHidden = false;
+}
+
+
+bool EditBuffer::copyBlock()
+{
+    m_killing = false;
+    m_vertical = false;
+    if( !blockVisible() ) { return false; }
+    insertBlock( blockText() );
+    return true;
+}
+
+
+bool EditBuffer::moveBlock()
+{
+    m_killing = false;
+    m_vertical = false;
+    if( !blockVisible() ) { return false; }
+    const std::size_t from = blockBegin();
+    const std::size_t to = blockEnd();
+    if( m_point >= from && m_point <= to ) { return false; }
+    const std::size_t at = m_point < from ? m_point : m_point - ( to - from );
+    const std::string block = eraseStep( from, to, at );
+    insertStepAt( at, block, at, true );
+    m_blockBegin = at;
+    m_blockEnd = at + block.size();
+    return true;
+}
+
+
+bool EditBuffer::deleteBlock()
+{
+    m_killing = false;
+    m_vertical = false;
+    if( !blockVisible() ) { return false; }
+    const std::size_t from = blockBegin();
+    const std::size_t to = blockEnd();
+    kill( from, to,
+          m_point <= from ? m_point : m_point >= to ? m_point - ( to - from ) : from, false );
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Finding
+// ---------------------------------------------------------------------------
+
+std::size_t EditBuffer::findWhole( const std::string& text, const std::string& what,
+                                   std::size_t from, std::size_t to ) const
+{
+    if( what.empty() ) { return std::string::npos; }
+    for( std::size_t at = text.find( what, from );
+         at != std::string::npos && at + what.size() <= to; at = text.find( what, at + 1 ) ) {
+        if( onBoundary( at ) && onBoundary( at + what.size() ) ) { return at; }
+    }
+    return std::string::npos;
+}
+
+
+EditBuffer::Found EditBuffer::find( const std::string& what )
+{
+    const std::string all = text();
+    Found found = Found::Yes;
+    std::size_t at = findWhole( all, what, m_point, all.size() );
+    if( at == std::string::npos ) {
+        found = Found::Wrapped;
+        at = findWhole( all, what, 0, all.size() );
+    }
+    if( at == std::string::npos ) { return Found::No; }
+    setPoint( at + what.size() );
+    return found;
+}
+
+
+std::size_t EditBuffer::replaceAll( const std::string& what, const std::string& with )
+{
+    m_killing = false;
+    m_vertical = false;
+    const std::string all = text();
+    const bool inBlock = blockVisible();
+    const std::size_t end = inBlock ? blockEnd() : all.size();
+
+    std::vector<std::size_t> places;
+    for( std::size_t at = findWhole( all, what, inBlock ? blockBegin() : 0, end );
+         at != std::string::npos; at = findWhole( all, what, at + what.size(), end ) ) {
+        places.push_back( at );
+    }
+    if( places.empty() || what == with ) { return places.size(); }
+
+    /* Where an offset into the old text is in the new one; one inside a
+     * replaced piece goes to the piece's end. */
+    const auto moved = [ & ]( std::size_t offset ) {
+        if( offset == std::string::npos ) { return offset; }
+        std::size_t before = 0;
+        while( before < places.size() && places[before] + what.size() <= offset ) { ++before; }
+        std::size_t to = offset;
+        if( before < places.size() && places[before] < offset ) {
+            to = places[before] + what.size();
+            ++before;
+        }
+        return to - before * what.size() + before * with.size();
+    };
+
+    /* One span out and one in, whatever the count: from the first to the last. */
+    const std::size_t first = places.front();
+    const std::size_t last = places.back() + what.size();
+    std::string span;
+    std::size_t at = first;
+    for( std::size_t place : places ) {
+        span.append( all, at, place - at );
+        span += with;
+        at = place + what.size();
+    }
+    const std::size_t point = moved( m_point );
+    const std::size_t begin = moved( m_blockBegin );
+    const std::size_t finish = moved( m_blockEnd );
+    eraseStep( first, last, first );
+    if( span.empty() ) {
+        m_point = snapBack( std::min( point, size() ) );
+        m_undo.back().pointAfter = m_point;
+    } else {
+        insertStepAt( first, span, point, true );
+    }
+    m_blockBegin = begin;
+    m_blockEnd = finish;
+    return places.size();
 }
 
 

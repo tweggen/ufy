@@ -87,6 +87,8 @@ std::string d( const us::CatalogueEntry& v )
       << v.generation << "}";
     return o.str();
 }
+std::string d( const us::ModuleFile& v );
+std::string d( const us::Change& v );
 template <typename T>
 std::string dv( const std::vector<T>& v )
 {
@@ -106,7 +108,7 @@ std::string d( const us::Capabilities& v )
     std::ostringstream o;
     o << "Caps{" << v.coreName << "," << v.coreVersion << "," << v.location << ","
       << v.debug << v.structuredSolutions << v.realDemand << v.realCancel
-      << v.images << v.journal << v.compact << v.retention << ","
+      << v.images << v.journal << v.compact << v.retention << v.history << ","
       << v.defaultListingPageSize << "," << v.resumeBufferEvents << ","
       << dv( v.builtins ) << "," << v.retainedQueries << "," << v.liveRequests << "}";
     return o.str();
@@ -202,6 +204,29 @@ std::string d( const us::JournalFound& v )
       << v.droppedBytes << "}";
     return o.str();
 }
+std::string d( const us::ModuleFile& v )
+{
+    return "File{" + v.file + "," + std::to_string( int( v.state ) ) + "}";
+}
+std::string d( const us::Change& v )
+{
+    std::ostringstream o;
+    o << "Change{" << int( v.kind ) << "," << v.id << "," << v.generation << "," << d( v.origin )
+      << "," << int( v.policy ) << "," << v.text << "," << v.errors << "," << d( v.key ) << ","
+      << d( v.fact ) << "," << v.clauses << "}";
+    return o.str();
+}
+std::string d( const us::History& v )
+{
+    std::ostringstream o;
+    o << "History{" << v.req << "," << v.generation << "," << dv( v.files ) << ","
+      << dv( v.changes ) << "," << v.total << "}";
+    return o.str();
+}
+std::string d( const us::StartupSet& v )
+{
+    return "StartupSet{" + std::to_string( v.req ) + "," + v.goal + "}";
+}
 std::string d( const us::Event& e )
 {
     std::ostringstream o;
@@ -276,6 +301,10 @@ std::string d( const ur::RequestBody& b )
             o << r.path << "," << int( r.policy );
         } else if constexpr ( std::is_same_v<T, ur::Journal> ) {
             o << r.path << "," << int( r.found );
+        } else if constexpr ( std::is_same_v<T, ur::HistoryQ> ) {
+            o << r.filter.offset << "," << r.filter.limit;
+        } else if constexpr ( std::is_same_v<T, ur::Startup> ) {
+            o << r.goal;
         } else {
             o << d( r.command );
         }
@@ -405,6 +434,7 @@ us::Capabilities specimenCaps()
     c.journal = true;
     c.compact = true;
     c.retention = true;
+    c.history = true;
     c.defaultListingPageSize = 77;
     c.resumeBufferEvents = 88;
     c.builtins = { key( "print", 1, 0 ), key( "emit", 2, 1 ) };
@@ -497,6 +527,24 @@ std::vector<us::Event> specimenEvents()
         x.why = "why"; x.modules = 40; x.changes = 41; x.droppedBytes = 42;
         bodies.push_back( x );
     }
+    {
+        us::History x;
+        x.req = 43; x.generation = 44; x.total = 45;
+        x.files.push_back( us::ModuleFile{ "a.ufy", us::ModuleFile::State::Differs } );
+        x.files.push_back( us::ModuleFile{ "b.ufy", us::ModuleFile::State::Missing } );
+        us::Change text;
+        text.id = 46; text.generation = 47; text.origin = specimenOrigin();
+        text.policy = us::OverwritePolicy::ReplacePredicates;
+        text.text = "colour( red );"; text.errors = 48; text.clauses = 49;
+        x.changes.push_back( text );
+        us::Change retract;
+        retract.kind = us::Change::Kind::Retract;
+        retract.id = 50; retract.key = key( "r", 1, 2 );
+        retract.fact.kind = us::Value::Kind::Int; retract.fact.i = -51;
+        x.changes.push_back( retract );
+        bodies.push_back( x );
+    }
+    bodies.push_back( us::StartupSet{ 52, "main" } );
 
     std::vector<us::Event> events;
     us::Seq seq = 100;
@@ -549,7 +597,9 @@ std::vector<ur::RequestBody> specimenRequests()
         ur::Debug{ us::Step{ 71 } },
         ur::Debug{ us::StepOver{ 72 } },
         ur::Debug{ us::Continue{ 73 } },
-        ur::Debug{ us::StackAt{ 74 } } };
+        ur::Debug{ us::StackAt{ 74 } },
+        ur::HistoryQ{ us::HistoryFilter{ 75, 76 } },
+        ur::Startup{ "main" } };
 }
 
 std::vector<ur::ClientMessage> specimenClientMessages()
@@ -612,7 +662,7 @@ int main()
 
     registry.add( "every client message survives the trip, field for field", []() {
         const auto all = specimenClientMessages();
-        UT_CHECK_EQ( all.size(), std::size_t( 25 ) );
+        UT_CHECK_EQ( all.size(), std::size_t( 27 ) );
         for ( const auto& m : all ) {
             UT_CHECK_EQ( d( roundTrip( m ) ), d( m ) );
         }
@@ -739,12 +789,12 @@ int main()
 
     registry.add( "tags and enumerators out of range are refused", []() {
         std::string error;
-        // Request kind 14 does not exist (0..13).
+        // Request kind 16 does not exist (0..15).
         std::string unknownRequest;
         unknownRequest.push_back( 2 );   // Request
         unknownRequest.push_back( 1 );   // cseq
         unknownRequest.push_back( 1 );   // id
-        unknownRequest.push_back( 14 );  // kind
+        unknownRequest.push_back( 16 );  // kind
         UT_CHECK( refused<ur::ClientMessage>( unknownRequest, error ) );
         UT_CHECK_EQ( error, std::string( "an unknown request" ) );
 
