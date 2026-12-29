@@ -188,8 +188,8 @@ target_include_directories(vault-unify-core
         # a later phase, not this CMake port.
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
     PRIVATE
-        # ../include: the repo-wide shared headers, vendored from the vault
-        # repository's combine/include/. Only vault-unify-xdebug-tcp.cpp uses
+        # ../include: the repo-wide headers, once the vault repository's
+        # combine/include/. Only vault-unify-xdebug-tcp.cpp uses
         # it (vault::BoostAsioIoService from vault/vault.hpp); the
         # VAULT_NO_PPLX definition below keeps that header from dragging
         # cpprest's pplx in, which nothing here needs.

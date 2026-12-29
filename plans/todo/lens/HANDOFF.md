@@ -286,8 +286,8 @@ keys. Not done: asking at each place in a replace. Reading a file into the text 
   roadmap asked for. With it, from the same list: the engine shuts down
   instead of leaking itself and its thread, listeners can be removed, `Job`'s
   state is atomic, and a goal nothing defines is a warning in Diagnostics,
-  with the name it may be a slip for. **Left**: the thread fix in
-  `include/vault/vault.hpp`, which is the vault repository's file too.
+  with the name it may be a slip for. The thread fix in
+  `include/vault/vault.hpp` followed; that file is this repository's own.
 
 - **Fixed 2026-12-29: a restarted daemon could be sent an old request.** The
   proxy recorded a request as unacknowledged after its Ack had been read.

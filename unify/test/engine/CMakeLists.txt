@@ -319,3 +319,26 @@ if(NOT MSVC)
 endif()
 add_test(NAME unify-engine-session-demand COMMAND unify-engine-session-demand)
 set_tests_properties(unify-engine-session-demand PROPERTIES TIMEOUT 300)
+
+# include/vault/vault.hpp's io service. The header is POSIX only.
+if(NOT MSVC)
+    add_executable(unify-engine-io-service
+        "${CMAKE_CURRENT_SOURCE_DIR}/io-service-test.cpp"
+    )
+    set_target_properties(unify-engine-io-service PROPERTIES
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+    )
+    target_include_directories(unify-engine-io-service PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../include"
+    )
+    target_compile_definitions(unify-engine-io-service PRIVATE
+        VAULT_NO_PPLX
+        BOOST_THREAD_VERSION=4
+        BOOST_BIND_GLOBAL_PLACEHOLDERS
+    )
+    target_link_libraries(unify-engine-io-service PRIVATE vault-unify-core)
+    target_compile_options(unify-engine-io-service PRIVATE -Wall -Wextra)
+    add_test(NAME unify-engine-io-service COMMAND unify-engine-io-service)
+    set_tests_properties(unify-engine-io-service PROPERTIES TIMEOUT 60)
+endif()
