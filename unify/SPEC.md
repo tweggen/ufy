@@ -1103,6 +1103,16 @@ All verified by direct code reading, collected here for quick reference.
   threaded through one recursive call at once, and a genuine accumulator
   pattern layered on top of the same threaded `$limit`).
 
+- *(Fixed 2026-12-29.)* Two groups of equal variables, made equal to each
+  other before either had a value, stayed two for all but one variable:
+  `$a = $b; $c = $d; $a = $c; $b = 1; $d = 2;` succeeded, with one variable
+  both 1 and 2. `VarTerm::unifyVarTerm` mapped the one variable it was given
+  to the other group's `InstanceId`, and the rest of its group kept the old
+  one. It now records that one instance stands for the other
+  (`UnifyContext::joinInstances()`), in the context at hand, so that
+  backtracking parts them; `findVarBinding()` answers with the one that
+  stands. `test/engine/binding-test.cpp`.
+
 ---
 
 ## 11. Arrays and findall (ROADMAP Phase 2)

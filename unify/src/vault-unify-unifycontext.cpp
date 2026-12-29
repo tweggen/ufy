@@ -88,6 +88,22 @@ int UnifyContext::findVarInstance(
 }
 
 
+InstanceId UnifyContext::standingInstance( InstanceId iid ) const
+{
+    for( const UnifyContext* uc = this; uc && uc->m_anyJoined; ) {
+        std::map<InstanceId,InstanceId>::const_iterator it = uc->m_mapJoined.find( iid );
+        if( it == uc->m_mapJoined.end() ) {
+            uc = uc->m_pParentUnifyContext;
+        } else {
+            // What it was joined to may have been joined since, further down.
+            iid = it->second;
+            uc = this;
+        }
+    }
+    return iid;
+}
+
+
 int UnifyContext::bindVarBinding(
     AssignmentId aid,
     InstanceId& out_iid,
@@ -135,7 +151,7 @@ int UnifyContext::findVarBinding(
     if( iidRes ) {
         // Already instanciated?
         VAULT_UNIFY_DI( UNIFY, "UC %lld: Found.\n", (long long) m_uidUnifyContext );
-        out_iid = iidRes;
+        out_iid = m_anyJoined ? standingInstance( iidRes ) : iidRes;
         return 1;
     } else {
         VAULT_UNIFY_DI( UNIFY, "UC %lld: Not found.\n", (long long) m_uidUnifyContext );
@@ -400,6 +416,7 @@ UnifyContext::UnifyContext(
         const ExecutionState::ClauseIterator& itClause )
     : m_pParentUnifyContext( parentUnifyContext )
     , m_csTermToUnify( csTerm )
+    , m_anyJoined( parentUnifyContext && parentUnifyContext->m_anyJoined )
     , m_pGoal( NULL )
     , m_itClause( itClause )
     , m_isUnificationDone( false )

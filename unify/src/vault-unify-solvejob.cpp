@@ -78,6 +78,7 @@ SolveContext::SolveContext(
     , m_pMyGoalPart( pNewGoalPart )
     , m_csCurrent( csCurrent )
     , m_sliceCount( 0 )
+    , m_hasUnified( false )
     , m_traceCalled( false )
     , m_traceExited( false )
     , m_traceBacktracked( false )
@@ -669,7 +670,7 @@ int SolveJob::getDebugProperties( std::list<DebugProperty>& out_lsProperties, ui
                     for( it=pUC->m_mapVarMappings.begin(); it!=itEnd; ++it ) {
                         boost::shared_ptr<SingleVarInstance> spInstance;
                         AssignmentId aid = it->first;
-                        InstanceId iid = it->second;
+                        InstanceId iid = pUC->standingInstance( it->second );
                         pUC->findVarInstance( iid, spInstance );
                         DebugLocation debugLocation;
 
@@ -1223,6 +1224,9 @@ int SolveJob::performSlice()
              * When there is no next child clause to test, we finished
              * one depth-first branch. So pop out again.
              */
+            if( !sc->m_hasUnified ) {
+                warnIfUnknown( sc );
+            }
             discardTop( sc );
             continue;
         }
@@ -1410,6 +1414,7 @@ int SolveJob::performSlice()
                 nestedJob.setGoal( &nestedGoal );
                 // E8: stopping this job stops the search inside it.
                 nestedJob.m_spStop = m_spStop;
+                nestedJob.m_spLookedUp = m_spLookedUp;
                 nestedJob.startJob( m_pEngine );
                 // REGULAR is the default debug target state (Job::Job(),
                 // vault-unify-job.cpp) for a job never handed to a
@@ -1889,6 +1894,7 @@ int SolveJob::performSlice()
             /*
              * We only have a new goal part, if the clause had a right hand side.
              */
+            sc->m_hasUnified = true;
             SolveContext* scChild = NULL;
             
             bool haveNewGoal;
@@ -2158,6 +2164,47 @@ SolveJob::SolveJob()
  * silently treating it as "did not unify"). Increments the error count and
  * remembers the message so it can be retrieved via getLastError().
  */
+void SolveJob::warnIfUnknown( const SolveContext* sc )
+{
+    const ConsTerm* pGoal =
+        dynamic_cast<const ConsTerm*>( sc->m_csCurrent.getAbstractTerm() );
+    if( !pGoal ) {
+        return;
+    }
+    const std::string name = pGoal->getName().value();
+    const int arity = pGoal->getArity();
+    // The parser's own names are no slip of the user's; cut, findall, assert
+    // and retract come through here too, and are in no catalogue.
+    if( name.compare( 0, 2, "__" ) == 0
+        || !m_spLookedUp->insert( std::make_pair( name, arity ) ).second ) {
+        return;
+    }
+    std::string strSimilar;
+    if( m_spWorld->knowsPredicate( name, arity, strSimilar ) ) {
+        return;
+    }
+
+    Diagnostic diagnostic;
+    diagnostic.severity = Diagnostic::WARNING;
+    diagnostic.message = "nothing defines " + name + "/" + std::to_string( arity )
+                       + ", so it fails";
+    if( !strSimilar.empty() ) {
+        diagnostic.message += "; there is " + strSimilar;
+    }
+    diagnostic.column = 0;
+    const DebugLocation debugLocation = getDebugLocation();
+    diagnostic.uriFile = debugLocation.uriFile.empty() ? std::string( "<goal>" )
+                                                       : debugLocation.uriFile;
+    diagnostic.line = debugLocation.line;
+    m_lsDiagnostics.push_back( diagnostic );
+    if( m_pEngine ) {
+        // Silent without a sink, as runtime errors are: unify-run's output
+        // does not move.
+        m_pEngine->writeDiagnostic( diagnostic, Engine::DIAGNOSTIC_SILENT );
+    }
+}
+
+
 void SolveJob::recordError( const std::string& strError )
 {
     ++m_errorCount;

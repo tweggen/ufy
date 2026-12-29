@@ -18,6 +18,7 @@
 #include <boost/function.hpp>
 #include <boost/thread/condition_variable.hpp>
 #include <boost/thread/mutex.hpp>
+#include <boost/thread/recursive_mutex.hpp>
 #include <boost/thread/lock_guard.hpp>
 /*
  * Include what this header USES, not what happens to arrive with it.
@@ -2326,6 +2327,32 @@ public:
     std::map<AssignmentId,InstanceId> m_mapVarMappings;
 
     /**
+     * Two instances made one here: the first stands for the second from now
+     * on. Needed when two groups of equal variables are made equal and
+     * neither has a value -- mapping one variable anew would take it out of
+     * its group and leave the rest of the group behind.
+     *
+     * Only ever from one standing instance to another, neither with a
+     * value, so following it ends. In this context, like every binding, so
+     * backtracking parts them again.
+     */
+    std::map<InstanceId,InstanceId> m_mapJoined;
+
+    /// Whether m_mapJoined has an entry here or in any context above. Few
+    /// searches ever join two groups, and those that do not pay only this
+    /// look for it. A child is made after its parent's bindings are, so what
+    /// it copied when made stays true.
+    bool m_anyJoined;
+
+    void joinInstances( InstanceId iid, InstanceId iidStanding ) {
+        m_mapJoined[iid] = iidStanding;
+        m_anyJoined = true;
+    }
+
+    /** The instance that stands for `iid`: itself, unless joined. */
+    InstanceId standingInstance( InstanceId iid ) const;
+
+    /**
      * The map of variable instances.
      */ 
     std::map<InstanceId,boost::shared_ptr<SingleVarInstance> > m_mapVarInstances;
@@ -2681,6 +2708,16 @@ public:
                              CatalogueEntry& out_entry );
 
     /**
+     * Whether anything ever defined name/arity, in any module -- retired
+     * since or not, so a fact that comes and goes counts. If nothing did,
+     * `out_similar` is what there is instead that it may be a slip for, as
+     * `colour/1`: the same name with another arity, or else a name a letter
+     * or two away with this one; empty if there is none.
+     */
+    bool knowsPredicate( const std::string& name, int arity,
+                         std::string& out_similar );
+
+    /**
      * The module id for a source file, assigning one on first sight
      * (engine item E1).
      *
@@ -2989,8 +3026,7 @@ public:
      *
      * Passing NULL restores the default sink (stdout/stderr, byte-for-byte
      * as before E4). The caller retains ownership and must outlive the
-     * engine, or must clear the sink before dying -- there is no shutdown
-     * path to do it for them (ROADMAP 5.1).
+     * engine, or must shut it down or clear the sink before dying.
      */
     void setOutputSink( OutputSink* pOutputSink );
 
@@ -3080,7 +3116,28 @@ public:
     void emitChange( const std::string& );
 
     void addUserEventListener( UserEventListener* );
+
+    /**
+     * Once this returns the listener is not called again and may be
+     * deleted: a call in progress on another thread is waited for, so do
+     * not hold a lock the listener takes. A listener may remove itself, or
+     * another, from inside userEvent(). One not added is ignored.
+     */
     void removeUserEventListener( UserEventListener* );
+
+    /**
+     * Stop the worker threads for good and wait for them (ROADMAP 5.1).
+     *
+     * The job running now is asked to stop (Job::requestStop()) and its
+     * callback still comes; jobs still queued are let go without one. Call
+     * it before deleting anything a job's callback or a sink refers to.
+     * Safe to call twice.
+     *
+     * @return false if called on a worker thread, which cannot wait for
+     *     itself: it ends when the call that led here returns, and the
+     *     engine must not be deleted until it has.
+     */
+    bool shutdown();
 
     void emitEvent( const std::string& );
 
@@ -3180,10 +3237,23 @@ private:
      * Worker threads started by addWorkerThread(). Kept here so the
      * boost::thread objects stay alive for the life of the engine instead
      * of being destroyed (and calling std::terminate() on a still-joinable
-     * thread) as soon as addWorkerThread() returns.
-     * TXWTODO: join on engine shutdown (ROADMAP Phase 5.1)
+     * thread) as soon as addWorkerThread() returns. Joined by shutdown().
      */
     std::list<boost::thread*> m_lsWorkerThreads;
+
+    /// See shutdown(). Under m_mutex, as is the next.
+    bool m_isShutdown = false;
+
+    /// What the workers are in the middle of, for shutdown() to stop.
+    std::list<boost::shared_ptr<Job> > m_lsRunningJobs;
+
+    /**
+     * Held while listeners are called, which is what lets
+     * removeUserEventListener() promise that no call is in progress.
+     * Recursive: a listener may add or remove one. Never taken together
+     * with m_mutex.
+     */
+    boost::recursive_mutex m_listenerMutex;
 };
 
 
@@ -3238,6 +3308,12 @@ public:
     virtual int triggerRelease() = 0;
 
     /**
+     * Stop as soon as possible, from any thread. A job that cannot stop
+     * early runs on to its end.
+     */
+    virtual void requestStop() {}
+
+    /**
      * This returned m_idNextJob -- the STATIC counter -- not m_id.
      *
      * So every live job reported the same id, and that id changed
@@ -3274,13 +3350,15 @@ private:
     friend class Engine;
 
     JobId m_id;
-    State m_state;
+    /// Atomic, as is m_debugTargetState: the worker writes them between two
+    /// steps while a debugger or a session looks from another thread.
+    std::atomic<State> m_state;
     /// Engine item E14: atomic. Jobs are created by whichever thread
     /// submits one and destroyed on the worker.
     static std::atomic<JobId> m_idNextJob;
     boost::function<void (boost::shared_ptr<Job>)> m_onFinished;
     boost::function<void (boost::shared_ptr<Job>)> m_onPaused;
-    DebugListener::ChangeReason m_debugTargetState;
+    std::atomic<DebugListener::ChangeReason> m_debugTargetState;
 };
 
 
@@ -3298,9 +3376,9 @@ public:
 
     /**
      * ROADMAP Phase 1 (Ownership model), pass 2: frees the WorldChangeSink
-     * allocated by setupDone(). Does NOT delete m_pEngine: Engine's worker
-     * thread has no shutdown path yet (ROADMAP Phase 5.1), so the Engine is
-     * intentionally left alive/leaked, exactly as before this pass.
+     * allocated by setupDone(). ROADMAP Phase 5.1: also shuts the Engine
+     * down -- see Engine::shutdown() for what becomes of its jobs -- and
+     * deletes it, so nothing may use getEngine()'s result after this.
      * Releasing m_spWorld (a shared_ptr, decremented automatically via
      * normal member destruction after this body runs) triggers ~World()
      * once this is the last reference.
@@ -3313,8 +3391,7 @@ public:
      * Engine item E9 -- world reset (plans/todo/lens/IMAGE-FORMAT.md section
      * 7). Replace the World with a fresh, initialised one on the SAME Engine
      * and worker thread, which is what `load` needs: a new RuntimeContext
-     * would give a fresh World too, and leak an Engine and its thread each
-     * time (there is no Engine shutdown, ROADMAP 5.1).
+     * would give a fresh World too, but another Engine and thread with it.
      *
      * Nothing waits. A job queued or running against the old World holds
      * its own WorldPtr, so it finishes there, and the old World is destroyed
@@ -3405,7 +3482,7 @@ private:
 
     vault::unify::WorldPtr m_spWorld;
 
-    vault::unify::Engine* m_pEngine;
+    vault::unify::Engine* m_pEngine = nullptr;
 
     /// See queriesLaunched(). Only the parsing thread writes it.
     uint64_t m_nQueriesLaunched = 0;
@@ -3413,9 +3490,9 @@ private:
     /// See setQueryPreparer().
     boost::function<void (SolveJob&)> m_prepareQuery;
 
-    vault::unify::WorldChangeSink* m_pWorldChangeSink;
+    vault::unify::WorldChangeSink* m_pWorldChangeSink = nullptr;
 
-    vault::unify::ExecutionState* m_esRoot;
+    vault::unify::ExecutionState* m_esRoot = nullptr;
 
     // The import once-registry (ROADMAP Phase 2, "like #pragma once") is
     // the World's since engine item E13: see World::claimImport().

@@ -332,10 +332,11 @@ UnifyResult VarTerm::unifyVarTerm(
         if( !spOtherInstance ) {
             /*
              * Neither term has an instance created.
-             * Both have iids. Override the other variable binding
-             * with my iid (also could be other way round).
+             * Both have iids. Make mine stand for the other's (also could
+             * be other way round) -- for every variable that shares it, not
+             * only for the one at hand.
              */
-            pUCStackTop->bindVarBindingUsing( aidOther, iidMine );
+            pUCStackTop->joinInstances( iidOther, iidMine );
             // unifies.
             return UnifyLast;
         } else /* !spOtherInstance */ {

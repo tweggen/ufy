@@ -38,7 +38,6 @@ Job& Job::onPaused( boost::function<void (boost::shared_ptr<Job>)> onPaused )
 
 Job& Job::state( Job::State state )
 {
-    // TXWTODO: Mutex
     m_state = state;
     // Scheduler will call onFinish.
     return *this;
@@ -46,7 +45,6 @@ Job& Job::state( Job::State state )
 
 Job::State Job::state() const
 {
-    // TXWTODO: Mutex.
     return m_state;
 }
 
@@ -72,7 +70,6 @@ int Job::getDebugStack( std::list<StackFrame>& out_lsStack )
 
 int Job::setDebugTargetState( DebugListener::ChangeReason debugTargetState )
 {
-    // TXWTODO: Mutex
     m_debugTargetState = debugTargetState;
     return 0;
 }

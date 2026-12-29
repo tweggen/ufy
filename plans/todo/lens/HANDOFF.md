@@ -279,6 +279,15 @@ in a replace; reading a file into the text (`C-k r`).
   the whole goal, its beginning -- not where the mistake is; that needs the
   grammar to report how far it got.
 
+- **Fixed 2026-12-29: a wrong answer from the solver.** Two groups of equal
+  variables made equal before either had a value were joined at one variable
+  only (SPEC.md section 10). Found by the binding-machinery unit tests the
+  roadmap asked for. With it, from the same list: the engine shuts down
+  instead of leaking itself and its thread, listeners can be removed, `Job`'s
+  state is atomic, and a goal nothing defines is a warning in Diagnostics,
+  with the name it may be a slip for. **Left**: the thread fix in
+  `include/vault/vault.hpp`, which is the vault repository's file too.
+
 - **Fixed 2026-12-29: a restarted daemon could be sent an old request.** The
   proxy recorded a request as unacknowledged after its Ack had been read.
   Found by chasing a test that failed one run in thirty under load.

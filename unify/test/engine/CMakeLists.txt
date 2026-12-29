@@ -42,7 +42,9 @@ set_tests_properties(unify-engine-provenance PROPERTIES TIMEOUT 120)
 # term and needs no engine at all). When both go red, the pair says which.
 # ---------------------------------------------------------------------------
 
-foreach(UNIFY_E7_TEST nested-binding term-value)
+# With them, two that need the same: the binding machinery on its own, and the
+# engine's end, its listeners and its unknown-predicate warning.
+foreach(UNIFY_E7_TEST nested-binding term-value binding lifecycle)
     add_executable("unify-engine-${UNIFY_E7_TEST}"
         "${CMAKE_CURRENT_SOURCE_DIR}/${UNIFY_E7_TEST}-test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/unify-tool-support.cpp"

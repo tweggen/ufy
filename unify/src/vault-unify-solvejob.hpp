@@ -147,6 +147,7 @@ public:
 
     //  Output from unification:
     int m_sliceCount;
+    bool m_hasUnified;        //!< some clause unified with the goal at m_csCurrent
 
     // Lens gate G6, only kept while a trace hook is set: the ports of the
     // goal at m_csCurrent still to be reported, and the goals the step that
@@ -450,7 +451,7 @@ public:
      * finding one stops too. What it costs is one relaxed atomic load per
      * step.
      */
-    void requestStop() { m_spStop->store( true, std::memory_order_relaxed ); }
+    virtual void requestStop() { m_spStop->store( true, std::memory_order_relaxed ); }
 
     /**
      * The flag requestStop() sets, for a holder that may outlive the job --
@@ -582,6 +583,19 @@ private:
 
     /** Stop here, for good: see requestStop(). */
     int stopHere();
+
+    /**
+     * The predicates this job has failed at, as name and arity, and has
+     * looked up: each is asked about once, so a search that fails at the
+     * same goal a million times takes the lock once and warns once. Shared
+     * with nested findall jobs.
+     */
+    std::shared_ptr<std::set<std::pair<std::string, int> > > m_spLookedUp{
+        std::make_shared<std::set<std::pair<std::string, int> > >() };
+
+    /** A goal nothing unified with is popped: warn if nothing ever defined
+     *  its predicate, which is a slip more often than a "no". */
+    void warnIfUnknown( const SolveContext* sc );
     GoalPartCursor m_csTraceLast;        //!< the goal of the last port
     UnifyContext*  m_pTraceLastBindings; //!< what was bound at it
 

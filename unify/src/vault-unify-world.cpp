@@ -941,6 +941,65 @@ bool World::findCatalogueEntry( const PredicateKey& key,
 }
 
 
+namespace {
+
+/** Letters to add, drop or change to make one of the other; `most`+1 if more. */
+size_t editDistance( const std::string& a, const std::string& b, size_t most )
+{
+    if( a.size() > b.size() + most || b.size() > a.size() + most ) {
+        return most + 1;
+    }
+    std::vector<size_t> row( b.size() + 1 );
+    for( size_t j = 0; j <= b.size(); ++j ) { row[j] = j; }
+    for( size_t i = 1; i <= a.size(); ++i ) {
+        size_t diagonal = row[0];
+        row[0] = i;
+        for( size_t j = 1; j <= b.size(); ++j ) {
+            const size_t changed = diagonal + ( a[i - 1] == b[j - 1] ? 0 : 1 );
+            diagonal = row[j];
+            row[j] = std::min( changed, std::min( row[j], row[j - 1] ) + 1 );
+        }
+    }
+    return row[ b.size() ];
+}
+
+} // anonymous namespace
+
+
+bool World::knowsPredicate( const std::string& name, int arity, std::string& out_similar )
+{
+    out_similar.clear();
+    // Short names are near everything; one letter in three is a slip.
+    size_t best = std::min<size_t>( name.size() / 3, 2 ) + 1;
+
+    Guard g( clauseDbMutex() );
+    bool sameName = false;
+    for( const auto& known : m_mapCatalogue ) {
+        const PredicateKey& key = known.first;
+        if( key.name == name && key.arity == arity ) {
+            out_similar.clear();
+            return true;
+        }
+        if( 0 == known.second.clauseCount || key.name.compare( 0, 2, "__" ) == 0 ) {
+            continue;
+        }
+        if( key.name == name ) {
+            if( !sameName ) {
+                out_similar = key.name + "/" + std::to_string( key.arity );
+            }
+            sameName = true;
+        } else if( !sameName && key.arity == arity && best > 0 ) {
+            const size_t distance = editDistance( name, key.name, best - 1 );
+            if( distance < best ) {
+                best = distance;
+                out_similar = key.name + "/" + std::to_string( key.arity );
+            }
+        }
+    }
+    return false;
+}
+
+
 
 };
 

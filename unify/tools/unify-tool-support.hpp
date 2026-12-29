@@ -29,8 +29,8 @@ namespace unifytool {
  * Block until every job currently queued on `rt`'s engine has run to
  * completion.
  *
- * There is no "wait until idle" call on Engine (ROADMAP.md notes there is
- * no engine shutdown path yet either), so instead this exploits two
+ * There is no "wait until idle" call on Engine (shutdown() stops it, and
+ * drops what is queued), so instead this exploits two
  * properties of the current scheduler:
  *
  *  - Engine::executionLoop() drains m_lsReadyJobs strictly FIFO from a

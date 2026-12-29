@@ -46,7 +46,7 @@ void noop( boost::shared_ptr<vault::unify::Job> )
 {
 }
 
-/** One engine for the whole file: a RuntimeContext leaks its Engine. */
+/** One engine for the whole file. */
 struct Fixture {
     vault::unify::RuntimeContext rt;
     vault::unify::FileDebugInfo* pInfo;

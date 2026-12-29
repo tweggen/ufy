@@ -4,8 +4,8 @@
  * Engine item E9 -- world reset (plans/todo/lens/IMAGE-FORMAT.md section 7,
  * gate G4.12's second half). `load` replaces the world, and a RuntimeContext
  * used to bind one World for its whole life: the only way to get a fresh
- * one was a fresh RuntimeContext, which leaks its Engine and the Engine's
- * worker thread (there is no shutdown path, ROADMAP 5.1). In a session where
+ * one was a fresh RuntimeContext, which leaked its Engine and the Engine's
+ * worker thread (until 2026-12-29, ROADMAP 5.1). In a session where
  * load is an ordinary gesture that is a thread per load.
  *
  * So the claims, each a case:

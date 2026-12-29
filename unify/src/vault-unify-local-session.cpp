@@ -315,10 +315,10 @@ LocalSession::~LocalSession()
     }
 
     if( m_pSinks ) {
-        // Detach before the engine outlives us. RuntimeContext deliberately
-        // leaks its Engine (no shutdown path, ROADMAP 5.1), so the Engine
-        // WILL outlive this object and would otherwise hold a dangling sink.
+        // The worker writes to the sinks and calls back into this object,
+        // so it stops first; close() has already stopped the queries.
         if( m_started ) {
+            m_rt.getEngine()->shutdown();
             m_rt.getEngine()->setOutputSink( NULL );
             m_rt.getEngine()->setDiagnosticSink( NULL );
         }

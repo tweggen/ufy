@@ -555,22 +555,26 @@ int RuntimeContext::processImport(
 
 /**
  * ROADMAP Phase 1 (Ownership model), pass 2: frees the WorldChangeSink
- * allocated by setupDone() below. m_pEngine is intentionally NOT deleted:
- * Engine's worker thread (see Engine::addWorkerThread()/executionLoop())
- * has no shutdown path yet (ROADMAP Phase 5.1), so deleting the Engine
- * object out from under a thread that may still reference it would be
- * unsafe; the Engine (and its thread, and its job queues) is left alive
- * and leaked, exactly as it already was before this pass. m_spWorld (a
- * shared_ptr) is released via ordinary member destruction right after this
- * body returns, which runs ~World() once this is the last reference.
- *
- * All current callers only let a RuntimeContext go out of scope once every
- * job it started has finished and its worker thread is idle again (see
- * unify-run.cpp's barrier-job wait), so m_pWorldChangeSink is never in use
- * by an in-flight performSlice() at this point.
+ * allocated by setupDone() below. ROADMAP Phase 5.1: the Engine is shut
+ * down first, so its worker is not in a performSlice() that uses either,
+ * and then deleted -- it was leaked, thread and all, before it had a way to
+ * stop. Two cases still leave it: this running on the worker itself, and a
+ * debugger attached, whose own thread calls the engine and has no way to be
+ * told. m_spWorld (a shared_ptr) is released via ordinary member
+ * destruction right after this body returns, which runs ~World() once this
+ * is the last reference.
  */
 RuntimeContext::~RuntimeContext()
 {
+    if( m_pEngine ) {
+        if( !m_pEngine->shutdown() ) {
+            return;
+        }
+        if( !m_pEngine->isDebuggerAttached() ) {
+            delete m_pEngine;
+        }
+        m_pEngine = NULL;
+    }
     delete m_pWorldChangeSink;
     m_pWorldChangeSink = NULL;
 }
