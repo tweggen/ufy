@@ -172,7 +172,8 @@ std::vector<std::string> variablesInScope( const std::string& text,
 
 
 Completion completeAt( const std::string& text, std::size_t point,
-                       const std::vector<us::PredicateKey>& predicates )
+                       const std::vector<us::PredicateKey>& predicates,
+                       const std::vector<std::string>& words, EmptyName empty )
 {
     Completion out;
     if ( point > text.size() ) { point = text.size(); }
@@ -198,11 +199,12 @@ Completion completeAt( const std::string& text, std::size_t point,
     while ( begin > 0 && nameChar( text[begin - 1] ) ) { --begin; }
     const bool variable = begin > 0 && text[begin - 1] == '$';
     if ( variable ) { --begin; }
-    if ( begin == point ) {
+    const bool any = begin == point && empty == EmptyName::Offer;
+    if ( begin == point && !any ) {
         out.why = "nothing to complete: Tab completes a predicate name or a $variable";
         return out;
     }
-    if ( !variable && digit( text[begin] ) ) {
+    if ( !any && !variable && digit( text[begin] ) ) {
         out.why = "nothing to complete: a number is not a name";
         return out;
     }
@@ -210,24 +212,31 @@ Completion completeAt( const std::string& text, std::size_t point,
     out.begin = begin;
     out.prefix = text.substr( begin, point - begin );
 
-    if ( variable ) {
-        out.kind = Completion::Kind::Variable;
+    if ( variable || any ) {
+        out.kind = any ? Completion::Kind::Any : Completion::Kind::Variable;
         for ( const std::string& v : variablesOf( text, s, point ) ) {
             if ( v.compare( 0, out.prefix.size(), out.prefix ) == 0 ) {
                 out.candidates.push_back( v );
             }
         }
         out.shown = out.candidates;
-    } else {
-        out.kind = Completion::Kind::Predicate;
+    }
+    if ( !variable ) {
+        if ( !any ) { out.kind = Completion::Kind::Predicate; }
+        const auto fits = [&]( const std::string& name ) {
+            return any ? !name.empty() && name[0] != '_'
+                       : name.compare( 0, out.prefix.size(), out.prefix ) == 0;
+        };
         std::map<std::string, std::set<std::uint32_t> > arities;
         for ( const us::PredicateKey& k : predicates ) {
-            if ( k.name.compare( 0, out.prefix.size(), out.prefix ) == 0 ) {
-                arities[k.name].insert( k.arity );
-            }
+            if ( fits( k.name ) ) { arities[k.name].insert( k.arity ); }
+        }
+        for ( const std::string& w : words ) {
+            if ( fits( w ) ) { arities[w]; }
         }
         for ( const auto& name : arities ) {
             out.candidates.push_back( name.first );
+            if ( name.second.empty() ) { out.shown.push_back( name.first ); }
             for ( std::uint32_t a : name.second ) {
                 std::ostringstream os;
                 os << name.first << "/" << a;

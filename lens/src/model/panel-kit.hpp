@@ -55,6 +55,11 @@ std::vector<CommandRequest> cancelLiveQuery( Model& model );
 /** F5: run the transcript line under the cursor again -- traced, for F9. */
 std::vector<CommandRequest> rerunTranscriptLine( Model& model, bool traced = false );
 
+// -- completion ----------------------------------------------------------------
+
+/** Every predicate that can be called: the catalogue's and the builtins. */
+std::vector<us::PredicateKey> callablePredicates( const Model& model );
+
 // -- drawing -------------------------------------------------------------------
 
 /** Two lines saying what an empty panel is for and how to fill it. */

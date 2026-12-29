@@ -448,8 +448,8 @@ Keymap defaultKeymap()
          * The rest are the panels' -- F2 Save, F3 Redefine, F5 Run line, the
          * debugger's F4 F7 F8 F9, C-c, C-z, Tab -- and each module binds its
          * own (model/module.hpp, Module::bindKeys); installDefaults() puts
-         * them together. Tab is Source's: it completes there, and moves to
-         * the next tile everywhere else.
+         * them together. Tab completes in Source and at the transcript's
+         * prompt, and moves to the next tile everywhere else.
          */
     };
 

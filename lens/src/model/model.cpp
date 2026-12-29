@@ -3078,6 +3078,7 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
     }
 
     model.m_message.clear();
+    ++model.m_keyCount;
 
     /*
      * The palette is modal while it is open. Nothing else gets a look at the

@@ -83,6 +83,157 @@ int pinnedTop( const TranscriptState& t, int rows )
     return top > 0 ? top : 0;
 }
 
+// -- Tab at the prompt ----------------------------------------------------------
+
+/** Above this many names Tab asks before it lists them, as readline does. */
+const std::size_t kListWithoutAsking = 100;
+
+/** What Tab completes at the prompt now. */
+Completion completionAtPrompt( const Model& model, const TranscriptState& t )
+{
+    /* The reserved words are the pages the language's documents have. */
+    static const std::string kKeyword = "keyword.";
+    std::vector<std::string> words;
+    if( const HelpBook* book = model.helpBook() ) {
+        for( const HelpTopic& topic : book->topics() ) {
+            if( topic.id.compare( 0, kKeyword.size(), kKeyword ) == 0 ) {
+                words.push_back( topic.id.substr( kKeyword.size() ) );
+            }
+        }
+    }
+    return completeAt( t.input, t.cursor, callablePredicates( model ), words,
+                       EmptyName::Offer );
+}
+
+/**
+ * What follows a name written out in full, so typing can go on: bash's
+ * space, or for something that is called, its parenthesis.
+ */
+std::string afterName( const Model& model, const std::string& name )
+{
+    if( name[0] == '$' ) {
+        return " ";
+    }
+    bool known = false, arguments = false;
+    for( const us::PredicateKey& k : callablePredicates( model ) ) {
+        if( k.name == name ) {
+            known = true;
+            arguments = arguments || k.arity > 0;
+        }
+    }
+    if( known ) {
+        return arguments ? "( " : "()";
+    }
+    /* A reserved word: its page shows whether it is written `word( ... )`. */
+    const HelpBook* book = model.helpBook();
+    if( const HelpTopic* topic = book ? book->topic( "keyword." + name ) : NULL ) {
+        for( const std::string& line : topic->lines ) {
+            if( line.find( name + "(" ) != std::string::npos ) {
+                return "( ";
+            }
+        }
+    }
+    return " ";
+}
+
+/** The names above the prompt, in columns: down, then across, as `ls`. */
+void listNames( const Model& model, TranscriptState& t,
+                const std::vector<std::string>& names )
+{
+    std::size_t widest = 0;
+    for( const std::string& name : names ) {
+        widest = std::max( widest, name.size() );
+    }
+    const std::size_t column = widest + 2;
+    const int inner = model.innerRectOf( model.layout().focused() ).w;
+    const std::size_t across =
+        std::max<std::size_t>( 1, (std::size_t) std::max( inner, 0 ) / column );
+    const std::size_t rows = ( names.size() + across - 1 ) / across;
+
+    for( std::size_t row = 0; row < rows; ++row ) {
+        TranscriptEntry entry;
+        entry.kind = TranscriptEntry::Kind::Info;
+        for( std::size_t i = row; i < names.size(); i += rows ) {
+            if( i != row ) {
+                entry.text.append( column - names[ i - rows ].size(), ' ' );
+            }
+            entry.text += names[i];
+        }
+        t.entries.push_back( entry );
+    }
+}
+
+/**
+ * Tab at the prompt, by bash's rules: write as much as every name that fits
+ * agrees on, and if only one fits, what follows it too. With nothing to add,
+ * a second Tab in a row lists the names, after a question if they are very
+ * many. Where bash rings the bell, the message line says why.
+ */
+void completeAtPrompt( Model& model, TranscriptState& t )
+{
+    t.selected = -1;   /* Tab is aimed at the prompt, like any other key. */
+
+    const Completion c = completionAtPrompt( model, t );
+    if( c.kind == Completion::Kind::Nothing ) {
+        model.setMessage( c.why );
+        return;
+    }
+    if( c.candidates.empty() ) {
+        model.setMessage( c.kind == Completion::Kind::Any
+                              ? std::string( "there are no names yet" )
+                              : "nothing begins with " + c.prefix );
+        return;
+    }
+
+    std::string added = c.common.substr( c.prefix.size() );
+    if( c.candidates.size() == 1 && t.cursor == t.input.size() ) {
+        added += afterName( model, c.candidates[0] );
+    }
+    if( !added.empty() ) {
+        t.input.insert( t.cursor, added );
+        t.cursor += added.size();
+    }
+    if( c.candidates.size() == 1 ) {
+        return;
+    }
+
+    const std::string fit = std::to_string( c.candidates.size() ) + " names fit; ";
+    if( !added.empty() ) {
+        model.setMessage( fit + "Tab twice lists them" );
+        return;
+    }
+    const bool again = t.tabAt != 0 && model.keyCount() == t.tabAt + 1;
+    t.tabAt = model.keyCount();
+    if( !again ) {
+        model.setMessage( fit + "Tab again lists them" );
+    } else if( c.shown.size() > kListWithoutAsking ) {
+        t.listAskedAt = model.keyCount();
+        model.setMessage( "list all " + std::to_string( c.shown.size() )
+                          + "? y lists them, n does not" );
+    } else {
+        listNames( model, t, c.shown );
+    }
+}
+
+/**
+ * The key after "list all of them?". True if it was the answer; anything
+ * but y, Space, n, Backspace and Esc is not, and does what it always does.
+ */
+bool answerListQuestion( Model& model, TranscriptState& t, const Key& key )
+{
+    if( t.listAskedAt == 0 || model.keyCount() != t.listAskedAt + 1 ) {
+        return false;
+    }
+    const bool plain = key.code == Key::Code::Char && !key.ctrl && !key.alt;
+    if( plain && ( key.ch == U'y' || key.ch == U'Y' || key.ch == U' ' ) ) {
+        listNames( model, t, completionAtPrompt( model, t ).shown );
+        return true;
+    }
+    return ( plain && ( key.ch == U'n' || key.ch == U'N' ) )
+        || key.code == Key::Code::Backspace || key.code == Key::Code::Escape;
+}
+
+
 /**
  * The transcript's keys.
  *
@@ -95,6 +246,10 @@ std::vector<CommandRequest> foldTranscript( Model& model, Buffer& buffer,
 {
     std::vector<CommandRequest> requests;
     TranscriptState& t = buffer.transcript;
+
+    if( answerListQuestion( model, t, key ) ) {
+        return requests;
+    }
 
     /*
      * G2.5: the cursor over past input. PageUp and PageDown rather than the
@@ -330,6 +485,16 @@ public:
         return foldTranscript( model, buffer, key );
     }
 
+    /** At an empty prompt Tab moves on, so it still goes round the tiles. */
+    bool complete( Model& model, Buffer& buffer ) const override
+    {
+        if( buffer.transcript.input.empty() ) {
+            return false;
+        }
+        completeAtPrompt( model, buffer.transcript );
+        return true;
+    }
+
     void followCursor( Model& model, Buffer& buffer, const Rect& inner ) const override
     {
         TranscriptState& t = buffer.transcript;
@@ -440,6 +605,10 @@ public:
             "",
             "  Enter        solve or define the line",
             "  Up / Down    walk back and forth through earlier input",
+            "  Tab          complete the name before the cursor, as bash does:",
+            "               a predicate, a reserved word, or a $variable of the",
+            "               line. Several fit: it goes as far as they agree,",
+            "               and Tab twice more lists them here",
             "  PageUp       put the cursor on an earlier input line",
             "  PageDown     a later one; past the newest, back to the prompt",
             "  F5           run the line under the cursor again, exactly as it",
@@ -447,6 +616,9 @@ public:
             "  Esc          leave the earlier line, back to the prompt",
             "  C-c          stop the running query",
             "  C-g          abort: stops the running query too",
+            "",
+            "Tab at an empty prompt moves to the next tile; C-x o and S-Tab",
+            "leave the transcript whatever is typed.",
             "",
             "Text is executable: any line you typed before can be run again",
             "where it stands, without retyping it. Up brings an old line into",

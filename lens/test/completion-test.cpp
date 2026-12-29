@@ -8,7 +8,8 @@
  * name and a scope ARE -- a clause's end, a string, a comment -- since
  * those are where completion offers the wrong thing. Then Tab in the Source
  * panel, which is what a user presses: what it inserts, what it says, that
- * it is one undo step, and that it moves focus everywhere else.
+ * it is one undo step, and that it moves focus everywhere else. And Tab at
+ * the transcript's prompt, which behaves as bash's does (2026-12-29).
  * `lens-session` repeats the builtin case against the real engine, whose
  * describe() is the source the criterion names.
  */
@@ -169,6 +170,41 @@ Model editing( const std::string& text,
 std::string sourceText( const Model& model )
 {
     return model.sourceDefinition().editor.text();
+}
+
+/** The same world, with `text` typed at the transcript's prompt. */
+Model prompting( const std::string& text,
+                 const std::vector<us::CatalogueEntry>& more = {},
+                 int width = 120 )
+{
+    Model model = editing( "p( $x );", more, width );
+    focus( model, PanelKind::Transcript );
+    typeText( model, text );
+    return model;
+}
+
+const TranscriptState& transcriptOf( const Model& model )
+{
+    const Buffer* b = model.transcript();
+    UT_CHECK( b != nullptr );
+    return b->transcript;
+}
+
+std::string promptText( const Model& model )
+{
+    const TranscriptState& t = transcriptOf( model );
+    return t.input.substr( 0, t.cursor ) + "|" + t.input.substr( t.cursor );
+}
+
+/** The transcript's lines from `from` on, one per line. */
+std::string linesFrom( const Model& model, std::size_t from )
+{
+    std::string out;
+    const TranscriptState& t = transcriptOf( model );
+    for ( std::size_t i = from; i < t.entries.size(); ++i ) {
+        out += t.entries[i].text + "\n";
+    }
+    return out;
 }
 
 } // namespace
@@ -440,6 +476,178 @@ int main()
         Model other = editing( "p { col" );
         press( other, "S-Tab" );
         UT_CHECK( focusedKind( other ) != PanelKind::Source );
+    } );
+
+    // -- Tab at the transcript's prompt: bash's rules ----------------------------------
+
+    registry.add( "Tab at the prompt: one name fits, so it is written out, ready "
+                  "for its arguments", []() {
+        Model model = prompting( "cou" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "count( |" ) );
+        UT_CHECK( focusedKind( model ) == PanelKind::Transcript );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+
+        /* colour/1 and colour/2 are one name: nothing is left to choose. */
+        Model both = prompting( "? col" );
+        press( both, "Tab" );
+        UT_CHECK_EQ( promptText( both ), std::string( "? colour( |" ) );
+
+        /* Written out already: Tab still says so, by going on. */
+        Model whole = prompting( "print" );
+        press( whole, "Tab" );
+        UT_CHECK_EQ( promptText( whole ), std::string( "print( |" ) );
+    } );
+
+    registry.add( "Tab at the prompt: a predicate without arguments gets (), a "
+                  "variable a space", []() {
+        Model go = prompting( "g", { entry( "go", 0, us::Origin::Kind::Module ) } );
+        press( go, "Tab" );
+        UT_CHECK_EQ( promptText( go ), std::string( "go()|" ) );
+
+        Model var = prompting( "count( $total, $t" );
+        press( var, "Tab" );
+        UT_CHECK_EQ( promptText( var ), std::string( "count( $total, $total |" ) );
+    } );
+
+    registry.add( "Tab at the prompt before more text adds the name and nothing "
+                  "after it", []() {
+        Model model = prompting( "cou( $x )" );
+        press( model, "Home Right Right Right Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "count|( $x )" ) );
+    } );
+
+    registry.add( "Tab at the prompt: several fit, so it goes as far as they agree; "
+                  "twice more lists them", []() {
+        Model model = prompting( "col", { entry( "colour_of", 2, us::Origin::Kind::Module ) } );
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "colour|" ) );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        UT_CHECK_MSG( model.message().find( "2 names" ) != std::string::npos,
+                      "message: " << model.message() );
+
+        /* Nothing to add: bash rings the bell here, lens says why. */
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "colour|" ) );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        UT_CHECK_MSG( model.message().find( "Tab again" ) != std::string::npos,
+                      "message: " << model.message() );
+
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "colour|" ) );
+        const std::string listed = linesFrom( model, 0 );
+        UT_CHECK_MSG( listed.find( "colour/1" ) != std::string::npos
+                          && listed.find( "colour/2" ) != std::string::npos
+                          && listed.find( "colour_of/2" ) != std::string::npos,
+                      "listed: " << listed );
+        /* Not input: PageUp has nothing here to run again. */
+        for ( const TranscriptEntry& e : transcriptOf( model ).entries ) {
+            UT_CHECK( e.kind == TranscriptEntry::Kind::Info );
+        }
+    } );
+
+    registry.add( "Tab at the prompt: any key between two Tabs starts over", []() {
+        Model model = prompting( "co" );
+        press( model, "Tab Left Right Tab" );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        press( model, "C-x o S-Tab Tab" );
+        UT_CHECK( focusedKind( model ) == PanelKind::Transcript );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        press( model, "Tab" );
+        UT_CHECK( !transcriptOf( model ).entries.empty() );
+    } );
+
+    registry.add( "Tab at the prompt lists in columns, down and then across", []() {
+        std::vector<us::CatalogueEntry> shades;
+        for ( char c = 'a'; c <= 'z'; ++c ) {
+            const std::string name = std::string( "shade_" ) + c;
+            shades.push_back( entry( name.c_str(), 1, us::Origin::Kind::Module ) );
+        }
+        Model model = prompting( "shade_", shades );
+        press( model, "Tab Tab" );
+        const TranscriptState& t = transcriptOf( model );
+        const int width = model.innerRectOf( model.layout().focused() ).w;
+        /* 9 columns each and two between. */
+        const std::size_t across = (std::size_t) width / 11;
+        const std::size_t rows = ( 26 + across - 1 ) / across;
+        UT_CHECK_EQ( t.entries.size(), rows );
+        UT_CHECK( rows > 1 );
+        UT_CHECK_EQ( t.entries[0].text.substr( 0, 9 ), std::string( "shade_a/1" ) );
+        UT_CHECK_EQ( t.entries[1].text.substr( 0, 9 ), std::string( "shade_b/1" ) );
+        for ( const TranscriptEntry& e : t.entries ) {
+            UT_CHECK_MSG( (int) e.text.size() <= width, "too wide: " << e.text );
+            UT_CHECK( e.text.empty() || e.text.back() != ' ' );
+        }
+    } );
+
+    registry.add( "Tab at the prompt asks before it lists more than a hundred", []() {
+        std::vector<us::CatalogueEntry> many;
+        for ( int i = 0; i < 101; ++i ) {
+            many.push_back( entry( ( "many_" + std::to_string( 1000 + i ) ).c_str(), 1,
+                                   us::Origin::Kind::Module ) );
+        }
+        Model model = prompting( "many_1", many );
+        /* many_10 and many_11: they agree on no more than was typed. */
+        press( model, "Tab Tab" );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        UT_CHECK_MSG( model.message().find( "101" ) != std::string::npos,
+                      "message: " << model.message() );
+        press( model, "n" );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        UT_CHECK_EQ( promptText( model ), std::string( "many_1|" ) );
+        press( model, "Tab Tab y" );
+        UT_CHECK( !transcriptOf( model ).entries.empty() );
+        UT_CHECK_EQ( promptText( model ), std::string( "many_1|" ) );
+        /* Only the key right after the question answers it. */
+        press( model, "Tab Tab Left Right y" );
+        UT_CHECK_EQ( promptText( model ), std::string( "many_1y|" ) );
+    } );
+
+    registry.add( "Tab at the prompt where no name was begun offers every name", []() {
+        Model model = prompting( "count( $n, " );
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "count( $n, |" ) );
+        UT_CHECK( transcriptOf( model ).entries.empty() );
+        press( model, "Tab" );
+        const std::string listed = linesFrom( model, 0 );
+        UT_CHECK_MSG( listed.find( "$n" ) != std::string::npos
+                          && listed.find( "colour/1" ) != std::string::npos
+                          && listed.find( "print/1" ) != std::string::npos,
+                      "listed: " << listed );
+        /* As bash leaves out the files whose names begin with a dot. */
+        UT_CHECK_MSG( listed.find( "__" ) == std::string::npos, "listed: " << listed );
+    } );
+
+    registry.add( "Tab at the prompt completes the language's own words too", []() {
+        Model model = prompting( "forea" );
+        press( model, "Tab" );
+        UT_CHECK_EQ( promptText( model ), std::string( "foreach |" ) );
+        Model call = prompting( "findal" );
+        press( call, "Tab" );
+        UT_CHECK_EQ( promptText( call ), std::string( "findall( |" ) );
+    } );
+
+    registry.add( "Tab at the prompt: nothing fits, or nothing to complete, and it "
+                  "says so", []() {
+        Model none = prompting( "zz" );
+        press( none, "Tab Tab" );
+        UT_CHECK_EQ( promptText( none ), std::string( "zz|" ) );
+        UT_CHECK( transcriptOf( none ).entries.empty() );
+        UT_CHECK_MSG( none.message().find( "zz" ) != std::string::npos,
+                      "message: " << none.message() );
+
+        Model quoted = prompting( "colour( \"co" );
+        press( quoted, "Tab Tab" );
+        UT_CHECK_EQ( promptText( quoted ), std::string( "colour( \"co|" ) );
+        UT_CHECK( transcriptOf( quoted ).entries.empty() );
+        UT_CHECK_MSG( quoted.message().find( "string" ) != std::string::npos,
+                      "message: " << quoted.message() );
+    } );
+
+    registry.add( "Tab at an empty prompt still moves to the next tile", []() {
+        Model model = prompting( "" );
+        press( model, "Tab" );
+        UT_CHECK( focusedKind( model ) != PanelKind::Transcript );
     } );
 
     registry.add( "clauseHeads: what each clause defines, as source.new checks it", []() {

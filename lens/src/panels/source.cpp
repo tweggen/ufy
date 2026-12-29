@@ -352,18 +352,9 @@ void addEditCommands( CommandTable& table )
  */
 void completeInSource( Model& model )
 {
-    std::vector<us::PredicateKey> predicates;
-    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
-        /* A desugaring helper is the engine's, not something to call. */
-        if( e.origin.kind != us::Origin::Kind::Synthesized ) {
-            predicates.push_back( e.key );
-        }
-    }
-    const std::vector<us::PredicateKey>& builtins = model.capabilities().builtins;
-    predicates.insert( predicates.end(), builtins.begin(), builtins.end() );
-
     SourceDefinition& d = model.sourceDefinition();
-    const Completion c = completeAt( d.editor.text(), d.editor.point(), predicates );
+    const Completion c = completeAt( d.editor.text(), d.editor.point(),
+                                     callablePredicates( model ) );
     if( c.kind == Completion::Kind::Nothing ) {
         model.setMessage( c.why );
         return;
@@ -699,6 +690,16 @@ public:
         return foldSource( model, key );
     }
 
+    bool complete( Model& model, Buffer& buffer ) const override
+    {
+        (void) buffer;
+        if( !sourceEditorFocused( model ) ) {
+            return false;
+        }
+        completeInSource( model );
+        return true;
+    }
+
     void followCursor( Model& model, Buffer& buffer, const Rect& inner ) const override
     {
         SourceDefinition& d = model.sourceDefinition();
@@ -829,18 +830,19 @@ public:
                        } ) );
 
         table.add( Command( "edit.complete", "Complete",
-                            "In the Source panel, complete the name before the "
-                            "cursor: a predicate from the catalogue or a builtin, "
-                            "or a $variable of the clause you are in. Anywhere "
-                            "else, move to the next tile, as C-x o does "
+                            "In the Source panel and at the transcript's prompt, "
+                            "complete the name before the cursor: a predicate "
+                            "from the catalogue or a builtin, or a $variable of "
+                            "the clause you are in. Anywhere else, and at an "
+                            "empty prompt, move to the next tile, as C-x o does "
                             "everywhere." )
                        .category( "Edit" )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
-                           if( !sourceEditorFocused( m ) ) {
+                           Buffer* focused = m.focusedBuffer();
+                           const Panel* panel = focused ? panelFor( focused->kind ) : NULL;
+                           if( !panel || !panel->complete( m, *focused ) ) {
                                m.layout().focusNext();
-                           } else {
-                               completeInSource( m );
                            }
                            return std::vector<CommandRequest>();
                        } ) );

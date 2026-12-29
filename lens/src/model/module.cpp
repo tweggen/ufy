@@ -32,6 +32,8 @@ bool PanelKind::operator == ( const PanelKind& o ) const
 
 // -- defaults ----------------------------------------------------------------
 
+bool Panel::complete( Model&, Buffer& ) const { return false; }
+
 void Panel::followCursor( Model&, Buffer&, const Rect& ) const {}
 
 bool Panel::observeScroll( const Model&, const Buffer&, const Rect&, ScrollView& ) const

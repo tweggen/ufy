@@ -180,6 +180,21 @@ std::vector<CommandRequest> cancelLiveQuery( Model& model )
  * Enter uses, so the request is identical by construction rather than by a
  * reconstruction that happens to agree today.
  */
+std::vector<us::PredicateKey> callablePredicates( const Model& model )
+{
+    std::vector<us::PredicateKey> predicates;
+    for( const us::CatalogueEntry& e : model.catalogue().entries ) {
+        /* A desugaring helper is the engine's, not something to call. */
+        if( e.origin.kind != us::Origin::Kind::Synthesized ) {
+            predicates.push_back( e.key );
+        }
+    }
+    const std::vector<us::PredicateKey>& builtins = model.capabilities().builtins;
+    predicates.insert( predicates.end(), builtins.begin(), builtins.end() );
+    return predicates;
+}
+
+
 std::vector<CommandRequest> rerunTranscriptLine( Model& model, bool traced )
 {
     std::vector<CommandRequest> requests;

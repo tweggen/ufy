@@ -678,6 +678,9 @@ public:
      */
     const KeySeq& pendingKeys() const { return m_pending; }
 
+    /** How many keys have been folded, this one included. */
+    std::uint64_t keyCount() const { return m_keyCount; }
+
     /** True once a command has asked the app to exit. */
     bool quitting() const { return m_quitting; }
     void requestQuit() { m_quitting = true; }
@@ -760,6 +763,7 @@ private:
     std::string m_status;
     std::string m_message;
     KeySeq      m_pending;
+    std::uint64_t m_keyCount = 0;
     bool        m_quitting = false;
     bool        m_discardJournal = false;
     std::string m_searchText;

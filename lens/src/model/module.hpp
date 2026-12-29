@@ -75,6 +75,14 @@ public:
                                               const Key& key ) const = 0;
 
     /**
+     * Tab (`edit.complete`), while it has focus: complete the name before
+     * the cursor. False if there is no text being typed here to complete,
+     * and Tab moves to the next tile instead -- what every panel without a
+     * text of its own does.
+     */
+    virtual bool complete( Model& model, Buffer& buffer ) const;
+
+    /**
      * Bring the viewport back onto the cursor after a key moved it -- see
      * scroll.hpp. `inner` is the tile's content rectangle. A panel that does
      * not scroll leaves it alone.

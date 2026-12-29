@@ -6,10 +6,11 @@
  *
  * Completion in the Source editor -- gate G3.6 part 3, UI.md section 3.1:
  * "predicate names from the catalogue, builtins from `describe()`, and
- * variables in scope in the buffer".
+ * variables in scope in the buffer" -- and at the transcript's prompt.
  *
  * Pure: text, a point and the names lens knows in; candidates out. The
- * Source panel's Tab (model.cpp) does the inserting and the telling.
+ * panel Tab was pressed in (Panel::complete) does the inserting and the
+ * telling.
  *
  * What is completed is the NAME the point is at the end of -- Unify's
  * identifier rule, `[$a-zA-Z_][a-zA-Z_0-9]*`. A name beginning with `$` is
@@ -40,7 +41,8 @@ struct Completion {
     enum class Kind {
         Nothing,     //!< no name to complete here; `why` says what is
         Predicate,
-        Variable
+        Variable,
+        Any          //!< no name begun: every name there is (EmptyName::Offer)
     };
 
     Kind        kind = Kind::Nothing;
@@ -64,12 +66,22 @@ struct Completion {
     std::string common;
 };
 
+/** What a point with no name before it gets. */
+enum class EmptyName {
+    Refuse,   //!< Kind::Nothing
+    Offer     //!< Kind::Any: every name but those beginning with `_`
+};
+
 /**
  * What Tab at `point` would complete in `text`, against `predicates` --
- * the catalogue's and the builtins, in any order, repeats allowed.
+ * the catalogue's and the builtins, in any order, repeats allowed -- and
+ * `words`, names without an arity (the language's reserved words). A word
+ * that is a predicate too is shown as the predicate.
  */
 Completion completeAt( const std::string& text, std::size_t point,
-                       const std::vector<us::PredicateKey>& predicates );
+                       const std::vector<us::PredicateKey>& predicates,
+                       const std::vector<std::string>& words = {},
+                       EmptyName empty = EmptyName::Refuse );
 
 /**
  * The distinct `$variables` of the clause the point is in, sorted -- every
