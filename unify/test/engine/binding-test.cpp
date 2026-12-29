@@ -219,6 +219,22 @@ int main()
                      std::string( "print: 1,2\n" ) );
     } );
 
+    registry.add( "one clause's term in two activations is two terms", []() {
+        const std::string make = "cons( $x, f( $x ) );\narray( $x, [ $x ] );\nmap( $x, { k: $x } );\n";
+        for ( const std::string kind : { "cons", "array", "map" } ) {
+            const std::string two = make + "query { " + kind + "( $a, $p ); " + kind + "( $b, $q ); ";
+            /* Different values, bound before and after; the same; none. */
+            UT_CHECK_EQ( run( make + "query { " + kind + "( 1, $p ); " + kind + "( 2, $q ); $p = $q; print( wrong ); }" ),
+                         std::string() );
+            UT_CHECK_EQ( run( two + "$p = $q; $a = 1; $b = 2; print( wrong ); }" ), std::string() );
+            UT_CHECK_EQ( run( two + "$a = 1; $b = 1; $p = $q; print( yes ); }" ), std::string( "print: yes\n" ) );
+            UT_CHECK_EQ( run( two + "$p = $q; $a = 1; print( $b ); }" ), std::string( "print: 1\n" ) );
+        }
+        /* The very same term is still equal to itself. */
+        UT_CHECK_EQ( run( make + "query { cons( $a, $p ); $q = $p; $p = $q; print( yes ); }" ),
+                     std::string( "print: yes\n" ) );
+    } );
+
     registry.add( "a variable does not unify with a term it is in", []() {
         const std::string yes = "print: yes\n", no;
         /* As written, through an equal variable, and through other values. */
