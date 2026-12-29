@@ -92,6 +92,10 @@ struct ProxySession::Impl {
     // -- what is to be sent, under m ------------------------------------------
     std::deque<Outgoing> queue;      //!< in order; the writer sends the front
     std::deque<Outgoing> unacked;    //!< requests written, not acknowledged
+    /** The last request acknowledged. The reader may see the Ack before the
+     *  writer, back from the write, has put the request into `unacked`; one
+     *  put there after its Ack would stay, and go to the next daemon too. */
+    std::uint64_t ackedUpTo = 0;
     std::set<std::uint64_t> askedSyncs;   //!< sync tokens written, not answered
     std::uint64_t nextCseq = 1;
     /**
@@ -353,6 +357,7 @@ struct ProxySession::Impl {
                 deliver( *e );
             } else if ( const Ack* ack = std::get_if<Ack>( &message ) ) {
                 std::lock_guard<std::mutex> g( m );
+                ackedUpTo = std::max( ackedUpTo, ack->cseq );
                 while ( !unacked.empty() && unacked.front().number <= ack->cseq ) {
                     unacked.pop_front();
                 }
@@ -566,8 +571,10 @@ struct ProxySession::Impl {
             Outgoing sent = std::move( queue.front() );
             queue.pop_front();
             if ( sent.kind == Outgoing::Kind::Request ) {
-                unacked.push_back( std::move( sent ) );
-            } else if ( sent.kind == Outgoing::Kind::Sync ) {
+                if ( sent.number > ackedUpTo ) {
+                    unacked.push_back( std::move( sent ) );
+                }
+            } else if ( sent.kind == Outgoing::Kind::Sync && sent.number > settledUpTo ) {
                 askedSyncs.insert( sent.number );
             }
         }

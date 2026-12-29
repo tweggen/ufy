@@ -361,10 +361,43 @@ public:
         UT_FAIL( "the expected message never came" );
     }
 
+    /** Its first answer to `hello`: the Welcome, or nothing if refused. */
+    std::optional<ur::Welcome> greet( const ur::Hello& hello )
+    {
+        send( hello );
+        const ur::ServerMessage m = receive();
+        if ( const ur::Welcome* welcome = std::get_if<ur::Welcome>( &m ) ) {
+            return *welcome;
+        }
+        UT_CHECK_MSG( std::holds_alternative<ur::Refused>( m ),
+                      "the answer to a hello is a Welcome or a Refused" );
+        return std::nullopt;
+    }
+
 private:
     boost::asio::io_context m_io;
     tcp::socket             m_socket;
 };
+
+/**
+ * A connection as a client the server has not met, once it has room for one.
+ *
+ * It serves one front end at a time, and learns that the rig's proxy has gone
+ * when its own thread reads the end of that connection -- a moment after
+ * proxy.reset() returns. Until then a stranger is refused, rightly.
+ */
+std::unique_ptr<RawClient> connectWhenFree( std::uint16_t port, const ur::Hello& hello,
+                                            ur::Welcome& welcome )
+{
+    std::unique_ptr<RawClient> client;
+    UT_CHECK_MSG( eventually( [ & ]() {
+        client.reset( new RawClient( port ) );
+        const std::optional<ur::Welcome> answer = client->greet( hello );
+        if ( answer ) { welcome = *answer; }
+        return answer.has_value();
+    } ), "the server never had room for another client" );
+    return client;
+}
 
 /**
  * Shakes hands, then reads until a message `last` says is the one, and
@@ -1110,11 +1143,11 @@ int main()
         ur::Hello hello;
         hello.client = 0xc0ffee;
         {
-            RawClient c( rig.port );
-            c.send( hello );
-            UT_CHECK_EQ( c.receiveA<ur::Welcome>().received, std::uint64_t( 0 ) );
-            c.send( define );
-            UT_CHECK_EQ( c.receiveA<ur::Ack>().cseq, std::uint64_t( 1 ) );
+            ur::Welcome welcome;
+            const std::unique_ptr<RawClient> c = connectWhenFree( rig.port, hello, welcome );
+            UT_CHECK_EQ( welcome.received, std::uint64_t( 0 ) );
+            c->send( define );
+            UT_CHECK_EQ( c->receiveA<ur::Ack>().cseq, std::uint64_t( 1 ) );
         }
         {
             // As a proxy would after losing the connection before the Ack.
@@ -1167,15 +1200,14 @@ int main()
         rig.proxy.reset();
         ur::Hello hello;
         hello.client = 0xfeed;
-        RawClient old( rig.port );
-        old.send( hello );
-        old.receiveA<ur::Welcome>();
+        ur::Welcome welcome;
+        const std::unique_ptr<RawClient> old = connectWhenFree( rig.port, hello, welcome );
         // The same client again, while the old connection is open and
         // silent -- as a network that failed unnoticed would leave it.
         RawClient back( rig.port );
         back.send( hello );
         back.receiveA<ur::Welcome>();
-        UT_CHECK( old.closedByPeer() );
+        UT_CHECK( old->closedByPeer() );
     } );
 
     registry.add( "a subscribe made while the server is away is made once", []() {
