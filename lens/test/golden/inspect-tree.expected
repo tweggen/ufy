@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Catalogue ────────────────┐┌ Source ─────────────────────────────────────────────────────────────────────────────────┐
-│▾ <transcript>             ││the selected definition                                                                  │
-│    route/2               1││awaiting source (G3)                                                                     │
+│▾ <transcript>             ││no definition selected                                                                   │
+│    route/2               1││in the Catalogue, Up/Down shows one, Enter edits it                                      │
 │▸ builtins (13)            ││                                                                                         │
 │                           ││                                                                                         │
 │                           ││                                                                                         │

@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Catalogue ─────────────────────┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
-│no listing yet                  ││the selected definition                                                             │
-│the catalogue fills when lens ha││awaiting source (G3)                                                                │
+│no listing yet                  ││no definition selected                                                              │
+│the catalogue fills when lens ha││in the Catalogue, Up/Down shows one, Enter edits it                                 │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
@@ -11,12 +11,12 @@
 │                                ││how many clauses each has. It refreshes by itself whenever the                      │
 │                                ││world changes; nothing has to be reloaded.                                          │
 │                                ││                                                                                    │
-│                                ││  Up / Down     move            PageUp/PageDown, Home/End                           │
-│                                ││  Enter         on a predicate: show its definition in Source                       │
+│                                ││  Up / Down     move, and show each definition in Source as you go;                 │
+│                                ││                also PageUp/PageDown, Home/End                                      │
+│                                ││  Enter         on a predicate: go to Source and edit it; Esc there                 │
+│                                ││                comes back                                                          │
 │                                ││                on a group: open or close it                                        │
-│                                ││  Right / Left  open / close a group; Left on a predicate goes to                   │
-│                                ││                its group                                                           │
-│                                ││  type          filter by name -- anywhere in the name, any case        more ▾ Down │
+│                                ││  Right / Left  open / close a group; Left on a predicate goes to       more ▾ Down │
 │                                │└────────────────────────────────────────────────────────────────────────────────────┘
 │                                │┌ Diagnostics ───────────────────────────────────────────────────────────────────────┐
 │                                ││(none)                                                                              │

@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Catalogue ─────────┐┌ Source ──┌────────────────┐────────────────────────────┐
-│no listing yet      ││the select│ Trace       F9 │                            │
-│the catalogue fills ││awaiting s│ Step        F7 │                            │
+│no listing yet      ││no definit│ Trace       F9 │                            │
+│the catalogue fills ││in the Cat│ Step        F7 │ows one, Enter edits it     │
 │                    ││          │ Step over   F8 │                            │
 │                    ││          │ Continue    F4 │                            │
 │                    ││          │ Breakpoint…    │                            │

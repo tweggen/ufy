@@ -294,6 +294,12 @@ public:
      */
     bool returnBorrowedTile();
 
+    /**
+     * If help borrowed its tile from a `kind` panel, give the tile back,
+     * wherever the focus is, and report true: the panel is wanted now.
+     */
+    bool returnTileTo( PanelKind kind );
+
     /** The topic `F1` should open for whatever currently has focus. */
     std::string contextualTopicId() const;
 
@@ -589,11 +595,24 @@ public:
     /** What the dialog asks: whether to load over unsaved changes, whether
      *  to recover a journal a session left (G4.13), or whether to leave
      *  with changes unsaved. */
-    enum class ConfirmKind { Load, Recover, Quit };
+    enum class ConfirmKind { Load, Recover, Quit, DropEdit };
     ConfirmKind confirmKind() const { return m_confirmKind; }
 
     /** The same tile, asking about image().found. */
     void openRecoverConfirm();
+
+    /**
+     * Bring `key`'s definition into the Source panel, as the Catalogue does:
+     * to look at (`edit` false: the keyboard stays, and no tile is opened
+     * for it) or to edit (the keyboard goes to Source).
+     *
+     * Never over an unsent edit. Looking leaves the edit on show and says
+     * so; editing another definition asks first, whether to drop it.
+     */
+    std::vector<CommandRequest> openDefinition( const us::PredicateKey& key, bool edit );
+
+    /** What the DropEdit confirmation would open. */
+    const us::PredicateKey& confirmKey() const { return m_confirmKey; }
 
     /** The answers the open dialog takes, as one line. */
     std::string confirmAnswers() const;
@@ -805,6 +824,7 @@ private:
     TileId           m_confirmTile = kNoTile;
     ConfirmKind      m_confirmKind = ConfirmKind::Load;
     BufferId         m_confirmBuffer = kNoBuffer;
+    us::PredicateKey m_confirmKey;   ///< DropEdit: what to open instead
 
     us::Capabilities m_caps;
 

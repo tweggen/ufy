@@ -141,6 +141,13 @@ struct SourceDefinition {
     bool             pending = false;
     us::PredicateKey pendingKey;
 
+    /**
+     * Enter in the Catalogue sent the keyboard here ahead of the text it
+     * asked for. Until that arrives the panel still holds the definition
+     * before it, so keys are held off rather than let edit the wrong one.
+     */
+    bool             awaited = false;
+
     int top = 0;
 
     /** G3.3: the text differs from what the engine last sent. */

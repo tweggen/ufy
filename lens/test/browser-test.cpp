@@ -190,6 +190,32 @@ void showDefinition( Model& model, const char* name, std::uint32_t arity,
     model.foldSession( event );
 }
 
+/** The core's answer for `name/1`, whether or not it was asked for. */
+void deliverSource( Model& model, const char* name, const char* text )
+{
+    us::SourceText source;
+    source.key.name = name;
+    source.key.arity = 1;
+    source.key.module = 1;
+    source.text = text;
+    us::Event event;
+    event.body = source;
+    model.foldSession( event );
+}
+
+/** colour/1 opened from the list and edited, not sent. */
+Model editedColour()
+{
+    Model model = makeModel();
+    deliverListing( model, mixedWorld() );
+    cursorTo( model, "colour/1" );
+    typeKeys( model, "Enter" );
+    deliverSource( model, "colour", "colour( red );\n" );
+    focusPanel( model, PanelKind::Source );
+    typeText( model, "// mine " );
+    return model;
+}
+
 } // namespace
 
 int main()
@@ -289,8 +315,8 @@ int main()
         UT_CHECK_EQ( requests[0].index, std::uint64_t( 2 ) );
         UT_CHECK_EQ( requests[0].handle, std::uint64_t( 3 ) );
 
-        /* The browser stance: the catalogue keeps the keyboard. */
-        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Catalogue );
+        /* Enter is for editing it: the keyboard goes to where it will be. */
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Source );
     } );
 
     registry.add( "G3.2 the source arrives in the Source panel", []() {
@@ -350,7 +376,208 @@ int main()
             source = source || ( b && b->kind == PanelKind::Source );
         }
         UT_CHECK_MSG( source, "Enter loaded a source nobody can see" );
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Source );
+    } );
+
+    // -- from the list to the editor and back ---------------------------------
+
+    registry.add( "moving in the list shows each definition, and the list keeps "
+                  "the keyboard", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        const std::vector<CommandRequest> asked = typeKeys( model, "Down" );
+        const std::vector<CatalogueRow> rows = model.catalogueRows();
+        const CatalogueRow& row = rows[ (std::size_t) model.catalogue().selected ];
+        UT_CHECK( row.entry >= 0 );
+        UT_CHECK_EQ( countKind( asked, "source" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( asked[0].text,
+                     model.catalogue().entries[ (std::size_t) row.entry ].key.name );
         UT_CHECK( model.focusedBuffer()->kind == PanelKind::Catalogue );
+
+        /* A group has no definition. */
+        while( model.catalogue().selected > 1 ) { typeKeys( model, "Up" ); }
+        UT_CHECK_EQ( typeKeys( model, "Up" ).size(), std::size_t( 0 ) );
+        /* Nor does a key that goes nowhere ask again. */
+        UT_CHECK_EQ( typeKeys( model, "Up" ).size(), std::size_t( 0 ) );
+    } );
+
+    registry.add( "with no Source tile, moving in the list opens none", []() {
+        Model model = makeModel( "run" );
+        deliverListing( model, mixedWorld() );
+        model.showPanel( PanelKind::Catalogue );
+        const std::size_t tiles = model.layout().tiles().size();
+        cursorTo( model, "colour/1" );
+        UT_CHECK_EQ( typeKeys( model, "Down" ).size(), std::size_t( 0 ) );
+        UT_CHECK_EQ( model.layout().tiles().size(), tiles );
+    } );
+
+    registry.add( "Enter on a definition, type, Esc: the edit is made and the "
+                  "list has the keyboard", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Enter" );
+        deliverSource( model, "colour", "colour( red );\n" );
+        typeText( model, "// mine " );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(),
+                     std::string( "// mine colour( red );" ) );
+        UT_CHECK( model.catalogue().filter.empty() );
+
+        typeKeys( model, "Esc" );
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Catalogue );
+        UT_CHECK( model.sourceDefinition().dirty );
+    } );
+
+    registry.add( "what is typed before the text arrives edits nothing else", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Enter" );
+        deliverSource( model, "colour", "colour( red );\n" );
+        typeKeys( model, "Esc" );
+        cursorTo( model, "warm/1" );
+        typeKeys( model, "Enter" );
+        typeText( model, "abc" );
+        typeKeys( model, "C-k" );
+        UT_CHECK_EQ( typeKeys( model, "C-z" ).size(), std::size_t( 0 ) );
+        UT_CHECK_EQ( countKind( typeKeys( model, "F3" ), "redefine" ), std::size_t( 0 ) );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "colour( red );" ) );
+        UT_CHECK_MSG( model.message().find( "warm/1" ) != std::string::npos
+                          || model.message().find( "not available" ) != std::string::npos,
+                      "message: " << model.message() );
+        deliverSource( model, "warm", "warm( $c ) { colour( $c ); }\n" );
+        typeText( model, "x" );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(),
+                     std::string( "xwarm( $c ) { colour( $c ); }" ) );
+    } );
+
+    registry.add( "a definition that cannot be had does not lock the editor", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Enter" );
+        deliverSource( model, "colour", "colour( red );\n" );
+        typeKeys( model, "Esc" );
+        cursorTo( model, "warm/1" );
+        typeKeys( model, "Enter" );
+        us::Failed failed;
+        failed.reason = "no such predicate";
+        us::Event event;
+        event.body = failed;
+        model.foldSession( event );
+        typeText( model, "x" );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "xcolour( red );" ) );
+    } );
+
+    registry.add( "moving in the list keeps an unsent edit, and says so", []() {
+        Model model = editedColour();
+        cursorTo( model, "colour/1" );
+        const std::vector<CommandRequest> asked = typeKeys( model, "Down" );
+        UT_CHECK_EQ( asked.size(), std::size_t( 0 ) );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "// mine colour( red );" ) );
+        UT_CHECK_MSG( model.message().find( "colour/1" ) != std::string::npos,
+                      "message: " << model.message() );
+
+        /* Enter on the one being edited goes back to the edit. */
+        cursorTo( model, "colour/1" );
+        UT_CHECK_EQ( typeKeys( model, "Enter" ).size(), std::size_t( 0 ) );
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Source );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "// mine colour( red );" ) );
+    } );
+
+    registry.add( "Enter on another definition asks before dropping an edit", []() {
+        Model model = editedColour();
+        const std::size_t tiles = model.layout().tiles().size();
+        cursorTo( model, "warm/1" );
+        UT_CHECK_EQ( typeKeys( model, "Enter" ).size(), std::size_t( 0 ) );
+        UT_CHECK( model.confirmActive() );
+        const std::string screen = view( model ).toText();
+        UT_CHECK_MSG( screen.find( "Drop your edit of colour/1?" ) != std::string::npos, screen );
+        UT_CHECK_EQ( model.contextualTopicId(), std::string( "source" ) );
+
+        /* Enter opened it; a second Enter must not be the answer. */
+        UT_CHECK_EQ( typeKeys( model, "Enter" ).size(), std::size_t( 0 ) );
+        UT_CHECK( model.confirmActive() );
+
+        /* n: back in the edit, the screen as it was. */
+        UT_CHECK_EQ( typeKeys( model, "n" ).size(), std::size_t( 0 ) );
+        UT_CHECK( !model.confirmActive() );
+        UT_CHECK_EQ( model.layout().tiles().size(), tiles );
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Source );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "// mine colour( red );" ) );
+
+        /* y: the other one, and the keyboard with it. */
+        typeKeys( model, "Esc" );
+        cursorTo( model, "warm/1" );
+        typeKeys( model, "Enter" );
+        const std::vector<CommandRequest> asked = typeKeys( model, "y" );
+        UT_CHECK_EQ( countKind( asked, "source" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( asked[0].text, std::string( "warm" ) );
+        UT_CHECK_EQ( model.layout().tiles().size(), tiles );
+        deliverSource( model, "warm", "warm( $c ) { colour( $c ); }\n" );
+        UT_CHECK( model.focusedBuffer()->kind == PanelKind::Source );
+        UT_CHECK_EQ( model.sourceDefinition().key.name, std::string( "warm" ) );
+        UT_CHECK( !model.sourceDefinition().dirty );
+    } );
+
+    registry.add( "an answer that comes after typing began does not take the edit", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Enter" );
+        deliverSource( model, "colour", "colour( red );\n" );
+        typeKeys( model, "Esc" );
+        cursorTo( model, "warm/1" );         /* asked for by moving there */
+        focusPanel( model, PanelKind::Source );
+        typeText( model, "x" );
+        deliverSource( model, "warm", "warm( $c ) { colour( $c ); }\n" );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "xcolour( red );" ) );
+        UT_CHECK_EQ( model.sourceDefinition().key.name, std::string( "colour" ) );
+    } );
+
+    registry.add( "the welcome page gives its tile back to Source", []() {
+        for( const char* keys : { "Down", "Enter" } ) {
+            Model model = makeModel();
+            model.openHelp( "welcome", true );
+            const std::size_t tiles = model.layout().tiles().size();
+            deliverListing( model, mixedWorld() );
+            focusPanel( model, PanelKind::Catalogue );
+            for( int i = 0; i < 20; ++i ) { typeKeys( model, "Up" ); }
+            typeKeys( model, "Down" );       /* the first predicate */
+            typeKeys( model, keys );
+            bool source = false;
+            bool help = false;
+            for( TileId tile : model.layout().tiles() ) {
+                const Buffer* b = model.buffer( model.layout().bufferOf( tile ) );
+                source = source || b->kind == PanelKind::Source;
+                help = help || b->kind == PanelKind::Help;
+            }
+            UT_CHECK_MSG( source && !help, keys << ": source " << source << ", help " << help );
+            UT_CHECK_EQ( model.layout().tiles().size(), tiles );
+            UT_CHECK( model.focusedBuffer()->kind == ( std::string( keys ) == "Enter"
+                                                           ? PanelKind::Source
+                                                           : PanelKind::Catalogue ) );
+        }
+    } );
+
+    registry.add( "an edit behind a diagnostic's place is still there, and is "
+                  "still asked about", []() {
+        Model model = editedColour();
+        model.setSourceShows( Model::SourceShows::Location );
+        UT_CHECK( model.loadWouldLose() );
+        UT_CHECK_EQ( model.quitLosses().edit.size(), std::size_t( 1 ) );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Enter" );
+        UT_CHECK( model.sourceShows() == Model::SourceShows::Definition );
+        UT_CHECK_EQ( model.sourceDefinition().editor.text(), std::string( "// mine colour( red );" ) );
+    } );
+
+    registry.add( "an empty Source panel says how to fill it", []() {
+        Model model = makeModel( "browse", 80, 24 );
+        const std::string screen = view( model ).toText();
+        UT_CHECK_MSG( screen.find( "Up/Down shows one, Enter edits it" ) != std::string::npos, screen );
+        UT_CHECK( screen.find( "(G3)" ) == std::string::npos );
     } );
 
     // -- G3.4: WorldChanged refreshes, nothing polls -------------------------

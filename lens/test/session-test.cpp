@@ -488,7 +488,8 @@ int main( int argc, char** argv )
         while ( rig.model().catalogue().selected < at ) { rig.press( "Down" ); }
         rig.press( "Enter" );
 
-        UT_CHECK_EQ( rig.asked( "source" ), std::size_t( 1 ) );
+        /* Once for moving onto it, once for Enter: it may have changed since. */
+        UT_CHECK_EQ( rig.asked( "source" ), std::size_t( 2 ) );
         const SourceDefinition& d = rig.model().sourceDefinition();
         UT_CHECK_MSG( d.set, "the source never arrived" );
         UT_CHECK_EQ( d.lines().size(), std::size_t( 2 ) );
@@ -851,6 +852,49 @@ int main( int argc, char** argv )
         rig.press( "C-x C-z" );
         UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
         UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    registry.add( "a world undo keeps what was typed since the F3", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.press( "End" );
+        rig.press( "Enter" );
+        rig.type( "colour( green );" );
+        rig.press( "F3" );
+        rig.press( "Enter" );
+        rig.type( "colour( blue );" );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        const SourceDefinition& d = rig.model().sourceDefinition();
+        UT_CHECK( d.lines() == ( std::vector<std::string>{
+                      "colour( red );", "colour( green );", "colour( blue );" } ) );
+        UT_CHECK( d.dirty );
+        UT_CHECK_EQ( d.baseline, std::string( "colour( red );" ) );
+
+        /* And F3 still sends it, to be undone in its turn. */
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    registry.add( "select, look, Enter, edit, F3, Esc, next: against the engine", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "warm( $c ) { colour( $c ); }" );
+        openDefinition( rig, "colour/1" );
+        UT_CHECK( rig.model().focusedBuffer()->kind == PanelKind::Source );
+        rig.press( "End" );
+        rig.press( "Enter" );
+        rig.type( "colour( green );" );
+        rig.press( "F3" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+        rig.press( "Esc" );
+        UT_CHECK( rig.model().focusedBuffer()->kind == PanelKind::Catalogue );
+        rig.press( "Down" );
+        UT_CHECK_EQ( rig.model().sourceDefinition().key.name, std::string( "warm" ) );
+        UT_CHECK( rig.model().focusedBuffer()->kind == PanelKind::Catalogue );
     } );
 
     // -- source.new: a predicate begun in the Source panel -------------------

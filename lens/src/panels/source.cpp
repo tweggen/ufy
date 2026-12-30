@@ -35,6 +35,22 @@ bool sourceEditorFocused( const Model& model )
         && !model.sourceDefinition().selectorFocused;
 }
 
+/**
+ * Source has the keyboard but not yet the text it was opened for: says so,
+ * and the key does nothing. See SourceDefinition::awaited.
+ */
+bool stillFetching( Model& model )
+{
+    const SourceDefinition& d = model.sourceDefinition();
+    const Buffer* focused = model.focusedBuffer();
+    if( !d.pending || !d.awaited || !focused || focused->kind != PanelKind::Source ) {
+        return false;
+    }
+    model.setMessage( "still fetching " + d.pendingKey.name + "/"
+                      + std::to_string( d.pendingKey.arity ) );
+    return true;
+}
+
 bool isBlank( const std::string& text )
 {
     return std::all_of( text.begin(), text.end(),
@@ -66,6 +82,7 @@ void startNewDefinition( Model& model )
     d.origin.kind = us::Origin::Kind::Transcript;
     d.clauses = 0;
     d.pending = false;          /* a `source` still in flight is now stale */
+    d.awaited = false;
     d.top = 0;
     d.dirty = false;
     d.redefinePending = false;
@@ -125,6 +142,9 @@ Command editCommand( const char* id, const char* title, const char* help,
         .category( "Edit" )
         .helpTopic( "editing" )
         .onRun( [ run ]( Model& m ) {
+            if( stillFetching( m ) ) {
+                return std::vector<CommandRequest>();
+            }
             if( !sourceEditorFocused( m ) ) {
                 m.setMessage( "that edits the text in the Source panel; go there first" );
             } else {
@@ -397,6 +417,20 @@ void completeInSource( Model& model )
  */
 std::vector<CommandRequest> foldSource( Model& model, const Key& key )
 {
+    /* Esc: back to the list Enter came from. In the selector, to the text. */
+    if( key.code == Key::Code::Escape && !model.sourceDefinition().selectorFocused ) {
+        model.sourceDefinition().awaited = false;
+        if( panelOnScreen( model, PanelKind::Catalogue ) ) {
+            model.showPanel( PanelKind::Catalogue );
+        } else {
+            model.setMessage( model.keymap().respell(
+                "the Catalogue is not on screen; M-x view.catalogue shows it" ) );
+        }
+        return std::vector<CommandRequest>();
+    }
+    if( stillFetching( model ) ) {
+        return std::vector<CommandRequest>();
+    }
     if( model.sourceShows() != Model::SourceShows::Definition ) {
         return std::vector<CommandRequest>();
     }
@@ -621,8 +655,8 @@ void drawSource( CellGrid& grid, const Model& model, const Rect& inner,
     }
     const SourceLocation& at = model.sourceLocation();
     if( !at.set || model.sourceShows() != Model::SourceShows::Location ) {
-        drawEmpty( grid, inner, "the selected definition",
-                   "awaiting source (G3)" );
+        drawEmpty( grid, inner, "no definition selected",
+                   "in the Catalogue, Up/Down shows one, Enter edits it" );
         return;
     }
 
@@ -663,8 +697,7 @@ void drawSource( CellGrid& grid, const Model& model, const Rect& inner,
 
     if( inner.h > 6 ) {
         grid.drawText( inner.x, inner.y + inner.h - 1,
-                       "only the reported line is known; the whole "
-                       "definition arrives with G3",
+                       "this line is all the report carries",
                        inner.w, dim );
     }
 }
@@ -693,6 +726,9 @@ public:
     bool complete( Model& model, Buffer& buffer ) const override
     {
         (void) buffer;
+        if( stillFetching( model ) ) {
+            return true;
+        }
         if( !sourceEditorFocused( model ) ) {
             return false;
         }
@@ -759,7 +795,8 @@ public:
                        .helpTopic( "overwrite-policies" )
                        .enabledWhen( []( const Model& m ) {
                            return m.sourceShows() == Model::SourceShows::Definition
-                               && m.sourceDefinition().set;
+                               && m.sourceDefinition().set
+                               && !m.sourceDefinition().awaited;
                        } )
                        .onRun( []( Model& m ) {
                            SourceDefinition& d = m.sourceDefinition();
@@ -818,6 +855,9 @@ public:
                        .category( "Edit" )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
+                           if( stillFetching( m ) ) {
+                               return std::vector<CommandRequest>();
+                           }
                            if( !sourceEditorFocused( m ) ) {
                                return m.beginUndo();
                            }
@@ -853,6 +893,9 @@ public:
                        .category( "Edit" )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
+                           if( stillFetching( m ) ) {
+                               return std::vector<CommandRequest>();
+                           }
                            if( !sourceEditorFocused( m ) ) {
                                m.setMessage( "redo is for the Source panel's text" );
                                return std::vector<CommandRequest>();
@@ -898,9 +941,9 @@ public:
             "The text of a definition, or the place an error points to --",
             "whichever it was last sent to.",
             "",
-            "Enter on a predicate in the Catalogue shows its definition here,",
-            "as you typed it, comments and loops included. You can edit it in",
-            "place and send it back:",
+            "Moving in the Catalogue shows each definition here, as you typed",
+            "it, comments and loops included. Enter there brings the keyboard",
+            "here, to edit it in place and send it back:",
             "",
             "  arrows, Home, End    move; with Ctrl: by word (Left/Right),",
             "                       paragraph (Up/Down), whole text (Home/End)",
@@ -918,6 +961,7 @@ public:
             "                       fit: it goes as far as they agree and lists",
             "                       them. C-x o or S-Tab moves to another tile",
             "  F3                   redefine: send the text to the engine",
+            "  Esc                  back to the Catalogue; the edit stays",
             "  Up on the first line the policy selector; Left / Right changes",
             "                       it, Down comes back to the text",
             "",
@@ -926,6 +970,10 @@ public:
             "colour/1 replaced (1 clause). If the text does not parse, nothing",
             "changes -- the old definition stands, and your edit stays here for",
             "you to fix. See [[overwrite-policies]].",
+            "",
+            "An edit you have not sent is never replaced behind your back:",
+            "moving in the Catalogue leaves it on show, and Enter on another",
+            "predicate asks whether to drop it.",
             "",
             "A clause a running program asserted has no text of its own, so it",
             "is shown in the engine's own notation.",
