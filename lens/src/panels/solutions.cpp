@@ -275,6 +275,7 @@ public:
                             "Stop waiting for the running query's solutions. The "
                             "transcript detaches at once; whether the engine can "
                             "actually stop the goal is shown in the status line." )
+                       .menu( "Run", 22 )
                        .helpTopic( "transcript" )
                        .onRun( []( Model& m ) { return cancelLiveQuery( m ); } ) );
 
@@ -283,6 +284,7 @@ public:
                             "solutions. The transcript shows one batch at a time "
                             "so a goal with thousands of answers cannot freeze "
                             "it." )
+                       .menu( "Run", 21 )
                        .helpTopic( "transcript" )
                        .enabledWhen( []( const Model& m ) { return m.results().more; } )
                        .onRun( []( Model& m ) { return demandMore( m ); } ) );
@@ -291,7 +293,7 @@ public:
                             "Show the Solutions table: the current query's "
                             "bindings, one row per solution. Down past the last "
                             "row asks for the next batch." )
-                       .category( "Window" )
+                       .menu( "View", 20 )
                        .helpTopic( "solutions" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Solutions );

@@ -1,13 +1,13 @@
- File  Edit  World  Query  Image  Debug  Window  Help
-┌ Catalogue ─────────┐┌ Source ──┌────────────────┐────────────────────────────┐
-│no listing yet      ││no definit│ Trace       F9 │                            │
-│the catalogue fills ││in the Cat│ Step        F7 │ows one, Enter edits it     │
-│                    ││          │ Step over   F8 │                            │
-│                    ││          │ Continue    F4 │                            │
-│                    ││          │ Breakpoint…    │                            │
-│                    ││          └────────────────┘                            │
-│                    ││                                                        │
-│                    ││                                                        │
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ───────┌────────────────┐───────────────────────┐
+│no listing yet      ││no definition s│ Trace       F9 │                       │
+│the catalogue fills ││in the Catalogu├────────────────┤ne, Enter edits it     │
+│                    ││               │ Step        F7 │                       │
+│                    ││               │ Step over   F8 │                       │
+│                    ││               │ Continue    F4 │                       │
+│                    ││               ├────────────────┤                       │
+│                    ││               │ Breakpoint…    │                       │
+│                    ││               └────────────────┘                       │
 │                    │└────────────────────────────────────────────────────────┘
 │                    │┌ Diagnostics ───────────────────────────────────────────┐
 │                    ││(none)                                                  │

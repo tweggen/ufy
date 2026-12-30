@@ -1,20 +1,20 @@
- File  Edit  World  Query  Image  Debug  Window  Help
-┌─────────────────┐──────────────┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
-│ Commands…   M-x │              ││no definition selected                                                              │
-│ Abort       C-g │s when lens ha││in the Catalogue, Up/Down shows one, Enter edits it                                 │
-│ Quit    C-x C-c │              ││                                                                                    │
-└─────────────────┘              ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌──────────────────────────────┐─┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
+│ New predicate                │ ││no definition selected                                                              │
+│ Load image…                  │a││in the Catalogue, Up/Down shows one, Enter edits it                                 │
+│ Insert file…                 │ ││                                                                                    │
+│ Insert policy                │ ││                                                                                    │
+├──────────────────────────────┤ ││                                                                                    │
+│ Save image…               F2 │ ││                                                                                    │
+│ Save image compacted…        │ ││                                                                                    │
+├──────────────────────────────┤ ││                                                                                    │
+│ Write transcript…            │ ││                                                                                    │
+├──────────────────────────────┤ ││                                                                                    │
+│ Check files against the disk │ ││                                                                                    │
+│ Recover a session…           │ ││                                                                                    │
+├──────────────────────────────┤ ││                                                                                    │
+│ Quit                 C-x C-c │ ││                                                                                    │
+└──────────────────────────────┘ ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                │└────────────────────────────────────────────────────────────────────────────────────┘
@@ -36,5 +36,5 @@
 │                                                                                                                      │
 │?-                                                                                                                    │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- Show every registered command with its description and binding, bound or not.
+ Open a blank definition in the Source panel: type the clauses of a predicate that does not exist yet, and F3 defines i
 Up/Down Choose  Left/Right Next menu  Enter Run  Esc Back

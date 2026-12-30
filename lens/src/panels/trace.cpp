@@ -350,6 +350,7 @@ public:
                             "panel, a batch at a time: Down past the end of the "
                             "trace reads the next. Its solutions come once its "
                             "trace has been read." )
+                       .menu( "Debug", 10 )
                        .helpTopic( "debugging" )
                        .enabledWhen( []( const Model& m ) {
                            return m.capabilities().debug && m.transcript() != NULL;
@@ -365,6 +366,7 @@ public:
         table.add( Command( "debug.step", "Step",
                             "From a halt, go on one step -- into the goal being "
                             "called -- and halt again." )
+                       .menu( "Debug", 20 )
                        .helpTopic( "debugging" )
                        .enabledWhen( isHalted )
                        .hintWhenEnabled()
@@ -373,6 +375,7 @@ public:
         table.add( Command( "debug.step-over", "Step over",
                             "From a halt, go on to the next step no deeper than "
                             "this one: over everything the goal calls." )
+                       .menu( "Debug", 21 )
                        .helpTopic( "debugging" )
                        .enabledWhen( isHalted )
                        .hintWhenEnabled()
@@ -381,6 +384,7 @@ public:
         table.add( Command( "debug.continue", "Continue",
                             "From a halt, let the query run on. It halts again "
                             "only at a breakpoint." )
+                       .menu( "Debug", 22 )
                        .helpTopic( "debugging" )
                        .enabledWhen( isHalted )
                        .hintWhenEnabled()
@@ -391,6 +395,7 @@ public:
                             "clear the one there is: a query halts when it calls "
                             "it. Offers the predicate under the cursor in Trace, "
                             "the one in Source, or the catalogue's choice." )
+                       .menu( "Debug", 30 )
                        .helpTopic( "debugging" )
                        .enabledWhen( canDebug )
                        .onRun( []( Model& m ) {
@@ -401,7 +406,7 @@ public:
         table.add( Command( "view.trace", "Trace panel",
                             "Show the Trace panel: the goal stack where a query "
                             "halted, the breakpoints, and the trace F9 reads." )
-                       .category( "Window" )
+                       .menu( "View", 30 )
                        .helpTopic( "debugging" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Trace );

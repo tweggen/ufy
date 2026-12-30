@@ -189,22 +189,25 @@ int main( int argc, char** argv )
 
     // -- the commands --------------------------------------------------------
 
-    registry.add( "G4 the Image menu holds the panel and its actions; F2 saves", []() {
+    registry.add( "G4 the image commands are in the menus; F2 saves", []() {
         Rig rig;
-        int heading = -1;
         const std::vector<MenuHeading> headings = menuHeadings();
-        for( std::size_t i = 0; i < headings.size(); ++i ) {
-            if( headings[i].name == "Image" ) { heading = (int) i; }
-        }
-        UT_CHECK( heading >= 0 );
-        std::vector<std::string> ids;
-        for( const Command* c : rig.model().menuItems( heading ) ) {
-            ids.push_back( c->id() );
-        }
+        const auto holds = [ & ]( const char* menu, const std::string& id ) {
+            for( std::size_t i = 0; i < headings.size(); ++i ) {
+                if( headings[i].name != menu ) { continue; }
+                for( const Command* c : rig.model().menuItems( (int) i ) ) {
+                    if( c->id() == id ) { return true; }
+                }
+            }
+            return false;
+        };
         const std::vector<std::string> expected = {
             "view.image", "image.save", "image.compact", "image.load", "image.insert",
             "image.startup", "image.policy", "image.check", "image.recover" };
-        UT_CHECK_MSG( ids == expected, "the Image menu holds " << ids.size() << " items" );
+        for( const std::string& id : expected ) {
+            const char* menu = id == "view.image" ? "View" : id == "image.startup" ? "Run" : "File";
+            UT_CHECK_MSG( holds( menu, id ), id << " is not in " << menu );
+        }
 
         KeySeq f2;
         parseKeySeq( "F2", f2 );

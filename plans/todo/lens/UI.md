@@ -20,7 +20,7 @@ itself, its tiling, its help, and how other IDE modules extend it.
 Four fixed regions, Borland-shaped, at every geometry:
 
 ```
-row 0          menu bar          File  Edit  World  Query  Image  Debug  Window  Help
+row 0          menu bar          File  Edit  Block  Search  View  Run  Debug  Window  Help
 rows 1..h-3    tile area         the panels (section 3)
 row h-2        status line       world gen · clauses · query state · session · layout
 row h-1        hint line         F1 Help  F2 Save  F3 Insert  F5 Run  F9 Trace  F10 Menu
@@ -75,20 +75,43 @@ gives the layout back without having to restore anything.
 | either | `Esc` | step back one level: drop-down → bar → closed |
 | either | `C-g`, `F10` | close the menu at once |
 
-**Mnemonics.** File `M-f`, Edit `M-e`, World `M-w`, Query `M-q`, Image
-`M-i`, Debug `M-d`, Window `M-n`, Help `M-h`. World and Window both start
-with W; World keeps it, Window takes its n, as Borland's bars resolved the
-same collision. Each is an ordinary command (`menu.file`, …,
-`menu.window`), so it rebinds in `lens.toml` like anything else, and the
-bar underlines whatever letter the binding *in effect* uses — if a
+**Mnemonics.** Alt and the heading's first letter: no two headings begin with
+the same one. Each is an ordinary command (`menu.file`, …, `menu.window`), so
+it rebinds in `lens.toml` like anything else, and the bar underlines whatever
+letter the binding *in effect* uses — if a
 rebinding names no letter of the heading, nothing is underlined rather than
 an underline no key answers to.
 
+**What is where.** *(Decision 2026-12-30, after the user got lost in the
+first arrangement: File, Edit, World, Query, Image, Debug, Window, Help.)*
+Those headings named the parts of lens, so saving was under Image and File
+held only Quit and two commands nobody looks for. The bar now names what a
+user wants to do, as Borland's did:
+
+| Heading | Holds |
+| --- | --- |
+| File | new predicate; load, insert, the insert policy; save, compact; write the transcript; check, recover; Quit |
+| Edit | undo and redo, of the text and of the world; yank, complete; lines and words |
+| Block | mark, copy, move, delete, write, read |
+| Search | find, find again, replace |
+| View | every panel, Source and Transcript included, which no menu could bring back before |
+| Run | redefine; run the line, more, cancel; the startup goal; tests |
+| Debug | trace, step, breakpoint |
+| Window | split, close, maximise, zoom, next, previous |
+| Help | help here; every command |
+
+Block has a menu of its own so that Edit is not twenty lines. A command says
+its heading and its place, `Command::menu( "File", 20 )`; places whose tens
+differ are divided by a line. A module's command that says neither goes under
+the heading its id suggests, after lens's own and before Quit. A line is no
+item: the cursor steps over it.
+
 **What a drop-down shows.** The commands whose category is that heading,
-in table order, each with its binding; disabled ones greyed, never hidden.
+by place, each with its binding; disabled ones greyed, never hidden.
 An empty heading says *(nothing here yet)* rather than vanishing. The
 commands that only open the menu (`menu.open`, `menu.*`) are left out — a
-"File menu" entry inside the File menu is a door onto itself — but stay in
+"File menu" entry inside the File menu is a door onto itself — and so is
+Abort (`C-g`), which means nothing from a menu; they stay in
 `M-x` and on the generated keymap page. While a drop-down is open the
 status line shows the highlighted command's help text, and the hint line
 shows the menu's own keys.
@@ -183,7 +206,7 @@ save, load or insert did, and the files the world was built from. Two parts
 of this row are not built. The digest-drift markers need a module's digest,
 which the boundary does not report, and lens reading the image itself would
 be wrong for a remote core. The change list of §8 is the other. Insert is
-`i` in the panel, the Image menu and `M-x image.insert`, but not `F3`. §2's
+`i` in the panel, the File menu and `M-x image.insert`, but not `F3`. §2's
 hint line pairs `F3` with Insert while the Source row pairs it with
 Redefine. One key bound to two commands by focus would make the hint line,
 which is generated from the one keymap, wrong in one of the two places, so

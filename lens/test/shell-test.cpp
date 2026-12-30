@@ -497,15 +497,96 @@ int main()
         }
     } );
 
-    registry.add( "World and Window do not fight over W", []() {
+    registry.add( "every menu opens with Alt and its own first letter", []() {
+        for ( const MenuHeading& heading : menuHeadings() ) {
+            UT_CHECK_EQ( heading.defaultLetter,
+                         (char) std::tolower( (unsigned char) heading.name[0] ) );
+        }
+    } );
+
+    registry.add( "each menu holds what its name says, in groups", []() {
+        /* The bar as a user reads it; "-" is a divider. A module may add to
+         * it (the test runner does), and those are its own test's business. */
+        const std::vector<std::pair<std::string, std::vector<std::string>>> bar = {
+            { "File", { "source.new", "image.load", "image.insert", "image.policy", "-",
+                        "image.save", "image.compact", "-", "transcript.write-file", "-",
+                        "image.check", "image.recover", "-", "app.quit" } },
+            { "Edit", { "edit.undo", "edit.redo", "world.undo", "-", "edit.yank",
+                        "edit.complete", "-", "edit.open-line", "edit.delete-line",
+                        "edit.delete-word", "edit.kill-line" } },
+            { "Block", { "edit.block-begin", "edit.block-end", "edit.block-word",
+                         "edit.block-hide", "-", "edit.block-copy", "edit.block-move",
+                         "edit.block-delete", "-", "edit.block-write", "edit.block-read" } },
+            { "Search", { "edit.find", "edit.find-next", "-", "edit.replace" } },
+            { "View", { "view.catalogue", "view.source", "view.transcript", "-",
+                        "view.solutions", "view.inspector", "view.diagnostics", "-",
+                        "view.trace", "view.image" } },
+            { "Run", { "source.redefine", "-", "transcript.rerun", "query.more",
+                       "query.cancel", "-", "image.startup" } },
+            { "Debug", { "debug.trace", "-", "debug.step", "debug.step-over",
+                         "debug.continue", "-", "debug.breakpoint" } },
+            { "Window", { "window.split-rows", "window.split-columns", "-", "window.close",
+                          "window.maximise", "window.zoom", "-", "window.focus-next",
+                          "window.focus-prev" } },
+            { "Help", { "help.contextual", "command.palette" } },
+        };
         Model model = makeModel();
-        type( model, "M-w" );
-        UT_CHECK_EQ( menuCategories()[ (std::size_t) model.menuBar().heading ],
-                     std::string( "World" ) );
-        model.closeMenu();
-        type( model, "M-n" );
-        UT_CHECK_EQ( menuCategories()[ (std::size_t) model.menuBar().heading ],
-                     std::string( "Window" ) );
+        const std::vector<MenuHeading> headings = menuHeadings();
+        UT_CHECK_EQ( headings.size(), bar.size() );
+        for ( std::size_t h = 0; h < bar.size(); ++h ) {
+            UT_CHECK_EQ( headings[h].name, bar[h].first );
+            const std::vector<const Command*> items = model.menuItems( (int) h );
+            std::vector<std::string> shown;
+            for ( int row : model.menuRows( (int) h ) ) {
+                const std::string id = row < 0 ? "-" : items[ (std::size_t) row ]->id();
+                if ( id.compare( 0, 6, "tests." ) != 0 ) { shown.push_back( id ); }
+            }
+            /* A module's own group, left out above, leaves its divider. */
+            if ( !shown.empty() && shown.back() == "-" ) { shown.pop_back(); }
+            std::string got;
+            for ( const std::string& id : shown ) { got += " " + id; }
+            UT_CHECK_MSG( shown == bar[h].second, bar[h].first << " holds:" << got );
+        }
+    } );
+
+    registry.add( "dividers are drawn between groups, and the cursor steps over them", []() {
+        Model model = makeModel( "browse", 80, 24 );
+        type( model, "M-s" );
+        const std::string screen = view( model ).toText();
+        UT_CHECK_MSG( screen.find( "\xe2\x94\x9c\xe2\x94\x80" ) != std::string::npos, screen );
+        const Rect box = model.menuDropdownRect();
+        UT_CHECK_EQ( box.h, 3 + 1 + 2 );     /* three items, a divider, the border */
+        type( model, "Down" );
+        type( model, "Down" );
+        UT_CHECK_EQ( model.menuItems( model.menuBar().heading )
+                         [ (std::size_t) model.menuBar().selected ]->id(),
+                     std::string( "edit.replace" ) );
+        const CellGrid grid = view( model );
+        UT_CHECK( grid.at( box.x + 2, box.y + 4 ).attr.reverse );
+        UT_CHECK( !grid.at( box.x + 2, box.y + 3 ).attr.reverse );
+    } );
+
+    registry.add( "a closed Source or Transcript comes back from the View menu", []() {
+        for ( const auto& panel : { std::make_pair( "view.source", PanelKind::Source ),
+                                    std::make_pair( "view.transcript", PanelKind::Transcript ) } ) {
+            Model model = makeModel();
+            const auto shown = [ &model, &panel ]() {
+                for ( TileId tile : model.layout().tiles() ) {
+                    if ( model.buffer( model.layout().bufferOf( tile ) )->kind == panel.second ) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            while ( model.focusedBuffer()->kind != panel.second ) { type( model, "C-x o" ); }
+            type( model, "C-x 0" );
+            UT_CHECK( !shown() );
+            type( model, "M-x" );
+            typeText( model, panel.first );
+            type( model, "Enter" );
+            UT_CHECK_MSG( shown(), panel.first << " did not bring its panel back" );
+            UT_CHECK( model.focusedBuffer()->kind == panel.second );
+        }
     } );
 
     registry.add( "borland: every binding names a real command, and none is refused", []() {
@@ -616,7 +697,7 @@ int main()
         }
 
         /* Rebound to M-o: the underline moves to the o of Window. */
-        const MenuHeading& window = headings[6];
+        const MenuHeading& window = headings[7];
         UT_CHECK_EQ( window.name, std::string( "Window" ) );
         Keymap rebound;
         KeySeq seq;
@@ -635,7 +716,7 @@ int main()
     registry.add( "on the bar, the bare letter opens its heading", []() {
         Model model = makeModel();
         type( model, "F10" );
-        typeText( model, "n" );
+        typeText( model, "w" );
         UT_CHECK( model.menuOpen() );
         UT_CHECK_EQ( menuCategories()[ (std::size_t) model.menuBar().heading ],
                      std::string( "Window" ) );
@@ -1056,7 +1137,7 @@ int main()
 
     registry.add( "Up and Down wrap inside a drop-down", []() {
         Model model = makeModel();
-        type( model, "M-n" );
+        type( model, "M-w" );
         const int count = (int) model.menuItems( model.menuBar().heading ).size();
         UT_CHECK( count > 1 );
 
@@ -1079,6 +1160,8 @@ int main()
                 }
             }
             const bool opener = command.id().compare( 0, 5, "menu." ) == 0
+                /* Opening the menu is already leaving what it would abort. */
+                || command.id() == "app.abort"
                 /* Nine near-copies would bury the Window menu; the tiles
                  * themselves show the numbers. */
                 || command.id().compare( 0, 12, "window.tile-" ) == 0;
@@ -1113,7 +1196,7 @@ int main()
         const std::size_t before = model.layout().tileCount();
         const TileId focused = model.layout().focused();
 
-        type( model, "M-n" );
+        type( model, "M-w" );
         const std::vector<const Command*> items =
             model.menuItems( model.menuBar().heading );
         int wanted = -1;
@@ -1190,7 +1273,7 @@ int main()
 
     registry.add( "the open drop-down is drawn over the tiles", []() {
         Model model = makeModel();
-        type( model, "M-n" );
+        type( model, "M-w" );
 
         const CellGrid grid = view( model );
         const Rect box = model.menuDropdownRect();
@@ -1216,7 +1299,7 @@ int main()
 
     registry.add( "the status line explains the highlighted item", []() {
         Model model = makeModel();
-        type( model, "M-n" );
+        type( model, "M-w" );
         const Command* item = model.menuItems( model.menuBar().heading )[0];
 
         const std::string screen = view( model ).toText();

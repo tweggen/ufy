@@ -251,7 +251,7 @@ public:
                             "grouped by where it came from. Type to filter; "
                             "moving shows each definition in Source, and Enter "
                             "goes there to edit it." )
-                       .category( "Window" )
+                       .menu( "View", 10 )
                        .helpTopic( "catalogue" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Catalogue );

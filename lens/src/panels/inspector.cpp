@@ -216,7 +216,7 @@ public:
         table.add( Command( "view.inspector", "Inspector",
                             "Show the Inspector: the selected solution's bindings "
                             "as a tree you can open node by node." )
-                       .category( "Window" )
+                       .menu( "View", 21 )
                        .helpTopic( "inspector" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Inspector );

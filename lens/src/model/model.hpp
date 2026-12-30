@@ -170,7 +170,7 @@ struct MenuBarState {
     Mode mode = Mode::Closed;
     int  heading = 0;    //!< index into menuHeadings()
     int  selected = 0;   //!< index into the open heading's items
-    int  top = 0;        //!< first item drawn; see HelpState::top
+    int  top = 0;        //!< first line drawn, of Model::menuRows()
 };
 
 /** What an empty drop-down says, rather than showing nothing. */
@@ -380,12 +380,20 @@ public:
     MenuBarState&       menuBar()       { return m_menu; }
 
     /**
-     * The commands under one heading, in table order.
+     * The commands under one heading, by Command::menuPosition, then in
+     * table order.
      *
-     * Every command whose category is that heading, except the ones that
-     * only open the menu (Command::notInMenu).
+     * Every command whose category is that heading, except the ones kept
+     * out of the menus (Command::notInMenu).
      */
     std::vector<const Command*> menuItems( int heading ) const;
+
+    /** That drop-down's lines: an index into menuItems(), or -1 for the
+     * divider between two groups. */
+    std::vector<int> menuRows( int heading ) const;
+
+    /** The line of the selected item, in menuRows() of the open heading. */
+    int menuSelectedRow() const;
 
     /**
      * Where the open drop-down sits, border included; empty when closed.

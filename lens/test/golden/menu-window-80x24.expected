@@ -1,18 +1,18 @@
- File  Edit  World  Query  Image  Debug  Window  Help
-┌ Catalogue ─────────┐┌ Source ─────────┌────────────────────────────┐─────────┐
-│no listing yet      ││no definition sel│ Split above/below    C-x 2 │         │
-│the catalogue fills ││in the Catalogue,│ Split side by side   C-x 3 │s it     │
-│                    ││                 │ Close tile           C-x 0 │         │
-│                    ││                 │ Maximise tile        C-x 1 │         │
-│                    ││                 │ Zoom tile                  │         │
-│                    ││                 │ Next tile            C-x o │         │
-│                    ││                 │ Previous tile        S-Tab │         │
-│                    ││                 │ Solutions                  │         │
-│                    │└─────────────────│ Inspector                  │─────────┘
-│                    │┌ Diagnostics ────│ Catalogue                  │─────────┐
-│                    ││(none)           │ Diagnostics                │         │
-│                    ││                 │ Trace panel                │         │
-│                    ││                 └────────────────────────────┘         │
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ──────────────┌────────────────────────────┐────┐
+│no listing yet      ││no definition selected│ Split above/below    C-x 2 │    │
+│the catalogue fills ││in the Catalogue, Up/D│ Split side by side   C-x 3 │    │
+│                    ││                      ├────────────────────────────┤    │
+│                    ││                      │ Close tile           C-x 0 │    │
+│                    ││                      │ Maximise tile        C-x 1 │    │
+│                    ││                      │ Zoom tile                  │    │
+│                    ││                      ├────────────────────────────┤    │
+│                    ││                      │ Next tile            C-x o │    │
+│                    │└──────────────────────│ Previous tile        S-Tab │────┘
+│                    │┌ Diagnostics ─────────└────────────────────────────┘────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
 └────────────────────┘└────────────────────────────────────────────────────────┘
 ┌ Transcript ──────────────────────────────────────────────────────────────────┐
 │                                                                              │

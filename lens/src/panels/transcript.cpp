@@ -554,13 +554,25 @@ public:
                             "again -- PageUp and PageDown move it -- exactly as it "
                             "was first submitted. With no past line selected, run "
                             "what is typed at the prompt." )
+                       .menu( "Run", 20 )
                        .helpTopic( "transcript" )
                        .onRun( []( Model& m ) { return rerunTranscriptLine( m ); } ) );
+
+        table.add( Command( "view.transcript", "Transcript",
+                            "Show the Transcript, with its prompt: goals and "
+                            "definitions are typed there, and answered there." )
+                       .menu( "View", 12 )
+                       .helpTopic( "transcript" )
+                       .onRun( []( Model& m ) {
+                           m.showPanel( PanelKind::Transcript );
+                           return std::vector<CommandRequest>();
+                       } ) );
 
         table.add( Command( "transcript.write-file", "Write transcript\xe2\x80\xa6",
                             "Save the transcript as plain text, one line per "
                             "line on screen: what was typed, what came back, and "
                             "what went wrong. Asks for the file name." )
+                       .menu( "File", 30 )
                        .helpTopic( "transcript" )
                        .enabledWhen( []( const Model& m ) { return m.transcript() != NULL; } )
                        .onRun( []( Model& m ) {

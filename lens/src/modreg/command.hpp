@@ -93,15 +93,28 @@ public:
 
     /**
      * Which menu-bar heading this belongs under -- UI.md section 1's
-     * File / Edit / World / Query / Image / Debug / Window / Help.
+     * File / Edit / Block / Search / View / Run / Debug / Window / Help.
      *
      * Defaulted from the id's namespace rather than required, so a module
-     * that registers `query.cancel` lands under Query without being asked.
+     * that registers `query.cancel` lands under Run without being asked.
      * A command whose namespace matches no heading falls to File, which is
      * where a general-purpose action belongs.
      */
     const std::string& category() const { return m_category; }
     Command& category( std::string category );
+
+    /**
+     * The heading, and where in its drop-down: items stand in the order of
+     * `position`, ties in the order they were registered, and a divider goes
+     * between two whose tens differ -- 10, 11, 12 are one group, 20 the next.
+     *
+     * A command that says nothing stands at kMenuPosition: after the groups
+     * lens has there, and before Quit.
+     */
+    Command& menu( std::string category, int position );
+    int menuPosition() const { return m_menuPosition; }
+    int menuGroup() const { return m_menuPosition / 10; }
+    static constexpr int kMenuPosition = 80;
 
     /**
      * Whether the command applies right now. Commands are never hidden --
@@ -116,7 +129,8 @@ public:
      * Leave this command out of the menu bar's drop-downs.
      *
      * For the commands that OPEN the menu (F10, M-f, ...): listing "File
-     * menu" inside the File menu is a door that opens onto itself. They stay
+     * menu" inside the File menu is a door that opens onto itself; and for
+     * one that means nothing from there (C-g). They stay
      * in `M-x` and on the generated keymap page, so this hides nothing from
      * discovery -- it only stops the menu describing itself.
      */
@@ -142,6 +156,7 @@ private:
     std::string m_help;
     std::string m_helpTopic;
     std::string m_category;
+    int         m_menuPosition = kMenuPosition;
     bool        m_inMenu = true;
     bool        m_hintWhenEnabled = false;
     Predicate   m_enabled;
