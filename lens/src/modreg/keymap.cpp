@@ -441,6 +441,8 @@ Keymap defaultKeymap()
         { "S-Tab",  "window.focus-prev" },
         { "F1",     "help.contextual" },
         { "F10",    "menu.open" },
+        { "S-F10",  "menu.local" },
+        { "C-x m",  "menu.local" }, // where the terminal keeps S-F10
         { "M-x",    "command.palette" },
         { "C-g",    "app.abort" },
         { "C-x C-c","app.quit" },

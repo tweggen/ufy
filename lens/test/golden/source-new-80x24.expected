@@ -1,6 +1,6 @@
  File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
-│no listing yet      ││new predicate · not yet defined                         │
+│no listing yet      ││new rule · not yet defined                              │
 │the catalogue fills ││F3 defines · policy: ◂ replace ▸                        │
 │                    ││                                                        │
 │                    ││a fact:   colour( red );                                │
@@ -20,5 +20,5 @@
 │                                                                              │
 │?-                                                                            │
 └──────────────────────────────────────────────────────────────────────────────┘
- a new predicate: type its clauses, F3 defines it
+ a new rule: type its clauses, F3 defines it
 F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

@@ -123,6 +123,61 @@ void deleteSourceLine( Rig& rig, int n )
     for ( std::size_t i = 0; i <= length; ++i ) { rig.press( "Backspace" ); }
 }
 
+/** Put the catalogue cursor on `label`, and leave the keyboard there. */
+void selectRule( Rig& rig, const std::string& label )
+{
+    rig.focus( PanelKind::Catalogue );
+    const std::vector<CatalogueRow> rows = rig.model().catalogueRows();
+    int at = -1;
+    for ( std::size_t i = 0; i < rows.size(); ++i ) {
+        if ( rows[i].label == label ) { at = (int) i; }
+    }
+    UT_CHECK_MSG( at >= 0, "no catalogue row " << label );
+    while ( rig.model().catalogue().selected < at ) { rig.press( "Down" ); }
+    while ( rig.model().catalogue().selected > at ) { rig.press( "Up" ); }
+}
+
+std::string selectedLabel( Rig& rig )
+{
+    const std::vector<CatalogueRow> rows = rig.model().catalogueRows();
+    const int at = rig.model().catalogue().selected;
+    return at >= 0 && at < (int) rows.size() ? rows[ (std::size_t) at ].label : "";
+}
+
+bool hasRow( Rig& rig, const std::string& label )
+{
+    for ( const CatalogueRow& row : rig.model().catalogueRows() ) {
+        if ( row.label == label ) { return true; }
+    }
+    return false;
+}
+
+/** Rename rule... on the selected rule, answered with `name`. */
+void renameTo( Rig& rig, const std::string& name )
+{
+    rig.press( "M-x" );
+    rig.type( "rule.rename" );
+    rig.press( "Enter" );
+    UT_CHECK_MSG( rig.model().promptActive(), "no prompt: " << rig.model().message() );
+    if ( rig.model().promptActive() ) {
+        rig.press( "C-u" );
+        rig.type( name );
+        rig.press( "Enter" );
+    }
+}
+
+/** Every solution of `goal`, asked at the prompt, comma-separated. */
+std::string solutionsOf( Rig& rig, const std::string& goal )
+{
+    rig.focus( PanelKind::Transcript );
+    rig.submit( goal );
+    std::string all;
+    for ( const std::string& one : solutionTexts( rig ) ) {
+        all += ( all.empty() ? "" : ", " ) + one;
+    }
+    return all;
+}
+
 } // namespace
 
 int main( int argc, char** argv )
@@ -991,6 +1046,283 @@ int main( int argc, char** argv )
         UT_CHECK( d.dirty );
         UT_CHECK_MSG( mentions( rig.model().message(), "not defined" ),
                       "message: " << rig.model().message() );
+    } );
+
+    // -- New, Rename and Delete rule -------------------------------------------
+
+    registry.add( "rule.rename: the rule, its calls to itself, and who still calls it", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "near( a, b );" );
+        rig.submit( "near( $x, $y ) { print( near ); print( \"near( 1, 2 )\" ); near( $y, $x ); }" );
+        rig.submit( "path( $x ) { near( $x, b ); }" );
+        rig.submit( "other( $x ) { path( $x ); }" );
+        selectRule( rig, "near/2" );
+        renameTo( rig, "close" );
+
+        UT_CHECK_EQ( clausesNamed( rig, "near", 2 ), std::uint32_t( 0 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "close", 2 ), std::uint32_t( 2 ) );
+        UT_CHECK_EQ( selectedLabel( rig ), std::string( "close/2" ) );
+        UT_CHECK_MSG( !hasRow( rig, "near/2" ), "the old name is still listed" );
+        const SourceDefinition& d = rig.model().sourceDefinition();
+        UT_CHECK_EQ( d.key.name, std::string( "close" ) );
+        /* The call moved; the atom and the string only look like the name. */
+        UT_CHECK_EQ( d.editor.text(),
+                     std::string( "close( a, b );\nclose( $x, $y ) { print( near ); "
+                                  "print( \"near( 1, 2 )\" ); close( $y, $x ); }" ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "near/2 renamed to close/2" ),
+                      rig.model().message() );
+        const std::string said = rig.dump();
+        UT_CHECK_MSG( mentions( said, "near/2 is still called by" ), said );
+        UT_CHECK_MSG( mentions( said, "--   path/1" ), said );
+        UT_CHECK_MSG( !mentions( said, "--   other/1" ), said );
+
+        /* One undo, both halves. */
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "near", 2 ), std::uint32_t( 2 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "close", 2 ), std::uint32_t( 0 ) );
+        UT_CHECK_MSG( !hasRow( rig, "close/2" ), "a name with no clauses is listed" );
+        UT_CHECK_EQ( selectedLabel( rig ), std::string( "near/2" ) );
+        UT_CHECK_EQ( rig.model().sourceDefinition().key.name, std::string( "near" ) );
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+    } );
+
+    registry.add( "rule.rename: a module's rule stays in its module, and undo keeps it there", []() {
+        Rig rig( "browse", 120, 40 );
+        us::Origin module;
+        module.kind = us::Origin::Kind::Module;
+        module.file = "lib/colours.ufy";
+        rig.bridge().session().define( "colour( red );\ncolour( green );\n", module,
+                                       us::OverwritePolicy::Append );
+        rig.settle();
+        for ( const char* name : { "shade", "colour" } ) {
+            if ( std::string( name ) == "shade" ) {
+                selectRule( rig, "colour/1" );
+                renameTo( rig, "shade" );
+            } else {
+                rig.press( "C-x C-z" );
+            }
+            std::uint32_t inModule = 0;
+            for ( const us::CatalogueEntry& e : rig.model().catalogue().entries ) {
+                if ( e.key.name == name && e.origin.kind == us::Origin::Kind::Module ) {
+                    inModule += e.clauseCount;
+                }
+            }
+            UT_CHECK_EQ( inModule, std::uint32_t( 2 ) );
+            UT_CHECK_EQ( clausesNamed( rig, name, 1 ), std::uint32_t( 2 ) );
+        }
+    } );
+
+    registry.add( "rule.rename refuses a name that is taken, or is none", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "shade( dark );" );
+        const struct { const char* name; const char* why; } kBad[] = {
+            { "shade",    "shade/1 already exists" },
+            { "print",    "print/1 is a builtin" },
+            { "2nd",      "not a name" },
+            { "two words", "not a name" },
+            { "$x",       "not a name" },
+            { "findall",  "a word of the language" },
+            { "",         "not renamed" },
+            { "colour",   "not renamed" },
+        };
+        for ( const auto& c : kBad ) {
+            selectRule( rig, "colour/1" );
+            renameTo( rig, c.name );
+            UT_CHECK_MSG( mentions( rig.model().message(), c.why ),
+                          "'" << c.name << "': " << rig.model().message() );
+            UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+            UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 1 ) );
+        }
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+    } );
+
+    registry.add( "Delete in the Catalogue asks, and C-x C-z brings the rule back", []() {
+        Rig rig( "browse", 120, 40 );
+        threeColours( rig );
+        rig.submit( "warm( $c ) { colour( $c ); }" );
+        selectRule( rig, "colour/1" );
+        rig.press( "Delete" );
+        UT_CHECK( rig.model().confirmActive() );
+        rig.press( "Enter" );
+        UT_CHECK_MSG( rig.model().confirmActive(), "Enter alone deleted, or closed the question" );
+        rig.press( "n" );
+        UT_CHECK( !rig.model().confirmActive() );
+        UT_CHECK( rig.model().focusedBuffer()->kind == PanelKind::Catalogue );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 3 ) );
+
+        selectRule( rig, "colour/1" );
+        rig.press( "Delete" );
+        rig.press( "y" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK( !hasRow( rig, "colour/1" ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "colour/1 deleted" ),
+                      rig.model().message() );
+        UT_CHECK_MSG( mentions( rig.dump(), "--   warm/1" ), rig.dump() );
+        UT_CHECK_MSG( !rig.model().sourceDefinition().set,
+                      "Source still shows a rule that is gone" );
+
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( selectedLabel( rig ), std::string( "colour/1" ) );
+        UT_CHECK( askColours( rig )
+                  == ( std::vector<std::string>{ "$x = red", "$x = green", "$x = blue" } ) );
+    } );
+
+    registry.add( "every caller is found, however many rules there are", []() {
+        Rig rig( "browse", 120, 40 );
+        std::string text = "colour( red );";
+        for ( int i = 0; i < 100; ++i ) {
+            const std::string n = std::to_string( 100 + i );
+            text += " r" + n + "( $x ) { " + ( i % 3 ? "print( colour )" : "colour( $x )" ) + "; }";
+        }
+        rig.submit( text );
+        selectRule( rig, "colour/1" );
+        renameTo( rig, "shade" );
+        std::size_t listed = 0;
+        for ( const TranscriptEntry& e : rig.transcript().entries ) {
+            if ( e.text.compare( 0, 6, "--   r" ) == 0 ) { ++listed; }
+        }
+        UT_CHECK_EQ( listed, std::size_t( 34 ) );
+        UT_CHECK( !rig.model().ruleChange().busy() );
+        UT_CHECK_MSG( mentions( rig.model().message(), "34 others" ), rig.model().message() );
+    } );
+
+    registry.add( "a delete that cannot be undone says so before, not after", []() {
+        Rig rig( "browse", 120, 40 );
+        us::Origin module;
+        module.kind = us::Origin::Kind::Module;
+        module.file = "lib/colours.ufy";
+        rig.bridge().session().define( "colour( red );\n", module,
+                                       us::OverwritePolicy::Append );
+        rig.settle();
+        rig.submit( "colour( green );" );
+        selectRule( rig, "colour/1" );
+        rig.press( "Delete" );
+        UT_CHECK_MSG( mentions( view( rig.model() ).toText(), "cannot be undone" ),
+                      view( rig.model() ).toText() );
+        rig.press( "y" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK( !rig.model().worldUndo().entries.empty()
+                  && !rig.model().worldUndo().entries.back().undoable );
+
+        /* A clause a query asserted beside a typed one. */
+        rig.focus( PanelKind::Transcript );
+        rig.submit( "seen( a );" );
+        rig.submit( "assert( seen( b ) )" );
+        UT_CHECK_EQ( clausesNamed( rig, "seen", 1 ), std::uint32_t( 2 ) );
+        selectRule( rig, "seen/1" );
+        rig.press( "Delete" );
+        UT_CHECK_MSG( mentions( view( rig.model() ).toText(), "cannot be undone" ),
+                      view( rig.model() ).toText() );
+        rig.press( "y" );
+        UT_CHECK_EQ( clausesNamed( rig, "seen", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK( !rig.model().worldUndo().entries.back().undoable );
+    } );
+
+    registry.add( "F3 with the name changed asks: rename it, or add a second rule", []() {
+        for ( const char* answer : { "r", "a", "n" } ) {
+            Rig rig( "browse", 120, 40 );
+            rig.submit( "colour( red );" );
+            openDefinition( rig, "colour/1" );
+            rig.press( "Home" );
+            rig.type( "my" );
+            rig.press( "F3" );
+            UT_CHECK( rig.model().confirmActive() );
+            UT_CHECK_EQ( clausesNamed( rig, "mycolour", 1 ), std::uint32_t( 0 ) );
+            rig.press( answer );
+            UT_CHECK( !rig.model().confirmActive() );
+            const SourceDefinition& d = rig.model().sourceDefinition();
+            UT_CHECK_EQ( d.editor.text(), std::string( "mycolour( red );" ) );
+            if ( *answer == 'n' ) {
+                UT_CHECK( d.dirty );
+                UT_CHECK_EQ( d.key.name, std::string( "colour" ) );
+                UT_CHECK_EQ( clausesNamed( rig, "mycolour", 1 ), std::uint32_t( 0 ) );
+                continue;
+            }
+            const bool renamed = *answer == 'r';
+            UT_CHECK_EQ( clausesNamed( rig, "mycolour", 1 ), std::uint32_t( 1 ) );
+            UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( renamed ? 0 : 1 ) );
+            UT_CHECK( !d.dirty );
+            UT_CHECK_EQ( d.key.name, std::string( "mycolour" ) );
+            UT_CHECK_MSG( mentions( rig.model().message(),
+                                    renamed ? "colour/1 renamed to mycolour/1"
+                                            : "defined mycolour/1" ),
+                          rig.model().message() );
+            rig.press( "C-x C-z" );
+            UT_CHECK_EQ( clausesNamed( rig, "mycolour", 1 ), std::uint32_t( 0 ) );
+            UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        }
+    } );
+
+    registry.add( "F3 with the name changed to one that exists warns first", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        rig.submit( "mycolour( old );" );
+        openDefinition( rig, "colour/1" );
+        rig.press( "Home" );
+        rig.type( "my" );
+        rig.press( "F3" );
+        UT_CHECK_MSG( mentions( rig.model().message(), "already defined: mycolour/1" ),
+                      rig.model().message() );
+        UT_CHECK( mentions( solutionsOf( rig, "mycolour( $x )" ), "old" ) );
+        rig.focus( PanelKind::Source );
+        rig.press( "F3" );
+        UT_CHECK_EQ( solutionsOf( rig, "mycolour( $x )" ), std::string( "$x = red" ) );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+    } );
+
+    registry.add( "a rename by F3 whose text does not parse changes nothing", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.press( "Home" );
+        rig.type( "my" );
+        rig.press( "End" );
+        rig.type( " oops(" );
+        rig.press( "F3" );
+        rig.press( "r" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "mycolour", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK_MSG( mentions( rig.model().message(), "not renamed" ), rig.model().message() );
+        UT_CHECK( rig.model().sourceDefinition().dirty );
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+    } );
+
+    registry.add( "an edit, a rename and a delete are undone one by one", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "colour( red );" );
+        openDefinition( rig, "colour/1" );
+        rig.press( "End" );
+        rig.press( "Enter" );
+        rig.type( "colour( green );" );
+        rig.press( "F3" );
+        selectRule( rig, "colour/1" );
+        renameTo( rig, "shade" );
+        selectRule( rig, "shade/1" );
+        rig.press( "Delete" );
+        rig.press( "y" );
+        UT_CHECK_EQ( rig.model().worldUndo().entries.size(), std::size_t( 3 ) );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 2 ) );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "shade", 1 ), std::uint32_t( 0 ) );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 2 ) );
+        rig.press( "C-x C-z" );
+        UT_CHECK_EQ( clausesNamed( rig, "colour", 1 ), std::uint32_t( 1 ) );
+        UT_CHECK( rig.model().worldUndo().entries.empty() );
+    } );
+
+    registry.add( "Insert in the Catalogue begins a rule; F3 selects it there", []() {
+        Rig rig( "browse", 120, 40 );
+        rig.submit( "zebra( 1 );" );
+        rig.focus( PanelKind::Catalogue );
+        rig.press( "Insert" );
+        UT_CHECK( rig.model().sourceDefinition().fresh );
+        UT_CHECK( rig.model().focusedBuffer()->kind == PanelKind::Source );
+        rig.type( "shade( dark );" );
+        rig.press( "F3" );
+        rig.press( "Esc" );
+        UT_CHECK_EQ( selectedLabel( rig ), std::string( "shade/1" ) );
     } );
 
     registry.add( "G3.8 an entry whose text ran a query is marked, and undo "

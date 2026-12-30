@@ -822,6 +822,182 @@ int main()
                       "message: " << model.message() );
     } );
 
+    // -- renaming and deleting a rule; the Catalogue's own menu ----------------
+
+    registry.add( "S-F10 opens the Catalogue's menu beside the rule, and runs from it", []() {
+        for ( const char* keys : { "S-F10", "C-x m" } ) {
+            Model model = makeModel();
+            deliverListing( model, mixedWorld() );
+            cursorTo( model, "colour/1" );
+            typeKeys( model, keys );
+            UT_CHECK( model.menuOpen() );
+            const std::vector<std::pair<std::string, std::string>> want = {
+                { "rule.edit", "Enter" }, { "source.new", "Insert" },
+                { "rule.rename", "" }, { "rule.delete", "Delete" } };
+            const std::vector<const Command*> items = model.menuItems( kLocalMenu );
+            UT_CHECK_EQ( items.size(), want.size() );
+            for ( std::size_t i = 0; i < items.size() && i < want.size(); ++i ) {
+                UT_CHECK_EQ( items[i]->id(), want[i].first );
+                UT_CHECK_EQ( model.menuItemKey( *items[i] ), want[i].second );
+                UT_CHECK_MSG( items[i]->enabled( model ), items[i]->id() << " is off" );
+            }
+            /* The row it is about stays in sight, just above it. */
+            const std::string screen = view( model ).toText();
+            const std::size_t row = screen.find( "colour/1" );
+            const std::size_t menu = screen.find( "Edit rule" );
+            UT_CHECK_MSG( row != std::string::npos && menu != std::string::npos && row < menu,
+                          screen );
+            /* No neighbours, and Esc and the same key close it. */
+            typeKeys( model, "Right" );
+            UT_CHECK_EQ( model.menuBar().heading, kLocalMenu );
+            typeKeys( model, "Esc" );
+            UT_CHECK( !model.menuActive() );
+            typeKeys( model, "S-F10" );
+            typeKeys( model, "S-F10" );
+            UT_CHECK( !model.menuActive() );
+
+            typeKeys( model, keys );
+            typeKeys( model, "Up" );
+            typeKeys( model, "Enter" );
+            UT_CHECK( !model.menuActive() );
+            UT_CHECK( model.confirmActive()
+                      && model.confirmKind() == Model::ConfirmKind::DeleteRule );
+        }
+    } );
+
+    registry.add( "the Catalogue's menu stays on the screen, wherever the rule is", []() {
+        std::vector<us::CatalogueEntry> many;
+        for ( int i = 10; i < 90; ++i ) {
+            many.push_back( entry( ( "p" + std::to_string( i ) ).c_str(), 1,
+                                   us::Origin::Kind::Transcript, 1 ) );
+        }
+        for ( const auto& size : { std::pair<int, int>( 80, 24 ), std::pair<int, int>( 120, 40 ),
+                                   std::pair<int, int>( 40, 12 ) } ) {
+            Model model = makeModel( "browse", size.first, size.second );
+            deliverListing( model, many );
+            focusPanel( model, PanelKind::Catalogue );
+            for ( int i = 0; i < 81; ++i ) {
+                typeKeys( model, "S-F10" );
+                const Rect box = model.menuDropdownRect();
+                const Rect area = model.tileArea();
+                UT_CHECK_MSG( box.w > 0 && box.x >= 0 && box.x + box.w <= size.first
+                                  && box.y >= area.y && box.y + box.h <= area.y + area.h,
+                              "row " << i << " at " << size.first << "x" << size.second
+                                     << ": " << box.y << "+" << box.h );
+                typeKeys( model, "Esc" );
+                typeKeys( model, "Down" );
+            }
+        }
+    } );
+
+    registry.add( "a group or a builtin cannot be renamed or deleted, and says so", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "builtins" );
+        UT_CHECK( !model.commands().find( "rule.delete" )->enabled( model ) );
+        typeKeys( model, "Delete" );
+        UT_CHECK( !model.confirmActive() );
+        UT_CHECK_MSG( model.message().find( "select a rule" ) != std::string::npos,
+                      model.message() );
+        typeKeys( model, "Right" );
+        cursorTo( model, "print/1" );
+        UT_CHECK( !model.commands().find( "rule.rename" )->enabled( model ) );
+        typeKeys( model, "Delete" );
+        UT_CHECK( !model.confirmActive() );
+        UT_CHECK_MSG( model.message().find( "engine's own" ) != std::string::npos,
+                      model.message() );
+
+        /* Elsewhere there is no such menu, and no hint of one. */
+        UT_CHECK( view( model ).toText().find( "S-F10" ) != std::string::npos );
+        focusPanel( model, PanelKind::Diagnostics );
+        typeKeys( model, "S-F10" );
+        UT_CHECK( !model.menuActive() );
+        UT_CHECK_MSG( model.message().find( "not available here" ) != std::string::npos,
+                      model.message() );
+        UT_CHECK( view( model ).toText().find( "S-F10" ) == std::string::npos );
+    } );
+
+    registry.add( "the selection stays on its rule when others come and go", []() {
+        Model model = makeModel();
+        std::vector<us::CatalogueEntry> world = mixedWorld();
+        deliverListing( model, world );
+        cursorTo( model, "warm/1" );
+        world.push_back( entry( "aaa", 1, us::Origin::Kind::Transcript, 1 ) );
+        world.push_back( entry( "gone", 1, us::Origin::Kind::Transcript, 0 ) );
+        deliverListing( model, world );
+        UT_CHECK_EQ( model.catalogue().selected, rowLabelled( model, "warm/1" ) );
+        UT_CHECK_MSG( rowLabelled( model, "gone/1" ) < 0,
+                      "a name with no clauses is listed" << dumpRows( model ) );
+
+        /* The same name in two places is two rows: the one chosen stays. */
+        world.push_back( entry( "warm", 1, us::Origin::Kind::Module, 1, "lib/warm.ufy" ) );
+        deliverListing( model, world );
+        typeKeys( model, "End" );
+        while ( model.catalogueRows()[ (std::size_t) model.catalogue().selected ].group
+                != "warm.ufy" ) {
+            typeKeys( model, "Up" );
+        }
+        const int at = model.catalogue().selected;
+        deliverListing( model, world );
+        UT_CHECK_EQ( model.catalogue().selected, at );
+    } );
+
+    registry.add( "while a rule is being changed, undo and F3 wait", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        showDefinition( model, "warm", 1, "warm( red );\n" );
+        UndoEntry older;
+        older.label = "older";
+        older.inverse.resize( 1 );
+        model.worldUndo().entries.push_back( older );
+        cursorTo( model, "colour/1" );
+        model.takeRequests();
+        showDefinition( model, "warm", 1, "warm( red );\n" );
+        typeKeys( model, "Delete" );
+        UT_CHECK_EQ( countKind( typeKeys( model, "y" ), "rule-source" ), std::size_t( 1 ) );
+        UT_CHECK_EQ( typeKeys( model, "C-x C-z" ).size(), std::size_t( 0 ) );
+        UT_CHECK_MSG( model.message().find( "still deleting colour/1" ) != std::string::npos,
+                      model.message() );
+        focusPanel( model, PanelKind::Source );
+        UT_CHECK_EQ( typeKeys( model, "F3" ).size(), std::size_t( 0 ) );
+        UT_CHECK_MSG( model.message().find( "still deleting colour/1" ) != std::string::npos,
+                      model.message() );
+    } );
+
+    registry.add( "a delete whose text shows an asserted clause asks again", []() {
+        Model model = makeModel();
+        deliverListing( model, mixedWorld() );
+        cursorTo( model, "colour/1" );
+        typeKeys( model, "Delete" );
+        UT_CHECK( model.confirmObstacle().empty() );
+        const std::vector<CommandRequest> asked = typeKeys( model, "y" );
+        UT_CHECK_EQ( countKind( asked, "rule-source" ), std::size_t( 1 ) );
+        /* A second one meanwhile waits its turn. */
+        typeKeys( model, "Delete" );
+        UT_CHECK( !model.confirmActive() );
+
+        model.noteRuleRequest( 77, "rule-source" );
+        us::SourceText text;
+        text.req = 77;
+        text.key = asked[0].text == "colour" ? model.ruleChange().key : us::PredicateKey();
+        text.text = "colour( red );\ncolour( blue )\n";
+        text.clauses.resize( 2 );
+        text.clauses[0].line = 1;
+        us::Event event;
+        event.body = text;
+        model.foldSession( event );
+        UT_CHECK_EQ( countKind( model.takeRequests(), "rule-undefine" ), std::size_t( 0 ) );
+        UT_CHECK( model.confirmActive() );
+        UT_CHECK_MSG( view( model ).toText().find( "cannot be undone" ) != std::string::npos,
+                      view( model ).toText() );
+        UT_CHECK_EQ( countKind( typeKeys( model, "y" ), "rule-source" ), std::size_t( 1 ) );
+        model.noteRuleRequest( 78, "rule-source" );
+        text.req = 78;
+        event.body = text;
+        model.foldSession( event );
+        UT_CHECK_EQ( countKind( model.takeRequests(), "rule-undefine" ), std::size_t( 1 ) );
+    } );
+
     // -- source.new ------------------------------------------------------------
 
     registry.add( "source.new opens a blank definition with the keyboard", []() {
@@ -839,7 +1015,7 @@ int main()
         UT_CHECK_EQ( d.policy, kPolicyReplace );
 
         const std::string screen = view( model ).toText();
-        UT_CHECK_MSG( screen.find( "new predicate \xc2\xb7 not yet defined" ) != std::string::npos,
+        UT_CHECK_MSG( screen.find( "new rule \xc2\xb7 not yet defined" ) != std::string::npos,
                       screen );
         UT_CHECK_MSG( screen.find( "F3 defines \xc2\xb7 policy" ) != std::string::npos, screen );
         UT_CHECK_MSG( screen.find( "a fact:   colour( red );" ) != std::string::npos, screen );
@@ -848,7 +1024,7 @@ int main()
         typeText( model, "shade( dark );" );
         UT_CHECK( d.dirty );
         const std::string typed = view( model ).toText();
-        UT_CHECK( typed.find( "new predicate \xc2\xb7 modified" ) != std::string::npos );
+        UT_CHECK( typed.find( "new rule \xc2\xb7 modified" ) != std::string::npos );
         UT_CHECK( typed.find( "a fact:" ) == std::string::npos );
 
         std::vector<CommandRequest> requests = typeKeys( model, "F3" );

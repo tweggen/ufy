@@ -18,6 +18,7 @@
 
 #include "../src/model/layouts.hpp"
 #include "../src/model/completion.hpp"
+#include "../src/model/rule-text.hpp"
 #include "../src/model/model.hpp"
 
 #include <string>
@@ -648,6 +649,64 @@ int main()
         Model model = prompting( "" );
         press( model, "Tab" );
         UT_CHECK( focusedKind( model ) != PanelKind::Transcript );
+    } );
+
+    registry.add( "renamedRule: heads and goals, and nothing that only looks like one", []() {
+        const struct { const char* arity; const char* before; const char* after; } kCases[] = {
+            { "1", "f( a );\nf( $x ) { f( $x ); }", "g( a );\ng( $x ) { g( $x ); }" },
+            /* Another arity is another predicate. */
+            { "1", "f( a );\nf( a, b );", "g( a );\nf( a, b );" },
+            { "1", "h( $x ) { !f( $x ); ! f( $x ); $x != f; }",
+                   "h( $x ) { !g( $x ); ! g( $x ); $x != f; }" },
+            { "1", "h { if( f( a ) ) { f( b ); } f( c ); }",
+                   "h { if( g( a ) ) { g( b ); } g( c ); }" },
+            { "1", "h { for( $i = 0; f( $i ); $i = $i + 1 ) { f( $i ); } }",
+                   "h { for( $i = 0; g( $i ); $i = $i + 1 ) { g( $i ); } }" },
+            { "1", "h { foreach( $x : [ f( 1 ), b ] ) { f( $x ); } f( 2 ); }",
+                   "h { foreach( $x : [ f( 1 ), b ] ) { g( $x ); } g( 2 ); }" },
+            /* findall: its template is a term, its goal a goal. */
+            { "1", "h { $a = findall( f( $x ), f( $x ) ); }",
+                   "h { $a = findall( f( $x ), g( $x ) ); }" },
+            { "1", "h { assert( f( a ) ); retract( f( b ) ); }",
+                   "h { assert( g( a ) ); retract( g( b ) ); }" },
+            /* Terms, atoms, strings, comments, maps, variables, longer names. */
+            { "1", "h( f( a ) ) { p( f( a ) ); $x = f( a ); f( a ) = $x; }",
+                   "h( f( a ) ) { p( f( a ) ); $x = f( a ); f( a ) = $x; }" },
+            { "1", "h { print( \"f( a );\" ); /* f( a ); */ p( $f, ff, f_ ); } // f( a );",
+                   "h { print( \"f( a );\" ); /* f( a ); */ p( $f, ff, f_ ); } // f( a );" },
+            { "1", "h { $m = { a: f( 1 ) }; f( { b: f( 2 ) } ); }",
+                   "h { $m = { a: f( 1 ) }; g( { b: f( 2 ) } ); }" },
+            { "1", "f /* why */ ( \"a, b\" ) ;", "g /* why */ ( \"a, b\" ) ;" },
+            { "1", "query { f( a ); } f( b );", "query { g( a ); } g( b );" },
+            /* No arguments, no parentheses. */
+            { "0", "f { f; !f; p( f ); $x = f; f == $x; }",
+                   "g { g; !g; p( f ); $x = f; f == $x; }" },
+            { "0", "f;\nf( a ) { if( f ) { f; } }", "g;\nf( a ) { if( g ) { g; } }" },
+            /* Half typed: as far as it can be read. */
+            { "1", "f( a ); f( ", "g( a ); f( " },
+            { "1", "} ) f( a ); ]", "} ) f( a ); ]" },
+        };
+        for ( const auto& c : kCases ) {
+            us::PredicateKey f;
+            f.name = "f";
+            f.arity = (std::uint32_t) ( c.arity[0] - '0' );
+            const std::string got = renamedRule( c.before, f, "g" );
+            UT_CHECK_MSG( got == c.after, "from " << c.before << "\n     got " << got
+                                          << "\n    want " << c.after );
+        }
+    } );
+
+    registry.add( "callsRule: a goal, not a head; isRuleName: the language's", []() {
+        us::PredicateKey f;
+        f.name = "f";
+        f.arity = 1;
+        UT_CHECK( callsRule( "h { f( a ); }", f ) );
+        UT_CHECK( !callsRule( "f( a );", f ) );
+        UT_CHECK( !callsRule( "h { f( a, b ); p( f( a ) ); }", f ) );
+        for ( const char* good : { "a", "_a", "aB_9" } ) { UT_CHECK( isRuleName( good ) ); }
+        for ( const char* bad : { "", "9a", "$a", "a b", "a-b", "a/1" } ) {
+            UT_CHECK_MSG( !isRuleName( bad ), bad );
+        }
     } );
 
     registry.add( "clauseHeads: what each clause defines, as source.new checks it", []() {

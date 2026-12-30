@@ -248,13 +248,8 @@ Completion completeAt( const std::string& text, std::size_t point,
     return out;
 }
 
-std::vector<us::PredicateKey> clauseHeads( const std::string& text )
+std::string codeOnly( const std::string& text )
 {
-    /*
-     * Comments become spaces and string contents an `x`, so what is left
-     * can be read with no state: a string argument is still one argument,
-     * and a comma in one separates nothing.
-     */
     std::string code = text;
     enum class In { Code, String, LineComment, BlockComment } in = In::Code;
     for ( std::size_t i = 0; i < code.size(); ++i ) {
@@ -280,7 +275,12 @@ std::vector<us::PredicateKey> clauseHeads( const std::string& text )
             break;
         }
     }
+    return code;
+}
 
+std::vector<us::PredicateKey> clauseHeads( const std::string& text )
+{
+    const std::string code = codeOnly( text );
     std::vector<us::PredicateKey> heads;
     std::size_t begin = 0;
     std::vector<std::size_t> ends = scan( text, std::string::npos ).clauseEnds;

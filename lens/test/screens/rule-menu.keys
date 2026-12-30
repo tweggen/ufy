@@ -1,0 +1,9 @@
+# S-F10 in the Catalogue: the menu of what can be done with the rule, under it.
+S-Tab
+type colour( red );
+Enter
+type warm( $c ) { colour( $c ); }
+Enter
+C-x o
+Down
+S-F10

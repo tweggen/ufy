@@ -124,9 +124,8 @@ void drawMenuDropdown( CellGrid& grid, const Model& model )
         grid.drawText( inner.x + 1, inner.y + row, command.title(),
                        inner.w - 2, attr );
 
-        const KeySeq binding = model.keymap().bindingFor( command.id() );
-        if( !binding.empty() ) {
-            const std::string keys = toString( binding );
+        const std::string keys = model.menuItemKey( command );
+        if( !keys.empty() ) {
             const int at = inner.x + inner.w - 1 - displayWidth( keys );
             grid.drawText( at, inner.y + row, keys, displayWidth( keys ), attr );
         }
@@ -213,7 +212,9 @@ void drawHintLine( CellGrid& grid, const Model& model )
     } else if( model.menuOpen() ) {
         /* The menu's own keys, which no command table entry describes:
          * they are fixed by foldMenu, not bindings. */
-        text = "Up/Down Choose  Left/Right Next menu  Enter Run  Esc Back";
+        text = model.menuBar().heading == kLocalMenu
+                   ? "Up/Down Choose  Enter Run  Esc Close"
+                   : "Up/Down Choose  Left/Right Next menu  Enter Run  Esc Back";
     } else if( model.menuActive() ) {
         text = "Left/Right Choose  Enter Open  Esc Close";
     } else if( !model.pendingKeys().empty() ) {
@@ -350,12 +351,40 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
         const auto name = []( const us::PredicateKey& key ) {
             return key.name + "/" + std::to_string( key.arity );
         };
-        lines.emplace_back( d.fresh ? std::string( "Drop the new predicate you began?" )
+        lines.emplace_back( d.fresh ? std::string( "Drop the new rule you began?" )
                                     : "Drop your edit of " + name( d.key ) + "?", bold );
         lines.emplace_back( "y drop it \xc2\xb7 n or Esc keep editing \xc2\xb7 F1 help", bold );
         lines.emplace_back( "y then opens " + name( model.confirmKey() ) + ".", Attr() );
         lines.emplace_back( model.keymap().respell(
             "To keep the edit: n, then F3 sends it." ), Attr() );
+    } else if( model.confirmKind() == Model::ConfirmKind::DeleteRule ) {
+        const us::PredicateKey& key = model.confirmKey();
+        const SourceDefinition& d = model.sourceDefinition();
+        const std::uint32_t clauses = clausesOf( model.catalogue(), key );
+        lines.emplace_back( "Delete " + predicateName( key ) + ", " + std::to_string( clauses )
+                            + ( clauses == 1 ? " clause?" : " clauses?" ), bold );
+        lines.emplace_back( "y delete it \xc2\xb7 n or Esc keep it \xc2\xb7 F1 help", bold );
+        if( d.set && d.dirty && !d.fresh && samePredicate( d.key, key ) ) {
+            lines.emplace_back( "Your edit of it, never sent, goes too.", warn );
+        }
+        if( model.confirmObstacle().empty() ) {
+            lines.emplace_back( model.keymap().respell( "C-x C-z brings it back." ), Attr() );
+        } else {
+            lines.emplace_back( "This cannot be undone: " + model.confirmObstacle(), warn );
+        }
+    } else if( model.confirmKind() == Model::ConfirmKind::NameChanged ) {
+        const std::string was = predicateName( model.sourceDefinition().key );
+        std::string now;
+        for( const us::PredicateKey& key : model.namesInstead() ) {
+            now += ( now.empty() ? "" : ", " ) + predicateName( key );
+        }
+        lines.emplace_back( was + " is now called " + now + ".", bold );
+        lines.emplace_back( "r rename it \xc2\xb7 a add a second rule \xc2\xb7 n or Esc back", bold );
+        if( model.confirmObstacle().empty() ) {
+            lines.emplace_back( "r takes " + was + " away; a keeps it as it was.", Attr() );
+        } else {
+            lines.emplace_back( "r cannot be undone: " + model.confirmObstacle(), warn );
+        }
     } else if( model.confirmKind() == Model::ConfirmKind::Recover ) {
         /* G4.13: a session ended without saving, and left its journal. */
         const us::JournalFound& f = model.image().found;

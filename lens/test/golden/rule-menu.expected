@@ -1,0 +1,24 @@
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
+│▾ <transcript>      ││colour/1 · 1 clause                                     │
+│    colour/1       1││F3 redefines · policy: ◂ replace ▸                      │
+│   ┌───────────────────────┐( red );                                          │
+│▸ b│ Edit rule       Enter │                                                  │
+│   │ New rule…      Insert │                                                  │
+│   │ Rename rule…          │                                                  │
+│   │ Delete rule…   Delete │                                                  │
+│   └───────────────────────┘                                                  │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Diagnostics ───────────────────────────────────────────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
+└────────────────────┘└────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────┐
+│-- defined colour/1                                                           │
+│?- warm( $c ) { colour( $c ); }                                               │
+│-- defined warm/1                                                             │
+│?-                                                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ Go to the selected rule's text in Source, to edit it. F3 there sends it.
+Up/Down Choose  Enter Run  Esc Close

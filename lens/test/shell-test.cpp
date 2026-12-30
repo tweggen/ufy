@@ -508,7 +508,8 @@ int main()
         /* The bar as a user reads it; "-" is a divider. A module may add to
          * it (the test runner does), and those are its own test's business. */
         const std::vector<std::pair<std::string, std::vector<std::string>>> bar = {
-            { "File", { "source.new", "image.load", "image.insert", "image.policy", "-",
+            { "File", { "source.new", "rule.rename", "rule.delete", "-",
+                        "image.load", "image.insert", "image.policy", "-",
                         "image.save", "image.compact", "-", "transcript.write-file", "-",
                         "image.check", "image.recover", "-", "app.quit" } },
             { "Edit", { "edit.undo", "edit.redo", "world.undo", "-", "edit.yank",
@@ -1162,6 +1163,8 @@ int main()
             const bool opener = command.id().compare( 0, 5, "menu." ) == 0
                 /* Opening the menu is already leaving what it would abort. */
                 || command.id() == "app.abort"
+                /* Enter does it; it is in the Catalogue's own menu. */
+                || command.id() == "rule.edit"
                 /* Nine near-copies would bury the Window menu; the tiles
                  * themselves show the numbers. */
                 || command.id().compare( 0, 12, "window.tile-" ) == 0;

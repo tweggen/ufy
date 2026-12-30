@@ -96,6 +96,16 @@ public:
     virtual bool observeScroll( const Model& model, const Buffer& buffer,
                                 const Rect& inner, ScrollView& out ) const;
 
+    /** Whether Shift+F10 opens a menu here. Asked for every frame's hint
+     *  line, so it is not for looking through a list to decide. */
+    virtual bool hasLocalMenu() const;
+
+    /**
+     * That menu, while it has focus: commands for what is selected, and
+     * where that is on the screen.
+     */
+    virtual LocalMenu localMenu( const Model& model, const Rect& inner ) const;
+
     /** Draw into `inner`, the tile's content. No I/O. */
     virtual void view( CellGrid& grid, const Model& model, const Buffer& buffer,
                        const Rect& inner, bool focused ) const = 0;

@@ -92,6 +92,13 @@ std::vector<std::string> variablesInScope( const std::string& text,
                                            std::size_t point );
 
 /**
+ * `text` with its comments turned to spaces and its strings' contents to
+ * `x`, byte for byte, so what is left can be read with no state: a string
+ * argument is still one argument, and a comma in one separates nothing.
+ */
+std::string codeOnly( const std::string& text );
+
+/**
  * The `name/arity` each top-level clause of `text` defines, in order,
  * repeats included; `query { ... }` blocks define nothing. The same scan as
  * completion's, so a `;` in a string or a comment ends no clause. A head

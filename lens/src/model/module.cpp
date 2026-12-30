@@ -34,6 +34,10 @@ bool PanelKind::operator == ( const PanelKind& o ) const
 
 bool Panel::complete( Model&, Buffer& ) const { return false; }
 
+bool Panel::hasLocalMenu() const { return false; }
+
+LocalMenu Panel::localMenu( const Model&, const Rect& ) const { return LocalMenu(); }
+
 void Panel::followCursor( Model&, Buffer&, const Rect& ) const {}
 
 bool Panel::observeScroll( const Model&, const Buffer&, const Rect&, ScrollView& ) const

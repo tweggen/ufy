@@ -90,7 +90,7 @@ user wants to do, as Borland's did:
 
 | Heading | Holds |
 | --- | --- |
-| File | new predicate; load, insert, the insert policy; save, compact; write the transcript; check, recover; Quit |
+| File | a rule: new, rename, delete; load, insert, the insert policy; save, compact; write the transcript; check, recover; Quit |
 | Edit | undo and redo, of the text and of the world; yank, complete; lines and words |
 | Block | mark, copy, move, delete, write, read |
 | Search | find, find again, replace |
@@ -105,6 +105,15 @@ its heading and its place, `Command::menu( "File", 20 )`; places whose tens
 differ are divided by a line. A module's command that says neither goes under
 the heading its id suggests, after lens's own and before Quit. A line is no
 item: the cursor steps over it.
+
+**A panel's own menu.** *(Added 2026-12-30, asked for by the user.)* `S-F10`,
+or `C-x m` where the terminal keeps that key, drops down what can be done with
+what is selected, beside it: `menu.local`, filled by `Panel::localMenu()`. It is
+the same drop-down, drawn and driven by the same code, so it is still the one
+overlay. `Left` and `Right` do nothing in it, and `Esc` closes it. It shows the
+panel's own keys, which no binding names. Only the Catalogue has one: edit, new,
+rename and delete a rule. Elsewhere the key is not available and
+not hinted.
 
 **What a drop-down shows.** The commands whose category is that heading,
 by place, each with its binding; disabled ones greyed, never hidden.
@@ -251,6 +260,19 @@ unsent edit is never replaced: moving leaves it on show and says so, and
 answer. Before, the edit was lost without a word. A key typed after `Enter`
 and before the text arrives does nothing, since the definition on show is
 still the one before.)*
+
+*(2026-12-30, asked for by the user: a rule can be renamed and deleted, from the
+list and from the File menu. The session needed nothing new: a rename is
+`source`, `define` under the new name and `undefine` of the old, each sent when
+the one before was answered, and one undo entry for all of it. The rule's calls
+to itself are changed; calls from other rules are looked for and listed, never
+changed. Only a head or a goal is a call, `rule-text.hpp`: a term, an atom or a
+string of the same name is left alone. A delete always asks, and says before the
+answer if undo could not bring the rule back; a rename that could not be undone
+is refused. F3 on a text whose name was changed asks which was meant; until
+then it added a second rule and reported the first as redefined. A name whose
+clauses are all gone is no longer listed, and the selection stays on its rule
+when others come and go.)*
 
 ### 3.1 The editor — the largest single item in this plan
 

@@ -57,6 +57,15 @@ std::vector<CommandRequest> foldCatalogue( Model& model, const Key& key )
         return requests;
     }
 
+    if( key.code == Key::Code::Insert ) {
+        const Command* begin = model.commands().find( "source.new" );
+        return begin ? begin->run( model ) : requests;
+    }
+    if( key.code == Key::Code::Delete ) {
+        model.askDeleteRule();
+        return requests;
+    }
+
     const int next = moveListCursor( key, c.selected, total,
                                      catalogueListRows( inner.h, c ) );
     if( next >= 0 ) {
@@ -201,6 +210,23 @@ public:
         return foldCatalogue( model, key );
     }
 
+    bool hasLocalMenu() const override { return true; }
+
+    LocalMenu localMenu( const Model& model, const Rect& inner ) const override
+    {
+        LocalMenu menu;
+        menu.items = { { "rule.edit", "Enter" }, { "source.new", "Insert" },
+                       { "rule.rename", "" }, { "rule.delete", "Delete" } };
+        /* Under the row, its text and its group's still to be read. */
+        const CatalogueState& c = model.catalogue();
+        const int rows = catalogueListRows( inner.h, c );
+        const int total = (int) model.catalogueRows().size();
+        const int top = ensureVisible( c.selected, total, rows, c.top );
+        menu.x = inner.x + 3;
+        menu.y = inner.y + ( inner.h - rows ) + std::max( 0, c.selected - top );
+        return menu;
+    }
+
     void followCursor( Model& model, Buffer& buffer, const Rect& inner ) const override
     {
         CatalogueState& c = model.catalogue();
@@ -257,6 +283,48 @@ public:
                            m.showPanel( PanelKind::Catalogue );
                            return std::vector<CommandRequest>();
                        } ) );
+
+        const auto changeable = []( const Model& m ) { return m.ruleCanChange(); };
+        table.add( Command( "rule.edit", "Edit rule",
+                            "Go to the selected rule's text in Source, to edit "
+                            "it. F3 there sends it." )
+                       .notInMenu()   /* Enter, and the Catalogue's own menu */
+                       .helpTopic( "rules" )
+                       .enabledWhen( []( const Model& m ) {
+                           us::PredicateKey key;
+                           us::Origin origin;
+                           return m.ruleAtHand( key, origin );
+                       } )
+                       .onRun( []( Model& m ) {
+                           us::PredicateKey key;
+                           us::Origin origin;
+                           return m.ruleAtHand( key, origin )
+                                      ? m.openDefinition( key, true )
+                                      : std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "rule.rename", "Rename rule\xe2\x80\xa6",
+                            "Give the selected rule another name, its calls to "
+                            "itself included. Rules that call the old name are "
+                            "listed, not changed." )
+                       .menu( "File", 6 )
+                       .helpTopic( "rules" )
+                       .enabledWhen( changeable )
+                       .onRun( []( Model& m ) {
+                           m.askRenameRule();
+                           return std::vector<CommandRequest>();
+                       } ) );
+
+        table.add( Command( "rule.delete", "Delete rule\xe2\x80\xa6",
+                            "Take the selected rule out of the world, all its "
+                            "clauses. Asks first; C-x C-z brings it back." )
+                       .menu( "File", 7 )
+                       .helpTopic( "rules" )
+                       .enabledWhen( changeable )
+                       .onRun( []( Model& m ) {
+                           m.askDeleteRule();
+                           return std::vector<CommandRequest>();
+                       } ) );
     }
 
     std::vector<HelpTopic> helpTopics() const override
@@ -277,6 +345,10 @@ public:
             "  type          filter by name -- anywhere in the name, any case",
             "  Backspace     take a letter off the filter",
             "  Esc           clear the filter",
+            "  Insert        begin a new rule",
+            "  Delete        delete the selected one; asks first",
+            "  S-F10         the menu of what can be done with it, or C-x m",
+            "                where the terminal keeps S-F10 for itself",
             "",
             "THE GROUPS",
             "",
@@ -293,7 +365,39 @@ public:
             "Where a predicate goes is decided by where it came from, never by",
             "its name -- a predicate of yours called __cache is yours.",
             "",
-            "See [[source]].",
+            "A name whose clauses are all gone is not listed.",
+            "",
+            "See [[rules]] and [[source]].",
+        } );
+        addTopic( topics, "rules", "New, rename, delete", {
+            "A rule is a predicate: a name, how many arguments it takes, and",
+            "all its clauses. colour/1 and colour/2 are two of them.",
+            "",
+            "In the File menu; in the Catalogue also with S-F10 (or C-x m),",
+            "beside the rule. They mean the rule selected in the Catalogue,",
+            "or the one you are editing while the keyboard is in Source.",
+            "",
+            "  New rule      an empty Source panel: type the clauses, F3",
+            "                defines them. Insert in the Catalogue.",
+            "  Rename rule   asks for the name. The rule's calls to itself",
+            "                change with it. A name that exists is refused.",
+            "  Delete rule   asks first. Delete in the Catalogue.",
+            "",
+            "Rules that call the old name are listed in the transcript and",
+            "not changed: a call to a name nobody defines fails, so they are",
+            "yours to look at.",
+            "",
+            "C-x C-z takes back a rename or a delete in one step. Where it",
+            "could not -- clauses in two modules, or added by a running",
+            "program -- Delete says so before you answer, and Rename does",
+            "nothing.",
+            "",
+            "You can also change the name in Source. F3 then asks: r renames",
+            "the rule, a adds a second one beside it, n goes back.",
+            "",
+            "Builtins and the engine's own helpers cannot be changed.",
+            "",
+            "See [[catalogue]], [[source]] and [[world-undo]].",
         } );
         return topics;
     }

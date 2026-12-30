@@ -34,6 +34,7 @@
 #include "help-content.hpp"
 #include "image.hpp"
 #include "results.hpp"
+#include "rule-change.hpp"
 #include "undo.hpp"
 #include "transcript.hpp"
 
@@ -152,6 +153,24 @@ using PromptAccept =
     std::function<std::vector<CommandRequest>( Model&, const std::string& )>;
 
 /**
+ * A panel's own menu -- UI.md section 1.1: what can be done with what is
+ * selected in it, opened beside it with Shift+F10. The bar's drop-down,
+ * drawn and driven by the same code, only standing elsewhere.
+ */
+struct LocalMenu {
+    struct Item {
+        std::string command;   //!< its id
+        std::string key;       //!< the panel's own key for it, if any
+    };
+    std::vector<Item> items;
+    int x = 0;                 //!< the cell it is about; it opens below
+    int y = 0;
+};
+
+/** menuItems()'s and menuRows()'s "heading" for the open LocalMenu. */
+constexpr int kLocalMenu = -1;
+
+/**
  * The menu bar's state -- UI.md section 1.
  *
  * Not a buffer and not a tile. The bar is a frame region, and its drop-downs
@@ -171,6 +190,9 @@ struct MenuBarState {
     int  heading = 0;    //!< index into menuHeadings()
     int  selected = 0;   //!< index into the open heading's items
     int  top = 0;        //!< first line drawn, of Model::menuRows()
+
+    /** What is open when `heading` is kLocalMenu: a panel's own menu. */
+    LocalMenu local;
 };
 
 /** What an empty drop-down says, rather than showing nothing. */
@@ -370,7 +392,14 @@ public:
     /** Give the bar the keyboard with `heading`'s drop-down already open. */
     void openMenuHeading( int heading );
 
+    /** Drop down a panel's own menu -- Shift+F10 -- beside what it is about. */
+    void openLocalMenu( const LocalMenu& menu );
+
     void closeMenu();
+
+    /** The key an item of the open menu shows, or empty: the panel's own in
+     *  a LocalMenu, otherwise the binding. */
+    std::string menuItemKey( const Command& command ) const;
 
     /** True while the bar has the keyboard, drop-down open or not. */
     bool menuActive() const { return m_menu.mode != MenuBarState::Mode::Closed; }
@@ -534,6 +563,48 @@ public:
     /** G3.8, `world.undo`: the requests that take the newest entry back. */
     std::vector<CommandRequest> beginUndo();
 
+    // -- renaming and deleting a rule (rule-change.hpp) ------------------------
+
+    /**
+     * The rule a command means: the one being edited while Source has the
+     * keyboard, otherwise the one selected in the Catalogue. False if there
+     * is none -- a group, a new rule not yet defined.
+     */
+    bool ruleAtHand( us::PredicateKey& key, us::Origin& origin ) const;
+
+    /** ruleAtHand(), and the user's to change: not the engine's own. */
+    bool ruleCanChange() const;
+
+    /** `rule.rename`: ask for the name, then renameRule(). */
+    void askRenameRule();
+    std::vector<CommandRequest> renameRule( const us::PredicateKey& key,
+                                            const std::string& name );
+
+    /** `rule.delete`: ask first, always. */
+    void askDeleteRule();
+
+    /**
+     * F3 on a text that no longer defines the rule it was opened as: the
+     * names it defines instead. Empty when nothing was renamed.
+     */
+    std::vector<us::PredicateKey> namesInstead() const;
+
+    /** Ask what F3 is to do about namesInstead(). */
+    void askNameChanged();
+
+    /** `r` and `a` in that dialog; false if it is not the one open. */
+    bool answerNameChanged( bool rename, std::vector<CommandRequest>& requests );
+
+    /** The Source text defines a rule of its own now, not another version of
+     *  the one it was opened as. */
+    void beginAsNewRule();
+
+    const RuleChange& ruleChange() const { return m_rule; }
+
+    /** Why nothing may change a rule just now, said; false if it may. */
+    bool ruleChangeWaits();
+    void noteRuleRequest( us::RequestId req, const std::string& kind );
+
     /* Mutable, as menuBar() is: the panels' folds live outside the class. */
     ResultsState&     results()        { return m_results; }
     InspectorState&   inspector()      { return m_inspector; }
@@ -603,7 +674,7 @@ public:
     /** What the dialog asks: whether to load over unsaved changes, whether
      *  to recover a journal a session left (G4.13), or whether to leave
      *  with changes unsaved. */
-    enum class ConfirmKind { Load, Recover, Quit, DropEdit };
+    enum class ConfirmKind { Load, Recover, Quit, DropEdit, DeleteRule, NameChanged };
     ConfirmKind confirmKind() const { return m_confirmKind; }
 
     /** The same tile, asking about image().found. */
@@ -619,8 +690,11 @@ public:
      */
     std::vector<CommandRequest> openDefinition( const us::PredicateKey& key, bool edit );
 
-    /** What the DropEdit confirmation would open. */
+    /** What the DropEdit confirmation would open, or DeleteRule delete. */
     const us::PredicateKey& confirmKey() const { return m_confirmKey; }
+
+    /** Why the DeleteRule confirmation's rule could not be brought back. */
+    const std::string& confirmObstacle() const { return m_confirmObstacle; }
 
     /** The answers the open dialog takes, as one line. */
     std::string confirmAnswers() const;
@@ -779,6 +853,21 @@ private:
     int m_width = 0;
     int m_height = 0;
 
+    /** Open the dialog tile for `kind`, beside what has the keyboard. */
+    void openConfirmTile( ConfirmKind kind, const std::string& title );
+
+    std::string undoObstacle( const us::PredicateKey& key, const us::Origin& origin ) const;
+    void openDeleteConfirm( const us::PredicateKey& key, const std::string& obstacle );
+    std::vector<CommandRequest> renameByEdit();
+    CommandRequest startRuleChange( RuleChange::Kind kind, const us::PredicateKey& key );
+
+    /** A rename's or delete's answer. True: nobody else's business. */
+    bool foldRuleChange( const us::Event& event );
+    void ruleTextArrived( const us::SourceText& text );
+    void finishRuleChange();
+    void lookForCallers();
+    void sayInTranscript( const std::string& line );
+
     /** The edit in Source that was never sent, as a loss; empty if none. */
     std::string unsentEditLine() const;
 
@@ -830,9 +919,13 @@ private:
 
     ImageState       m_image;
     TileId           m_confirmTile = kNoTile;
+    TileId           m_confirmFrom = kNoTile;   ///< who gets the keyboard back, if not its neighbour
     ConfirmKind      m_confirmKind = ConfirmKind::Load;
     BufferId         m_confirmBuffer = kNoBuffer;
-    us::PredicateKey m_confirmKey;   ///< DropEdit: what to open instead
+    us::PredicateKey m_confirmKey;   ///< DropEdit: what to open; DeleteRule: what goes
+    std::string      m_confirmObstacle;   ///< DeleteRule: why undo could not help
+
+    RuleChange       m_rule;
 
     us::Capabilities m_caps;
 
