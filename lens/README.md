@@ -377,7 +377,7 @@ program. Under `--script` no history file is read or written unless
 ### The menus
 
 `F10` lights the bar, and Alt with a heading's first letter opens it. **File**
-is what goes in and out: a new predicate, images, files, Quit. **Edit**,
+is what goes in and out: rules, images, files, Quit. **Edit**,
 **Block** and **Search** work on the text in Source. **View** brings any panel
 on screen, **Run** redefines, runs a line and asks for more, **Debug** steps,
 **Window** arranges the tiles. `M-x` still lists everything.
@@ -394,6 +394,14 @@ The list refreshes by itself whenever the world changes.
 
 An edit you have not sent is never replaced without asking: moving on leaves
 it on show, and `Enter` on another predicate asks whether to drop it.
+
+**New rule**, **Rename rule** and **Delete rule** are in the File menu, and in
+the list's own menu: `S-F10` on a rule, or `C-x m` where the terminal keeps
+`S-F10` for itself. In the list `Insert` begins a rule and `Delete` deletes
+the selected one, after asking. A rename changes the rule's calls to itself;
+other rules that call the old name are listed in the transcript and not
+changed. `C-x C-z` takes back either in one step. If you change the name in
+Source instead, `F3` asks whether to rename the rule or add a second one.
 
 In Source you can edit the definition in place and press `F3` to redefine
 it: the predicate's old clauses are replaced, the transcript says

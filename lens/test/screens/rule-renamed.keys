@@ -1,0 +1,16 @@
+# Rename rule: the list, the text and the one step of undo, and in the
+# transcript the rule that still calls the old name.
+S-Tab
+type colour( red );
+Enter
+type warm( $c ) { colour( $c ); }
+Enter
+C-x o
+Down
+S-F10
+Down
+Down
+Enter
+C-u
+type shade
+Enter

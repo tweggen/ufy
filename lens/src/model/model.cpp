@@ -136,7 +136,9 @@ std::string Model::contextualTopicId() const
         switch( m_confirmKind ) {
         case ConfirmKind::Recover: return "image.journal";
         case ConfirmKind::Quit:    return "quitting";
-        case ConfirmKind::DropEdit: return "source";
+        case ConfirmKind::DropEdit:
+        case ConfirmKind::NameChanged: return "source";
+        case ConfirmKind::DeleteRule: return "rules";
         case ConfirmKind::Load:    break;
         }
         return "image.load";
@@ -245,6 +247,9 @@ void Model::foldSessionShell( const us::Event& event )
      * want of a transcript would leave it empty for ever.
      */
     foldUndo( event );
+    if( foldRuleChange( event ) ) {
+        return;
+    }
     foldResults( event );
     foldDebug( event );
     if( foldImage( event ) ) {
@@ -526,6 +531,9 @@ void Model::sessionBack( SessionReturn how, const us::Capabilities& caps,
 
 void Model::resyncSession( bool replaced, const std::vector<us::QueryId>& starting )
 {
+    /* An answer it waited for may be among what is lost. */
+    m_rule = RuleChange();
+
     const auto isStarting = [ &starting ]( us::QueryId q ) {
         return q != us::kNoQuery
                && std::find( starting.begin(), starting.end(), q ) != starting.end();
@@ -742,29 +750,6 @@ std::vector<InspectorRow> Model::inspectorRows() const
 }
 
 
-namespace {
-
-/**
- * Live clauses of a name/arity, over every module. The engine resolves a
- * goal by name and arity, so that is what "how many clauses" means to a
- * reader -- and after a redefinition the clauses may sit under a different
- * module's key than the ones they replaced.
- */
-std::uint32_t clausesOf( const CatalogueState& c, const us::PredicateKey& key )
-{
-    std::uint32_t n = 0;
-    for( std::size_t i = 0; i < c.entries.size(); ++i ) {
-        if( c.entries[i].key.name == key.name
-            && c.entries[i].key.arity == key.arity ) {
-            n += c.entries[i].clauseCount;
-        }
-    }
-    return n;
-}
-
-} // namespace
-
-
 // ---------------------------------------------------------------------------
 // G3.8: world undo. See undo.hpp for what is undoable and why.
 // ---------------------------------------------------------------------------
@@ -820,26 +805,10 @@ void Model::captureRedefinition( const std::string& newText )
     }
 
     /*
-     * Known not to be enough before anything is sent. An asserted clause
-     * has no text of its own (the core sends its debug form), and
-     * ReplacePredicates retires the name in EVERY module while the panel
-     * holds one module's text: an undo would bring back what it was shown
-     * and lose the rest.
+     * ReplacePredicates retires the name in EVERY module while an undo can
+     * put its text back in one, and some clauses have no text at all.
      */
-    if( d.origin.kind == us::Origin::Kind::Asserted
-        || d.origin.kind == us::Origin::Kind::Builtin
-        || d.origin.kind == us::Origin::Kind::Synthesized ) {
-        c.reason = keyName( d.key ) + "'s clauses have no text of their own to put back";
-        return;
-    }
-    for( const us::CatalogueEntry& e : m_catalogue.entries ) {
-        if( samePredicate( e.key, d.key ) && e.key.module != d.key.module
-            && e.clauseCount > 0 ) {
-            c.reason = keyName( d.key ) + " also has clauses in "
-                     + catalogueGroupOf( e ) + ", which the Source panel did not show";
-            return;
-        }
-    }
+    c.reason = undoObstacle( d.key, d.origin );
 }
 
 
@@ -945,6 +914,9 @@ std::vector<CommandRequest> Model::beginUndo()
         m_message = "an undo is already on its way";
         return requests;
     }
+    if( m_rule.changing() && ruleChangeWaits() ) {
+        return requests;
+    }
     if( m_undo.entries.empty() ) {
         m_message = "nothing to undo";
         return requests;
@@ -988,7 +960,9 @@ void Model::finishUndo()
 
     /* Show what is back, if the Source panel shows that predicate. */
     SourceDefinition& d = m_definition;
-    if( d.set && samePredicate( d.key, done.key ) ) {
+    if( done.ruleChange ) { m_catalogue.follow = done.key; }
+    if( d.set && ( samePredicate( d.key, done.key )
+                   || ( done.ruleChange && samePredicate( d.key, done.renamedTo ) ) ) ) {
         d.pending = true;
         d.pendingKey = done.key;
         CommandRequest request;
@@ -1024,6 +998,9 @@ void Model::foldUndo( const us::Event& event )
             if( defined ) { recordRedefinition( *defined ); }
             else          { u.capture = UndoCapture(); }
             return;
+        }
+        if( m_rule.busy() && answered == m_rule.req ) {
+            return;   /* foldRuleChange's; its entry is made when it is done */
         }
         if( u.undoing.erase( answered ) ) {
             u.undoErrors += errors;
@@ -1114,6 +1091,7 @@ void Model::foldNewDefinition( const us::Defined& defined )
         }
         d.pending = true;
         d.pendingKey = key;
+        m_catalogue.follow = key;
         CommandRequest request;
         request.kind = "source";
         request.text = key.name;
@@ -1217,15 +1195,59 @@ void Model::foldResults( const us::Event& event )
             m_outbox.push_back( request );
             return;
         }
+        /* The row that is selected stays selected: a rule defined or taken
+         * away above it moves the row, not what the user chose. */
+        const std::vector<CatalogueRow> before = lens::catalogueRows( c );
+        CatalogueRow was;
+        us::PredicateKey selected;
+        if( c.selected >= 0 && c.selected < (int) before.size() ) {
+            was = before[ (std::size_t) c.selected ];
+            if( was.entry >= 0 ) { selected = c.entries[ (std::size_t) was.entry ].key; }
+        }
+
         c.entries.swap( c.incoming );
         c.incoming.clear();
+        /* The core keeps a name whose clauses are all gone. The catalogue
+         * is of what there is. */
+        c.entries.erase( std::remove_if( c.entries.begin(), c.entries.end(),
+                             []( const us::CatalogueEntry& e ) {
+                                 return e.clauseCount == 0
+                                     && e.origin.kind != us::Origin::Kind::Builtin;
+                             } ),
+                         c.entries.end() );
         indexCatalogue( c );
         c.loaded = true;
         if( m_definition.set ) {
             m_definition.clauses = clausesOf( c, m_definition.key );
         }
         c.listingPending = false;
-        const int rows = (int) lens::catalogueRows( c ).size();
+        const std::vector<CatalogueRow> now = lens::catalogueRows( c );
+        const auto select = [ & ]( const us::PredicateKey& key ) {
+            /* The very entry if it is there: a name with clauses in two
+             * places has two. Else the name, wherever it is now. */
+            int found = -1;
+            for( std::size_t i = 0; i < now.size(); ++i ) {
+                if( now[i].entry < 0 ) { continue; }
+                const us::PredicateKey& k = c.entries[ (std::size_t) now[i].entry ].key;
+                if( k == key ) { found = (int) i; break; }
+                if( found < 0 && samePredicate( k, key ) ) { found = (int) i; }
+            }
+            if( found >= 0 ) { c.selected = found; }
+        };
+        if( !c.follow.name.empty() && clausesOf( c, c.follow ) > 0 ) {
+            /* Listed -- or hidden by a filter or a closed group, and then
+             * the selection is no business of a later listing's. */
+            select( c.follow );
+            c.follow = us::PredicateKey();
+        } else if( !selected.name.empty() ) {
+            select( selected );
+        } else if( c.selected > 0 ) {
+            /* A group -- but the first row is where nobody has chosen yet. */
+            for( std::size_t i = 0; i < now.size() && !was.label.empty(); ++i ) {
+                if( now[i].entry < 0 && now[i].group == was.group ) { c.selected = (int) i; }
+            }
+        }
+        const int rows = (int) now.size();
         if( c.selected >= rows ) { c.selected = rows > 0 ? rows - 1 : 0; }
         if( c.dirty ) {
             c.dirty = false;
@@ -1707,7 +1729,7 @@ std::string Model::unsentEditLine() const
         return std::string();
     }
     if( m_definition.fresh ) {
-        return "a new predicate in the Source panel, never sent";
+        return "a new rule in the Source panel, never sent";
     }
     std::ostringstream os;
     os << "your edit of " << m_definition.key.name << "/"
@@ -1759,12 +1781,18 @@ void Model::askQuit()
         requestQuit();
         return;
     }
+    openConfirmTile( ConfirmKind::Quit, "Leave lens?" );
+}
+
+
+void Model::openConfirmTile( ConfirmKind kind, const std::string& title )
+{
     closeConfirm();
     if( kNoBuffer == m_confirmBuffer ) {
-        m_confirmBuffer = addBuffer( "Leave lens?", {}, PanelKind::Confirm );
+        m_confirmBuffer = addBuffer( title, {}, PanelKind::Confirm );
     }
-    m_confirmKind = ConfirmKind::Quit;
-    buffer( m_confirmBuffer )->title = "Leave lens?";
+    m_confirmKind = kind;
+    buffer( m_confirmBuffer )->title = title;
     m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
                                            m_confirmBuffer, 0.5 );
     m_message = confirmAnswers();
@@ -1794,6 +1822,11 @@ std::string Model::confirmAnswers() const
     case ConfirmKind::DropEdit:
         return "y drops the edit and opens " + predicateName( m_confirmKey )
              + ", n goes back to it, F1 explains";
+    case ConfirmKind::DeleteRule:
+        return "y deletes " + predicateName( m_confirmKey ) + ", n keeps it, F1 explains";
+    case ConfirmKind::NameChanged:
+        return "r renames " + predicateName( m_definition.key )
+             + ", a adds a second rule, n goes back to the text, F1 explains";
     case ConfirmKind::Recover:
         return "y recovers " + m_image.found.path + ", n sets it aside, F1 explains";
     case ConfirmKind::Load:
@@ -1854,8 +1887,10 @@ void Model::closeConfirm()
 {
     if( confirmActive() && m_layout.focus( m_confirmTile ) ) {
         m_layout.closeFocused();
+        if( kNoTile != m_confirmFrom ) { m_layout.focus( m_confirmFrom ); }
     }
     m_confirmTile = kNoTile;
+    m_confirmFrom = kNoTile;
     m_image.confirmPath.clear();
 }
 
@@ -1905,16 +1940,8 @@ std::vector<CommandRequest> Model::openDefinition( const us::PredicateKey& key, 
             return requests;
         }
         /* Asked beside the edit it is about, not in the Catalogue's column. */
-        closeConfirm();
-        if( kNoBuffer == m_confirmBuffer ) {
-            m_confirmBuffer = addBuffer( "Drop the edit?", {}, PanelKind::Confirm );
-        }
-        m_confirmKind = ConfirmKind::DropEdit;
         m_confirmKey = key;
-        buffer( m_confirmBuffer )->title = "Drop the edit?";
-        m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
-                                               m_confirmBuffer, 0.5 );
-        m_message = confirmAnswers();
+        openConfirmTile( ConfirmKind::DropEdit, "Drop the edit?" );
         return requests;
     }
 
@@ -1993,6 +2020,15 @@ std::vector<CommandRequest> Model::acceptConfirm()
         m_message.clear();
         return openDefinition( m_confirmKey, true );
     }
+    if( kind == ConfirmKind::DeleteRule ) {
+        closeConfirm();
+        std::vector<CommandRequest> requests;
+        if( !ruleChangeWaits() ) {
+            requests.push_back( startRuleChange( RuleChange::Kind::Delete, m_confirmKey ) );
+            m_message = "deleting " + predicateName( m_confirmKey );
+        }
+        return requests;
+    }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
                                                           : m_image.confirmPath;
     closeConfirm();
@@ -2027,6 +2063,17 @@ std::vector<CommandRequest> Model::declineConfirm()
         closeConfirm();
         showPanel( PanelKind::Source );
         m_message = "your edit is still here; F3 sends it";
+        return std::vector<CommandRequest>();
+    }
+    if( kind == ConfirmKind::NameChanged ) {
+        closeConfirm();
+        showPanel( PanelKind::Source );
+        m_message = "nothing sent; your edit is still here";
+        return std::vector<CommandRequest>();
+    }
+    if( kind == ConfirmKind::DeleteRule ) {
+        closeConfirm();
+        m_message = predicateName( m_confirmKey ) + " is still here";
         return std::vector<CommandRequest>();
     }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
@@ -2168,6 +2215,7 @@ bool Model::foldImage( const us::Event& event )
          */
         m_undo.entries.clear();
         m_undo.capture = UndoCapture();
+        m_rule = RuleChange();
         m_undo.knownGeneration = loaded->generation;
 
         /* The Source panel held the old world's text; see loadLosses(). */
@@ -2563,15 +2611,47 @@ void Model::openMenuHeading( int heading )
 }
 
 
+void Model::openLocalMenu( const LocalMenu& menu )
+{
+    m_menu = MenuBarState();
+    m_menu.mode = MenuBarState::Mode::Open;
+    m_menu.heading = kLocalMenu;
+    m_menu.local = menu;
+}
+
+
 void Model::closeMenu()
 {
     m_menu = MenuBarState();
 }
 
 
+std::string Model::menuItemKey( const Command& command ) const
+{
+    if( m_menu.heading == kLocalMenu ) {
+        for( const LocalMenu::Item& item : m_menu.local.items ) {
+            if( item.command == command.id() && !item.key.empty() ) {
+                return item.key;
+            }
+        }
+    }
+    const KeySeq binding = m_keymap.bindingFor( command.id() );
+    return binding.empty() ? std::string() : toString( binding );
+}
+
+
 std::vector<const Command*> Model::menuItems( int heading ) const
 {
     std::vector<const Command*> items;
+
+    if( heading == kLocalMenu ) {
+        for( const LocalMenu::Item& item : m_menu.local.items ) {
+            if( const Command* command = m_commands.find( item.command ) ) {
+                items.push_back( command );
+            }
+        }
+        return items;
+    }
 
     const std::vector<std::string> categories = menuCategories();
     if( heading < 0 || heading >= (int) categories.size() ) {
@@ -2597,7 +2677,8 @@ std::vector<int> Model::menuRows( int heading ) const
     std::vector<int> rows;
     const std::vector<const Command*> items = menuItems( heading );
     for( std::size_t i = 0; i < items.size(); ++i ) {
-        if( i > 0 && items[i]->menuGroup() != items[i - 1]->menuGroup() ) {
+        if( i > 0 && heading != kLocalMenu
+            && items[i]->menuGroup() != items[i - 1]->menuGroup() ) {
             rows.push_back( -1 );
         }
         rows.push_back( (int) i );
@@ -2628,15 +2709,16 @@ Rect Model::menuDropdownRect() const
      * padding either side, and never narrower than the heading it hangs
      * from, so the box does not look like it belongs to something else.
      */
-    int content = displayWidth( headings[ (std::size_t) m_menu.heading ].name );
+    const bool local = m_menu.heading == kLocalMenu;
+    int content = local ? 0 : displayWidth( headings[ (std::size_t) m_menu.heading ].name );
     if( items.empty() ) {
         content = std::max( content, displayWidth( kMenuEmptyText ) );
     }
     for( std::size_t i = 0; i < items.size(); ++i ) {
         int width = displayWidth( items[i]->title() );
-        const KeySeq binding = m_keymap.bindingFor( items[i]->id() );
-        if( !binding.empty() ) {
-            width += kMenuKeyGap + displayWidth( toString( binding ) );
+        const std::string key = menuItemKey( *items[i] );
+        if( !key.empty() ) {
+            width += kMenuKeyGap + displayWidth( key );
         }
         content = std::max( content, width );
     }
@@ -2651,12 +2733,19 @@ Rect Model::menuDropdownRect() const
     if( h > area.h ) { h = area.h; }
 
     /* The border sits one column left of the heading's first letter, so
-     * the item text lines up under the heading text. */
-    int x = menuHeadingColumn( (std::size_t) m_menu.heading ) - 1;
+     * the item text lines up under the heading text. A panel's own menu
+     * hangs under its row, or stands on it where there is no room below. */
+    int x = local ? m_menu.local.x : menuHeadingColumn( (std::size_t) m_menu.heading ) - 1;
+    int y = area.y;
+    if( local ) {
+        y = m_menu.local.y + 1;
+        if( y + h > area.y + area.h ) { y = m_menu.local.y - h; }
+        if( y < area.y )              { y = area.y + area.h - h; }
+    }
     if( x + w > m_width ) { x = m_width - w; }
     if( x < 0 ) { x = 0; }
 
-    return Rect( x, area.y, w, h );
+    return Rect( x, y, w, h );
 }
 
 
@@ -3001,7 +3090,7 @@ std::vector<CommandRequest> foldMenu( Model& model, const Key& key )
     KeySeq single;
     single.push_back( key );
     const std::string bound = model.keymap().lookup( single );
-    if( bound == "menu.open"
+    if( bound == "menu.open" || ( bound == "menu.local" && menu.heading == kLocalMenu )
         || ( key.code == Key::Code::Char && key.ctrl && key.ch == U'g' ) ) {
         model.closeMenu();
         return requests;
@@ -3014,7 +3103,7 @@ std::vector<CommandRequest> foldMenu( Model& model, const Key& key )
     }
 
     if( key.code == Key::Code::Escape ) {
-        if( model.menuOpen() ) {
+        if( model.menuOpen() && menu.heading != kLocalMenu ) {
             menu.mode = MenuBarState::Mode::Bar;   /* back to the bar */
         } else {
             model.closeMenu();
@@ -3023,6 +3112,9 @@ std::vector<CommandRequest> foldMenu( Model& model, const Key& key )
     }
 
     if( key.code == Key::Code::Left || key.code == Key::Code::Right ) {
+        if( menu.heading == kLocalMenu ) {
+            return requests;   /* it has no neighbours */
+        }
         const int step = ( key.code == Key::Code::Left ) ? -1 : 1;
         const int next = ( menu.heading + step + headingCount ) % headingCount;
         if( model.menuOpen() ) {
@@ -3236,11 +3328,21 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
             && model.m_pending.empty() ) {
             const Key& key = event.key;
             const bool plain = key.code == Key::Code::Char && !key.ctrl && !key.alt;
-            if( ( plain && ( key.ch == U'y' || key.ch == U'Y' ) )
+            const Model::ConfirmKind asked = model.m_confirmKind;
+            if( asked == Model::ConfirmKind::NameChanged ) {
+                /* Two ways on, and neither is "yes". */
+                const bool rename = plain && ( key.ch == U'r' || key.ch == U'R' );
+                const bool add = plain && ( key.ch == U'a' || key.ch == U'A' );
+                if( ( rename || add ) && model.answerNameChanged( rename, requests ) ) {
+                    return requests;
+                }
+            } else if( ( plain && ( key.ch == U'y' || key.ch == U'Y' ) )
                 /* Not for DropEdit: Enter is the key that opened it, and
-                 * pressed twice it must not cost the user their text. */
+                 * pressed twice it must not cost the user their text. Nor
+                 * for a rule: Enter is for going to it. */
                 || ( key.code == Key::Code::Enter
-                     && model.m_confirmKind != Model::ConfirmKind::DropEdit ) ) {
+                     && asked != Model::ConfirmKind::DropEdit
+                     && asked != Model::ConfirmKind::DeleteRule ) ) {
                 return model.acceptConfirm();
             }
             if( ( plain && ( key.ch == U'n' || key.ch == U'N' ) ) || isCancel( key ) ) {
@@ -3345,6 +3447,14 @@ std::vector<CommandRequest> fold( Model& model, const Event& event )
 
 
 namespace {
+
+/** The focused panel, if it has a menu of its own; else null. */
+const Panel* panelWithMenu( const Model& model )
+{
+    const Buffer* focused = model.focusedBuffer();
+    const Panel* panel = focused ? panelFor( focused->kind ) : NULL;
+    return panel && panel->hasLocalMenu() ? panel : NULL;
+}
 
 /** Splitting is for seeing two tiles, so it ends a zoom that shows one. */
 void unzoom( Model& model )
@@ -3453,6 +3563,21 @@ void registerShellCommands( Model& model )
                        return std::vector<CommandRequest>();
                    } ) );
 
+    table.add( Command( "menu.local", "Context menu",
+                        "Open the menu of what is selected, beside it: in the "
+                        "Catalogue, what can be done with a rule." )
+                   .notInMenu()
+                   .helpTopic( "rules" )
+                   .hintOnlyEnabled()
+                   .enabledWhen( []( const Model& m ) { return panelWithMenu( m ) != NULL; } )
+                   .onRun( []( Model& m ) {
+                       m.closeMenu();
+                       if( const Panel* panel = panelWithMenu( m ) ) {
+                           m.openLocalMenu( panel->localMenu(
+                               m, m.innerRectOf( m.layout().focused() ) ) );
+                       }
+                       return std::vector<CommandRequest>();
+                   } ) );
     table.add( Command( "menu.open", "Menu",
                         "Move to the menu bar. Left and Right choose a "
                         "heading, Enter opens it, Esc steps back. Every menu "

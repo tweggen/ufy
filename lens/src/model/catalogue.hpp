@@ -76,6 +76,12 @@ struct CatalogueState {
 
     int selected = 0;
     int top = 0;
+
+    /**
+     * A predicate to select once a listing has it: one just defined, renamed
+     * or brought back, whose row is not there yet. Empty name: none.
+     */
+    us::PredicateKey follow;
 };
 
 /** One line of the Catalogue panel. */
@@ -95,6 +101,17 @@ std::string catalogueGroupOf( const us::CatalogueEntry& entry );
 
 /** Recompute the derived index after `entries` changed. */
 void indexCatalogue( CatalogueState& catalogue );
+
+/**
+ * Live clauses of a name/arity, over every module. The engine resolves a
+ * goal by name and arity, so that is what "how many clauses" means to a
+ * reader -- and after a redefinition the clauses may sit under a different
+ * module's key than the ones they replaced.
+ */
+std::uint32_t clausesOf( const CatalogueState& c, const us::PredicateKey& key );
+
+/** A builtin, or a helper the engine made: not the user's to change. */
+bool isEnginesOwn( const us::Origin& origin );
 
 /** Stubs -- builtins, synthesized -- start closed; everything else open. */
 bool catalogueGroupOpensByDefault( const std::string& group );

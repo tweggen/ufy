@@ -89,6 +89,26 @@ std::string catalogueGroupOf( const us::CatalogueEntry& entry )
 }
 
 
+std::uint32_t clausesOf( const CatalogueState& c, const us::PredicateKey& key )
+{
+    std::uint32_t n = 0;
+    for( std::size_t i = 0; i < c.entries.size(); ++i ) {
+        if( c.entries[i].key.name == key.name
+            && c.entries[i].key.arity == key.arity ) {
+            n += c.entries[i].clauseCount;
+        }
+    }
+    return n;
+}
+
+
+bool isEnginesOwn( const us::Origin& origin )
+{
+    return origin.kind == us::Origin::Kind::Builtin
+        || origin.kind == us::Origin::Kind::Synthesized;
+}
+
+
 bool catalogueGroupOpensByDefault( const std::string& group )
 {
     return group != kBuiltins && group != kSynthesized;

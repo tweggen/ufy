@@ -1,0 +1,9 @@
+# Delete on a rule in the Catalogue: asked first, and told how to get it back.
+S-Tab
+type colour( red );
+Enter
+type colour( green );
+Enter
+C-x o
+Down
+Delete

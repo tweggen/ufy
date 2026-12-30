@@ -227,6 +227,31 @@ void SessionBridge::issue( Model& model, const CommandRequest& request )
         return;
     }
 
+    if( request.kind == "rule-source" ) {
+        us::PredicateKey key;
+        key.name = request.text;
+        key.arity = (std::uint32_t) request.index;
+        key.module = (us::ModuleId) request.handle;
+        model.noteRuleRequest( m_session->source( key ), request.kind );
+        return;
+    }
+
+    if( request.kind == "rule-define" ) {
+        /* A rename's new half: all or nothing, so a text that does not parse
+         * leaves nothing of it; the old name goes only after this. */
+        const RuleChange& change = model.ruleChange();
+        model.noteRuleRequest( m_session->define( change.newText, change.newOrigin,
+                                                  us::OverwritePolicy::ReplacePredicates ),
+                               request.kind );
+        return;
+    }
+
+    if( request.kind == "rule-undefine" ) {
+        const us::PredicateKey key = model.ruleChange().key;
+        model.noteRuleRequest( m_session->undefine( key, key.module ), request.kind );
+        return;
+    }
+
     if( request.kind == "redefine" ) {
         /*
          * G3.3: the Source panel's edited definition. Under the policy its

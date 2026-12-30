@@ -87,6 +87,13 @@ Command& Command::hintWhenEnabled()
 }
 
 
+Command& Command::hintOnlyEnabled()
+{
+    m_hintOnlyEnabled = true;
+    return *this;
+}
+
+
 Command& Command::enabledWhen( Predicate predicate )
 {
     m_enabled = std::move( predicate );

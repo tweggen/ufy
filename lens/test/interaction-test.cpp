@@ -403,7 +403,7 @@ int main()
          */
         const char* keys[] = {
             "Down", "Up", "Enter", "Backspace", "Tab", "S-Tab",
-            "F1", "F10", "M-x", "Esc", "C-x 2", "C-x 3", "C-x 0",
+            "F1", "F10", "S-F10", "M-x", "Esc", "C-x 2", "C-x 3", "C-x 0",
             "Left", "Right", "Home", "End", "M-f", "M-w", "M-h",
             "PageUp", "PageDown", "F5", "C-c", "F3", "Delete", "C-z", "C-x o"
         };
@@ -445,7 +445,7 @@ int main()
     registry.add( "a random walk never loses focus or the transcript", []() {
         const char* keys[] = {
             "Tab", "S-Tab", "C-x 2", "C-x 3", "C-x 0", "C-x 1",
-            "F1", "F10", "Esc", "Down", "Up", "Enter", "C-x o"
+            "F1", "F10", "S-F10", "Delete", "Insert", "Esc", "Down", "Up", "Enter", "C-x o"
         };
         const std::size_t keyCount = sizeof( keys ) / sizeof( keys[0] );
 

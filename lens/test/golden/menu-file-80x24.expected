@@ -1,23 +1,23 @@
  File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌──────────────────────────────┐───────────────────────────────────────────────┐
-│ New predicate                │tion selected                                  │
-│ Load image…                  │talogue, Up/Down shows one, Enter edits it     │
+│ New rule…                    │tion selected                                  │
+│ Rename rule…                 │talogue, Up/Down shows one, Enter edits it     │
+│ Delete rule…                 │                                               │
+├──────────────────────────────┤                                               │
+│ Load image…                  │                                               │
 │ Insert file…                 │                                               │
 │ Insert policy                │                                               │
 ├──────────────────────────────┤                                               │
-│ Save image…               F2 │                                               │
-│ Save image compacted…        │                                               │
+│ Save image…               F2 │───────────────────────────────────────────────┘
+│ Save image compacted…        │ics ───────────────────────────────────────────┐
 ├──────────────────────────────┤                                               │
-│ Write transcript…            │───────────────────────────────────────────────┘
-├──────────────────────────────┤ics ───────────────────────────────────────────┐
-│ Check files against the disk │                                               │
-│ Recover a session…           │                                               │
+│ Write transcript…            │                                               │
 ├──────────────────────────────┤                                               │
-│ Quit                 C-x C-c │───────────────────────────────────────────────┘
-└──────────────────────────────┘───────────────────────────────────────────────┐
-│                                                                              │
-│                                                                              │
-│                                                                              │
+│ Check files against the disk │───────────────────────────────────────────────┘
+│ Recover a session…           │───────────────────────────────────────────────┐
+├──────────────────────────────┤                                               │
+│ Quit                 C-x C-c │                                               │
+└──────────────────────────────┘                                               │
 │?-                                                                            │
 └──────────────────────────────────────────────────────────────────────────────┘
  Open a blank definition in the Source panel: type the clauses of a predicate t

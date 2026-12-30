@@ -1,0 +1,24 @@
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
+│▾ <transcript>      ││shade/1 · 1 clause                                      │
+│    shade/1        1││F3 redefines · policy: ◂ replace ▸                      │
+│    warm/1         1││shade( red );                                           │
+│▸ builtins (13)     ││                                                        │
+│                    ││                                                        │
+│                    ││                                                        │
+│                    ││                                                        │
+│                    ││                                                        │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Diagnostics ───────────────────────────────────────────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
+└────────────────────┘└────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────┐
+│-- colour/1 renamed to shade/1                                                │
+│-- colour/1 is still called by:                                               │
+│--   warm/1                                                                   │
+│?-                                                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ colour/1 renamed to shade/1; still called by warm/1
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

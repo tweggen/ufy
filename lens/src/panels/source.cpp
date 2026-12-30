@@ -96,7 +96,7 @@ void startNewDefinition( Model& model )
     d.confirmedReplace.clear();
     model.setSourceShows( Model::SourceShows::Definition );
     model.showPanel( PanelKind::Source );
-    model.setMessage( "a new predicate: type its clauses, F3 defines it" );
+    model.setMessage( "a new rule: type its clauses, F3 defines it" );
 }
 
 /**
@@ -512,7 +512,7 @@ void drawDefinition( CellGrid& grid, const Model& model, const Rect& inner,
 
     std::ostringstream head;
     if( d.fresh ) {
-        head << "new predicate";
+        head << "new rule";
         if( d.redefinePending )  { head << " \xc2\xb7 defining\xe2\x80\xa6"; }
         else if( d.dirty )       { head << " \xc2\xb7 modified"; }
         else                     { head << " \xc2\xb7 not yet defined"; }
@@ -801,9 +801,32 @@ public:
                        } )
                        .onRun( []( Model& m ) {
                            SourceDefinition& d = m.sourceDefinition();
+                           if( m.ruleChange().changing() && m.ruleChangeWaits() ) {
+                               return std::vector<CommandRequest>();
+                           }
                            if( d.fresh && isBlank( d.editor.text() ) ) {
                                m.setMessage( "nothing to define yet: type a clause, then F3" );
                                return std::vector<CommandRequest>();
+                           }
+                           /*
+                            * The name was edited too: another rule, or this
+                            * one under another name? Only the user knows.
+                            */
+                           if( !m.namesInstead().empty() ) {
+                               const std::string existing = namesExisting( m, d.editor.text() );
+                               if( existing.empty() ) {
+                                   m.askNameChanged();
+                                   return std::vector<CommandRequest>();
+                               }
+                               if( d.policy == kPolicyReplace
+                                   && d.confirmedReplace != d.editor.text() ) {
+                                   d.confirmedReplace = d.editor.text();
+                                   m.setMessage( "already defined: " + existing
+                                                 + ". F3 again replaces that, for good; "
+                                                 + predicateName( d.key ) + " stays" );
+                                   return std::vector<CommandRequest>();
+                               }
+                               m.beginAsNewRule();
                            }
                            if( d.fresh && d.policy == kPolicyReplace
                                && d.confirmedReplace != d.editor.text() ) {
@@ -845,14 +868,14 @@ public:
                            return std::vector<CommandRequest>();
                        } ) );
 
-        table.add( Command( "source.new", "New predicate",
+        table.add( Command( "source.new", "New rule\xe2\x80\xa6",
                             "Open a blank definition in the Source panel: type "
                             "the clauses of a predicate that does not exist yet, "
                             "and F3 defines it. If its name already exists, F3 "
                             "says so first, and replaces it only when pressed "
                             "again." )
-                       .menu( "File", 10 )
-                       .helpTopic( "source" )
+                       .menu( "File", 5 )
+                       .helpTopic( "rules" )
                        .onRun( []( Model& m ) {
                            startNewDefinition( m );
                            return std::vector<CommandRequest>();
@@ -922,8 +945,8 @@ public:
         addEditCommands( table );
 
         table.add( Command( "world.undo", "Undo world change",
-                            "Take back the last change F3 made to the world: the "
-                            "redefined predicate's old clauses return, in their "
+                            "Take back the last change F3, a rename or a delete "
+                            "made to the world: the old clauses return, in their "
                             "old order and their old module. Stops, and says why, "
                             "at a change that cannot be taken back." )
                        .menu( "Edit", 12 )
@@ -989,13 +1012,16 @@ public:
             "A clause a running program asserted has no text of its own, so it",
             "is shown in the engine's own notation.",
             "",
-            "M-x source.new (File > New predicate) opens a blank definition",
+            "M-x source.new (File > New rule) opens a blank definition",
             "here for a predicate that does not exist yet: type its clauses",
             "and F3 defines it -- all of it, or, if it does not parse,",
             "nothing. If a name in it already exists, F3 says so and sends",
             "nothing; F3 again replaces that predicate, and that cannot be",
             "undone. Append, on the selector, adds to it instead. Once",
             "defined, it is shown as the core holds it, like any other.",
+            "",
+            "If you change the rule's name here, F3 asks whether to rename it",
+            "or to add a second one. See [[rules]].",
             "",
             "Enter on a line in Diagnostics shows the place it reports -- the",
             "file, the line and the column, the line itself and a ^ under the",
@@ -1068,11 +1094,12 @@ public:
         } );
 
         addTopic( topics, "world-undo", "World undo", {
-            "C-x C-z (or M-x world.undo) takes back the last change F3 made",
-            "to the world; so does C-z anywhere but the Source panel, where C-z",
-            "undoes the text being edited instead. The predicate's old clauses return in their old order,",
-            "to the module they came from; a predicate the edit added is taken",
-            "away again. A hundred changes are kept, newest first.",
+            "C-x C-z (or M-x world.undo) takes back the last change that F3,",
+            "a rename or a delete made to the world. So does C-z anywhere but",
+            "in the Source panel, where it undoes the text being edited. The",
+            "predicate's old clauses return in their old order, to the module",
+            "they came from; a predicate the change added is taken away",
+            "again. A hundred changes are kept, newest first.",
             "",
             "Undo is not the editor's undo: it changes what the engine",
             "answers, not only the text in front of you.",

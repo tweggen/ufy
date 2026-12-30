@@ -52,7 +52,8 @@ std::vector<Hint> functionKeyHints( const CommandTable& table,
             if( situational != ( pass == 0 ) ) {
                 continue;
             }
-            if( situational && !( model && command->enabled( *model ) ) ) {
+            const bool conditional = situational || ( command && command->hintsOnlyEnabled() );
+            if( conditional && !( model && command->enabled( *model ) ) ) {
                 continue;
             }
             if( !command ) {

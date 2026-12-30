@@ -1,0 +1,9 @@
+# The name edited in Source, and F3: rename the rule, or add a second one?
+S-Tab
+type colour( red );
+Enter
+C-x o
+Down
+Enter
+type my
+F3

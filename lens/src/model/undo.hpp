@@ -56,6 +56,9 @@ struct UndoEntry {
     std::vector<UndoInverse> inverse;
     /** Every predicate the change touched, by name and arity. */
     std::vector<us::PredicateKey> touched;
+    /** A rename or a delete: undone, the Catalogue goes back to `key`. */
+    bool ruleChange = false;
+    us::PredicateKey renamedTo;        //!< a rename: what `key` is called now
     bool undoable = true;
     std::string reason;                //!< why not, when !undoable
 };

@@ -147,6 +147,13 @@ public:
     Command& hintWhenEnabled();
     bool hintsWhenEnabled() const { return m_hintWhenEnabled; }
 
+    /**
+     * Its function key is hinted in its usual place, but only while the
+     * command is enabled: for a key that means nothing in most panels.
+     */
+    Command& hintOnlyEnabled();
+    bool hintsOnlyEnabled() const { return m_hintOnlyEnabled; }
+
     Command& onRun( Handler handler );
     std::vector<CommandRequest> run( Model& model ) const;
 
@@ -159,6 +166,7 @@ private:
     int         m_menuPosition = kMenuPosition;
     bool        m_inMenu = true;
     bool        m_hintWhenEnabled = false;
+    bool        m_hintOnlyEnabled = false;
     Predicate   m_enabled;
     Handler     m_run;
 };

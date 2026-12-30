@@ -1,0 +1,24 @@
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
+│▾ <transcript>      ││colour/1 · 2 clauses                                    │
+│    colour/1       2││F3 redefines · policy: ◂ replace ▸                      │
+│▸ builtins (13)     ││colour( red );                                          │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Delete the rule? ──────────────────────────────────────┐
+│                    ││Delete colour/1, 2 clauses?                             │
+│                    ││y delete it · n or Esc keep it · F1 help                │
+│                    ││C-x C-z brings it back.                                 │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Diagnostics ───────────────────────────────────────────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
+└────────────────────┘└────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────┐
+│-- defined colour/1                                                           │
+│?- colour( green );                                                           │
+│-- defined colour/1                                                           │
+│?-                                                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ y deletes colour/1, n keeps it, F1 explains
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

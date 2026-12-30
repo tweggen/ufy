@@ -1,0 +1,24 @@
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
+│▾ <transcript>      ││colour/1 · 1 clause · modified                          │
+│    colour/1       1││F3 redefines · policy: ◂ replace ▸                      │
+│▸ builtins (13)     ││mycolour( red );                                        │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Rename it? ────────────────────────────────────────────┐
+│                    ││colour/1 is now called mycolour/1.                      │
+│                    ││r rename it · a add a second rule · n or Esc back       │
+│                    ││r takes colour/1 away; a keeps it as it was.            │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Diagnostics ───────────────────────────────────────────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
+└────────────────────┘└────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────┐
+│?- colour( red );                                                             │
+│-- defined colour/1                                                           │
+│                                                                              │
+│?-                                                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ r renames colour/1, a adds a second rule, n goes back to the text, F1 explains
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

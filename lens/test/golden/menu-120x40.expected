@@ -1,7 +1,10 @@
  File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌──────────────────────────────┐─┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
-│ New predicate                │ ││no definition selected                                                              │
-│ Load image…                  │a││in the Catalogue, Up/Down shows one, Enter edits it                                 │
+│ New rule…                    │ ││no definition selected                                                              │
+│ Rename rule…                 │a││in the Catalogue, Up/Down shows one, Enter edits it                                 │
+│ Delete rule…                 │ ││                                                                                    │
+├──────────────────────────────┤ ││                                                                                    │
+│ Load image…                  │ ││                                                                                    │
 │ Insert file…                 │ ││                                                                                    │
 │ Insert policy                │ ││                                                                                    │
 ├──────────────────────────────┤ ││                                                                                    │
@@ -14,10 +17,7 @@
 │ Recover a session…           │ ││                                                                                    │
 ├──────────────────────────────┤ ││                                                                                    │
 │ Quit                 C-x C-c │ ││                                                                                    │
-└──────────────────────────────┘ ││                                                                                    │
-│                                ││                                                                                    │
-│                                ││                                                                                    │
-│                                │└────────────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────┘ │└────────────────────────────────────────────────────────────────────────────────────┘
 │                                │┌ Diagnostics ───────────────────────────────────────────────────────────────────────┐
 │                                ││(none)                                                                              │
 │                                ││                                                                                    │
