@@ -379,9 +379,13 @@ program. Under `--script` no history file is read or written unless
 Every predicate in the world, grouped by where it came from: what you typed
 (`<transcript>`), each module file, `asserted`, and two collapsed stubs,
 `synthesized` (the helpers `for`, `foreach` and `if` become) and `builtins`.
-Type to filter by name; `Esc` clears it. `Enter` on a predicate shows its
-definition in the Source tile, as you typed it. It refreshes by itself
-whenever the world changes.
+Type to filter by name; `Esc` clears it. Moving through the list shows each
+predicate's definition in the Source tile, as you typed it. `Enter` takes the
+keyboard there to edit it, and `Esc` in Source brings it back to the list.
+The list refreshes by itself whenever the world changes.
+
+An edit you have not sent is never replaced without asking: moving on leaves
+it on show, and `Enter` on another predicate asks whether to drop it.
 
 In Source you can edit the definition in place and press `F3` to redefine
 it: the predicate's old clauses are replaced, the transcript says
@@ -412,8 +416,7 @@ again.
 
 **Diagnostics** lists every error the engine has reported; `Enter` sends the
 **Source** tile to the file, line and column. For now Source shows that one
-line and a caret, which is all an error report carries; whole definitions
-come with the browser (G3).
+line and a caret, which is all an error report carries.
 
 `M-x view.solutions`, `view.inspector` and `view.diagnostics` bring any of
 them on screen in a layout that lacks it.

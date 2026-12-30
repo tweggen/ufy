@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Trace ─────────────────────────────────────────┐┌ Source ────────────────────────────────────────────────────────────┐
-│query 1 · ended: no more solutions              ││the selected definition                                             │
-│Trace                                           ││awaiting source (G3)                                                │
+│query 1 · ended: no more solutions              ││no definition selected                                              │
+│Trace                                           ││in the Catalogue, Up/Down shows one, Enter edits it                 │
 │  call r( $y )                                  ││                                                                    │
 │   call q( $x )                                 ││                                                                    │
 │    call p( $x )                                ││                                                                    │

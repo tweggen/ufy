@@ -1,0 +1,15 @@
+# A definition edited in Source and not sent, and Enter on another one in the
+# Catalogue: asked first, beside the edit, whether to drop it.
+
+S-Tab
+type colour( red );
+Enter
+type warm( $c ) { colour( $c ); }
+Enter
+C-x o
+Down
+Enter
+type // mine 
+Esc
+Down
+Enter

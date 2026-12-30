@@ -337,6 +337,17 @@ void drawConfirm( CellGrid& grid, const Model& model, const Rect& inner )
                 lines.emplace_back( "  - " + loss, warn );
             }
         }
+    } else if( model.confirmKind() == Model::ConfirmKind::DropEdit ) {
+        const SourceDefinition& d = model.sourceDefinition();
+        const auto name = []( const us::PredicateKey& key ) {
+            return key.name + "/" + std::to_string( key.arity );
+        };
+        lines.emplace_back( d.fresh ? std::string( "Drop the new predicate you began?" )
+                                    : "Drop your edit of " + name( d.key ) + "?", bold );
+        lines.emplace_back( "y drop it \xc2\xb7 n or Esc keep editing \xc2\xb7 F1 help", bold );
+        lines.emplace_back( "y then opens " + name( model.confirmKey() ) + ".", Attr() );
+        lines.emplace_back( model.keymap().respell(
+            "To keep the edit: n, then F3 sends it." ), Attr() );
     } else if( model.confirmKind() == Model::ConfirmKind::Recover ) {
         /* G4.13: a session ended without saving, and left its journal. */
         const us::JournalFound& f = model.image().found;

@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌─────────────────┐──────────────┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
-│ Commands…   M-x │              ││the selected definition                                                             │
-│ Abort       C-g │s when lens ha││awaiting source (G3)                                                                │
+│ Commands…   M-x │              ││no definition selected                                                              │
+│ Abort       C-g │s when lens ha││in the Catalogue, Up/Down shows one, Enter edits it                                 │
 │ Quit    C-x C-c │              ││                                                                                    │
 └─────────────────┘              ││                                                                                    │
 │                                ││                                                                                    │

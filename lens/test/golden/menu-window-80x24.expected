@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Catalogue ─────────┐┌ Source ─────────┌────────────────────────────┐─────────┐
-│no listing yet      ││the selected defi│ Split above/below    C-x 2 │         │
-│the catalogue fills ││awaiting source (│ Split side by side   C-x 3 │         │
+│no listing yet      ││no definition sel│ Split above/below    C-x 2 │         │
+│the catalogue fills ││in the Catalogue,│ Split side by side   C-x 3 │s it     │
 │                    ││                 │ Close tile           C-x 0 │         │
 │                    ││                 │ Maximise tile        C-x 1 │         │
 │                    ││                 │ Zoom tile                  │         │

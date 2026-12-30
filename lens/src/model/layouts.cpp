@@ -67,8 +67,8 @@ BufferId seed( Model& model, const PanelSeed& panel )
 
 const PanelSeed kCatalogue  = { "Catalogue",   "module -> (name, arity)",
                                 "awaiting listing (G3)" };
-const PanelSeed kSource     = { "Source",      "the selected definition",
-                                "awaiting source (G3)" };
+const PanelSeed kSource     = { "Source",      "no definition selected",
+                                "in the Catalogue, Up/Down shows one, Enter edits it" };
 const PanelSeed kDiagnostics= { "Diagnostics", "(none)", "" };
 const PanelSeed kTranscript = { "Transcript",  "?- ", "" };
 const PanelSeed kSolutions  = { "Solutions",   "bindings, one row per solution",

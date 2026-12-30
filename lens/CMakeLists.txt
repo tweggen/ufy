@@ -697,6 +697,7 @@ if(BASH_PROGRAM)
         "inspect-tree|120x40|full|inspect-tree"
         "image-startup|120x40|run|image-startup"
         "load-confirm-80x24|80x24|run|load-confirm"
+        "source-drop-edit|80x24|browse|source-drop-edit"
         "debug-halt-80x24|80x24|debug|debug-halt"
         "debug-halt-120x40|120x40|debug|debug-halt"
         "debug-trace-120x40|120x40|debug|debug-trace"

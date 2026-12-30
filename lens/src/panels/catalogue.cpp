@@ -60,7 +60,18 @@ std::vector<CommandRequest> foldCatalogue( Model& model, const Key& key )
     const int next = moveListCursor( key, c.selected, total,
                                      catalogueListRows( inner.h, c ) );
     if( next >= 0 ) {
+        /*
+         * The system-browser stance: walk the list and the definition
+         * follows, in the Source tile if there is one to see it in.
+         */
+        const bool moved = next != c.selected;
         c.selected = next;
+        const CatalogueRow& at = rows[ (std::size_t) next ];
+        if( moved && at.entry >= 0
+            && ( panelOnScreen( model, PanelKind::Source )
+                 || model.returnTileTo( PanelKind::Source ) ) ) {
+            return model.openDefinition( c.entries[ (std::size_t) at.entry ].key, false );
+        }
         return requests;
     }
     if( total == 0 || c.selected < 0 || c.selected >= total ) {
@@ -93,31 +104,8 @@ std::vector<CommandRequest> foldCatalogue( Model& model, const Key& key )
         return requests;
     }
 
-    /*
-     * G3.2: selecting a key loads its source, through `source`. The
-     * catalogue keeps the keyboard -- the system-browser stance, where you
-     * walk the list and the definition follows -- and a Source tile is
-     * opened beside it when the layout has none, so the answer has
-     * somewhere to be seen.
-     */
-    const us::CatalogueEntry& e = c.entries[ (std::size_t) row.entry ];
-    SourceDefinition& d = model.sourceDefinition();
-    d.pending = true;
-    d.pendingKey = e.key;
-
-    CommandRequest request;
-    request.kind = "source";
-    request.text = e.key.name;
-    request.index = e.key.arity;
-    request.handle = (std::uint64_t) e.key.module;
-    requests.push_back( request );
-
-    if( !panelOnScreen( model, PanelKind::Source ) ) {
-        const BufferId catalogue = model.layout().bufferOf( model.layout().focused() );
-        model.showPanel( PanelKind::Source );
-        focusBuffer( model, catalogue );
-    }
-    return requests;
+    /* G3.2: Enter is for editing it, so the keyboard goes to Source. */
+    return model.openDefinition( c.entries[ (std::size_t) row.entry ].key, true );
 }
 
 /** G3.1: the catalogue, grouped by provenance, or filtered flat. */
@@ -261,7 +249,8 @@ public:
         table.add( Command( "view.catalogue", "Catalogue",
                             "Show the Catalogue: every predicate in the world, "
                             "grouped by where it came from. Type to filter; "
-                            "Enter shows the definition in Source." )
+                            "moving shows each definition in Source, and Enter "
+                            "goes there to edit it." )
                        .category( "Window" )
                        .helpTopic( "catalogue" )
                        .onRun( []( Model& m ) {
@@ -278,8 +267,10 @@ public:
             "how many clauses each has. It refreshes by itself whenever the",
             "world changes; nothing has to be reloaded.",
             "",
-            "  Up / Down     move            PageUp/PageDown, Home/End",
-            "  Enter         on a predicate: show its definition in Source",
+            "  Up / Down     move, and show each definition in Source as you go;",
+            "                also PageUp/PageDown, Home/End",
+            "  Enter         on a predicate: go to Source and edit it; Esc there",
+            "                comes back",
             "                on a group: open or close it",
             "  Right / Left  open / close a group; Left on a predicate goes to",
             "                its group",

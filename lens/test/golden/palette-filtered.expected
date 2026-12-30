@@ -1,7 +1,7 @@
  File  Edit  World  Query  Image  Debug  Window  Help
 ┌ Catalogue ─────────────────────┐┌ Source ────────────────────────────────────────────────────────────────────────────┐
-│no listing yet                  ││the selected definition                                                             │
-│the catalogue fills when lens ha││awaiting source (G3)                                                                │
+│no listing yet                  ││no definition selected                                                              │
+│the catalogue fills when lens ha││in the Catalogue, Up/Down shows one, Enter edits it                                 │
 │                                ││                                                                                    │
 │                                ││                                                                                    │
 │                                ││                                                                                    │

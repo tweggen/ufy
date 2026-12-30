@@ -1,0 +1,24 @@
+ File  Edit  World  Query  Image  Debug  Window  Help
+┌ Catalogue ─────────┐┌ Source ────────────────────────────────────────────────┐
+│▾ <transcript>      ││colour/1 · 1 clause · modified                          │
+│    colour/1       1││F3 redefines · policy: ◂ replace ▸                      │
+│    warm/1         1││// mine colour( red );                                  │
+│▸ builtins (13)     │└────────────────────────────────────────────────────────┘
+│                    │┌ Drop the edit? ────────────────────────────────────────┐
+│                    ││Drop your edit of colour/1?                             │
+│                    ││y drop it · n or Esc keep editing · F1 help             │
+│                    ││  (+2 more)                                             │
+│                    │└────────────────────────────────────────────────────────┘
+│                    │┌ Diagnostics ───────────────────────────────────────────┐
+│                    ││(none)                                                  │
+│                    ││                                                        │
+│                    ││                                                        │
+└────────────────────┘└────────────────────────────────────────────────────────┘
+┌ Transcript ──────────────────────────────────────────────────────────────────┐
+│-- defined colour/1                                                           │
+│?- warm( $c ) { colour( $c ); }                                               │
+│-- defined warm/1                                                             │
+│?-                                                                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ y drops the edit and opens warm/1, n goes back to it, F1 explains
+F1 Help  F2 Save image…  F3 Redefine  F5 Run line  F9 Trace  F10 Menu

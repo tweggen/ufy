@@ -217,6 +217,18 @@ it, and no change log (IMAGE-FORMAT.md §3). It asks for the file name as
 F2 does, offering the same one. The transcript's `-- saved` line ends in
 `compacted`. A save stays a save: F2 never compacts.)*
 
+*(2026-12-30, asked for by the user: the list and the editor are one gesture.
+Moving in the Catalogue shows each definition in Source, without taking the
+keyboard and only when a Source tile is there to show it. `Enter` takes the
+keyboard to Source; until then it had stayed in the list, and what was typed
+next became the filter. `Esc` in Source goes back. The welcome page, which
+borrows the Source tile, gives it back at the first definition looked at. An
+unsent edit is never replaced: moving leaves it on show and says so, and
+`Enter` on another definition asks in a dialog tile, where `Enter` is not an
+answer. Before, the edit was lost without a word. A key typed after `Enter`
+and before the text arrives does nothing, since the definition on show is
+still the one before.)*
+
 ### 3.1 The editor — the largest single item in this plan
 
 "Editable" was one word in the first draft and is person-months of work. It

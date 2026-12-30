@@ -136,6 +136,7 @@ std::string Model::contextualTopicId() const
         switch( m_confirmKind ) {
         case ConfirmKind::Recover: return "image.journal";
         case ConfirmKind::Quit:    return "quitting";
+        case ConfirmKind::DropEdit: return "source";
         case ConfirmKind::Load:    break;
         }
         return "image.load";
@@ -577,8 +578,8 @@ void Model::resyncSession( bool replaced, const std::vector<us::QueryId>& starti
         m_undo.entries.clear();
         m_undo.capture = UndoCapture();
         m_undo.knownGeneration = 0;
+        m_definition = SourceDefinition();
         if( m_sourceShows == SourceShows::Definition ) {
-            m_definition = SourceDefinition();
             m_sourceShows = SourceShows::Nothing;
         }
 
@@ -1183,6 +1184,7 @@ void Model::foldResults( const us::Event& event )
          * so a Failed while a redefinition is outstanding is taken to be
          * its answer. The transcript shows the reason either way.
          */
+        m_definition.awaited = false;   /* perhaps that answer: never lock the editor */
         if( m_definition.redefinePending && !failed->fatal
             && !m_image.pending.count( failed->req ) ) {
             m_definition.redefinePending = false;
@@ -1239,6 +1241,27 @@ void Model::foldResults( const us::Event& event )
             return;
         }
         d.pending = false;
+        d.awaited = false;
+        if( d.dirty ) {
+            /*
+             * Typed since it was asked for. The user's text stays; what the
+             * core holds is noted when it is of the same predicate (a world
+             * undo asks for it again), so F3 and C-z know what they start from.
+             */
+            if( !d.fresh && d.key == text->key ) {
+                d.text = text->text;
+                d.origin = text->origin;
+                d.baseline = d.text;
+                if( !d.baseline.empty() && d.baseline.back() == '\n' ) { d.baseline.pop_back(); }
+                d.clauses = clausesOf( m_catalogue, d.key );
+                d.dirty = d.editor.text() != d.baseline;
+                d.spans = text->clauses;
+                d.highlight = -1;
+            } else {
+                m_message = "Source keeps " + unsentEditLine();
+            }
+            return;
+        }
         d.set = true;
         d.fresh = false;
         d.key = text->key;
@@ -1630,6 +1653,13 @@ void Model::showPanel( PanelKind kind )
         }
     }
 
+    /* The welcome page is in its place: that is where it goes back to. */
+    const TileId borrowed = m_borrowedTile;
+    if( returnTileTo( kind ) ) {
+        m_layout.focus( borrowed );
+        return;
+    }
+
     BufferId id = kNoBuffer;
     for( std::size_t i = 0; i < m_buffers.size(); ++i ) {
         if( m_buffers[i].kind == kind ) {
@@ -1667,14 +1697,13 @@ void Model::noteImageRequest( us::RequestId req, const std::string& kind,
 bool Model::loadWouldLose() const
 {
     return hasUnsavedChanges( m_image )
-        || ( m_sourceShows == SourceShows::Definition && m_definition.set
-             && m_definition.dirty );
+        || ( m_definition.set && m_definition.dirty );
 }
 
 
 std::string Model::unsentEditLine() const
 {
-    if( m_sourceShows != SourceShows::Definition || !m_definition.set || !m_definition.dirty ) {
+    if( !m_definition.set || !m_definition.dirty ) {
         return std::string();
     }
     if( m_definition.fresh ) {
@@ -1762,6 +1791,9 @@ std::string Model::confirmAnswers() const
              + ( !m_image.journal.empty() && !quitLosses().world.empty()
                      ? "d leaves and discards the changes, " : "" )
              + "n stays, F1 explains";
+    case ConfirmKind::DropEdit:
+        return "y drops the edit and opens " + predicateName( m_confirmKey )
+             + ", n goes back to it, F1 explains";
     case ConfirmKind::Recover:
         return "y recovers " + m_image.found.path + ", n sets it aside, F1 explains";
     case ConfirmKind::Load:
@@ -1857,6 +1889,51 @@ void Model::openRecoverConfirm()
 }
 
 
+std::vector<CommandRequest> Model::openDefinition( const us::PredicateKey& key, bool edit )
+{
+    std::vector<CommandRequest> requests;
+    SourceDefinition& d = m_definition;
+    if( d.set && d.dirty ) {
+        if( !edit ) {
+            m_message = "Source keeps " + unsentEditLine();
+            return requests;
+        }
+        showPanel( PanelKind::Source );
+        m_sourceShows = SourceShows::Definition;
+        if( !d.fresh && d.key == key ) {
+            m_message = "your edit, not sent yet";
+            return requests;
+        }
+        /* Asked beside the edit it is about, not in the Catalogue's column. */
+        closeConfirm();
+        if( kNoBuffer == m_confirmBuffer ) {
+            m_confirmBuffer = addBuffer( "Drop the edit?", {}, PanelKind::Confirm );
+        }
+        m_confirmKind = ConfirmKind::DropEdit;
+        m_confirmKey = key;
+        buffer( m_confirmBuffer )->title = "Drop the edit?";
+        m_confirmTile = m_layout.splitFocused( splitDirectionForNewPanel(),
+                                               m_confirmBuffer, 0.5 );
+        m_message = confirmAnswers();
+        return requests;
+    }
+
+    d.pending = true;
+    d.pendingKey = key;
+    d.awaited = edit;
+    if( edit ) {
+        showPanel( PanelKind::Source );
+    }
+    CommandRequest request;
+    request.kind = "source";
+    request.text = key.name;
+    request.index = key.arity;
+    request.handle = (std::uint64_t) key.module;
+    requests.push_back( request );
+    return requests;
+}
+
+
 std::vector<CommandRequest> Model::beginImageSession( const std::string& image,
                                                       bool journal )
 {
@@ -1909,6 +1986,13 @@ std::vector<CommandRequest> Model::acceptConfirm()
         requestQuit();
         return std::vector<CommandRequest>();
     }
+    if( kind == ConfirmKind::DropEdit ) {
+        closeConfirm();
+        m_definition.editor.setText( m_definition.baseline );
+        m_definition.dirty = false;
+        m_message.clear();
+        return openDefinition( m_confirmKey, true );
+    }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
                                                           : m_image.confirmPath;
     closeConfirm();
@@ -1937,6 +2021,12 @@ std::vector<CommandRequest> Model::declineConfirm()
     if( kind == ConfirmKind::Quit ) {
         closeConfirm();
         m_message = "still here; F2 saves the world";
+        return std::vector<CommandRequest>();
+    }
+    if( kind == ConfirmKind::DropEdit ) {
+        closeConfirm();
+        showPanel( PanelKind::Source );
+        m_message = "your edit is still here; F3 sends it";
         return std::vector<CommandRequest>();
     }
     const std::string path = kind == ConfirmKind::Recover ? m_image.found.path
@@ -2080,9 +2170,9 @@ bool Model::foldImage( const us::Event& event )
         m_undo.capture = UndoCapture();
         m_undo.knownGeneration = loaded->generation;
 
-        /* The Source panel showed the old world's text; see loadLosses(). */
+        /* The Source panel held the old world's text; see loadLosses(). */
+        m_definition = SourceDefinition();
         if( m_sourceShows == SourceShows::Definition ) {
-            m_definition = SourceDefinition();
             m_sourceShows = SourceShows::Nothing;
         }
 
@@ -2372,6 +2462,21 @@ bool Model::returnBorrowedTile()
     m_layout.setBuffer( m_borrowedTile, m_displacedBuffer );
     m_borrowedTile = kNoTile;
     m_displacedBuffer = kNoBuffer;
+    return true;
+}
+
+
+bool Model::returnTileTo( PanelKind kind )
+{
+    const Buffer* displaced = buffer( m_displacedBuffer );
+    if( kNoTile == m_borrowedTile || !displaced || displaced->kind != kind
+        || m_layout.bufferOf( m_borrowedTile ) != m_helpBuffer ) {
+        return false;
+    }
+    const TileId was = m_layout.focused();
+    m_layout.focus( m_borrowedTile );
+    returnBorrowedTile();
+    m_layout.focus( was );
     return true;
 }
 
@@ -3107,7 +3212,10 @@ std::vector<CommandRequest> Model::foldInner( Model& model,
             const Key& key = event.key;
             const bool plain = key.code == Key::Code::Char && !key.ctrl && !key.alt;
             if( ( plain && ( key.ch == U'y' || key.ch == U'Y' ) )
-                || key.code == Key::Code::Enter ) {
+                /* Not for DropEdit: Enter is the key that opened it, and
+                 * pressed twice it must not cost the user their text. */
+                || ( key.code == Key::Code::Enter
+                     && model.m_confirmKind != Model::ConfirmKind::DropEdit ) ) {
                 return model.acceptConfirm();
             }
             if( ( plain && ( key.ch == U'n' || key.ch == U'N' ) ) || isCancel( key ) ) {
