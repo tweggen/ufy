@@ -154,19 +154,20 @@ std::vector<MenuHeading> menuHeadings()
      * commands instead would make the menu's headings appear and disappear
      * as modules load, so a user could not learn where anything lives.
      *
-     * World and Window both start with W. World keeps it, being the thing
-     * lens is about; Window takes its n, as Borland's bars resolved the same
-     * collision with a letter from the middle of the word.
+     * Named for what a user wants to do, as other editors name them, not for
+     * the parts of lens; and no two begin with the same letter, so each
+     * opens with its first (UI.md section 1.1).
      */
     static const struct { const char* name; const char* id; char letter; }
         kHeadings[] = {
             { "File",   "menu.file",   'f' },
             { "Edit",   "menu.edit",   'e' },
-            { "World",  "menu.world",  'w' },
-            { "Query",  "menu.query",  'q' },
-            { "Image",  "menu.image",  'i' },
+            { "Block",  "menu.block",  'b' },
+            { "Search", "menu.search", 's' },
+            { "View",   "menu.view",   'v' },
+            { "Run",    "menu.run",    'r' },
             { "Debug",  "menu.debug",  'd' },
-            { "Window", "menu.window", 'n' },
+            { "Window", "menu.window", 'w' },
             { "Help",   "menu.help",   'h' },
         };
 
@@ -195,7 +196,7 @@ std::vector<std::string> menuCategories()
 
 int menuHeadingColumn( std::size_t index )
 {
-    /* " File  Edit  World ..." -- one space of margin, two between. */
+    /* " File  Edit  Block ..." -- one space of margin, two between. */
     const std::vector<MenuHeading> headings = menuHeadings();
     int column = 1;
     for( std::size_t i = 0; i < index && i < headings.size(); ++i ) {

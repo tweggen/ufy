@@ -2360,10 +2360,10 @@ ScrollView Model::observeFocusedScroll( bool& out_valid ) const
      */
     if( menuOpen() ) {
         const Rect box = menuDropdownRect();
-        view.cursorLine = m_menu.selected;
+        view.cursorLine = menuSelectedRow();
         view.topLine = m_menu.top;
         view.viewportRows = box.h - 2;
-        view.totalLines = (int) menuItems( m_menu.heading ).size();
+        view.totalLines = (int) menuRows( m_menu.heading ).size();
         out_valid = view.totalLines > 0 && view.viewportRows > 0;
         return view;
     }
@@ -2585,7 +2585,32 @@ std::vector<const Command*> Model::menuItems( int heading ) const
             items.push_back( &all[i] );
         }
     }
+    std::stable_sort( items.begin(), items.end(), []( const Command* a, const Command* b ) {
+        return a->menuPosition() < b->menuPosition();
+    } );
     return items;
+}
+
+
+std::vector<int> Model::menuRows( int heading ) const
+{
+    std::vector<int> rows;
+    const std::vector<const Command*> items = menuItems( heading );
+    for( std::size_t i = 0; i < items.size(); ++i ) {
+        if( i > 0 && items[i]->menuGroup() != items[i - 1]->menuGroup() ) {
+            rows.push_back( -1 );
+        }
+        rows.push_back( (int) i );
+    }
+    return rows;
+}
+
+
+int Model::menuSelectedRow() const
+{
+    const std::vector<int> rows = menuRows( m_menu.heading );
+    const auto at = std::find( rows.begin(), rows.end(), m_menu.selected );
+    return at == rows.end() ? 0 : (int) ( at - rows.begin() );
 }
 
 
@@ -2622,7 +2647,7 @@ Rect Model::menuDropdownRect() const
     /* Never taller than the tile area: it may cover tiles, never the
      * status or hint line, which have to stay truthful while it is open. */
     const Rect area = tileArea();
-    int h = ( items.empty() ? 1 : (int) items.size() ) + 2;
+    int h = ( items.empty() ? 1 : (int) menuRows( m_menu.heading ).size() ) + 2;
     if( h > area.h ) { h = area.h; }
 
     /* The border sits one column left of the heading's first letter, so
@@ -2945,8 +2970,8 @@ void followMenu( Model& model )
     }
     MenuBarState& menu = model.menuBar();
     const Rect box = model.menuDropdownRect();
-    const int count = (int) model.menuItems( menu.heading ).size();
-    menu.top = ensureVisible( menu.selected, count, box.h - 2, menu.top );
+    const int count = (int) model.menuRows( menu.heading ).size();
+    menu.top = ensureVisible( model.menuSelectedRow(), count, box.h - 2, menu.top );
 }
 
 
@@ -3339,6 +3364,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "window.split-rows", "Split above/below",
                         "Divide the focused tile into two tiles, one above "
                         "the other, both showing the same buffer." )
+                   .menu( "Window", 10 )
                    .onRun( []( Model& m ) {
                        const BufferId current =
                            m.layout().bufferOf( m.layout().focused() );
@@ -3350,6 +3376,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "window.split-columns", "Split side by side",
                         "Divide the focused tile into two tiles side by "
                         "side, both showing the same buffer." )
+                   .menu( "Window", 11 )
                    .onRun( []( Model& m ) {
                        const BufferId current =
                            m.layout().bufferOf( m.layout().focused() );
@@ -3361,6 +3388,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "window.close", "Close tile",
                         "Close the focused tile and give its space to its "
                         "neighbour. The last tile cannot be closed." )
+                   .menu( "Window", 20 )
                    .onRun( []( Model& m ) {
                        /* A borrowed tile is given back, not destroyed. */
                        if( m.returnBorrowedTile() ) {
@@ -3375,6 +3403,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "window.maximise", "Maximise tile",
                         "Discard every other tile, leaving the focused one "
                         "alone. The arrangement is gone, not hidden." )
+                   .menu( "Window", 21 )
                    .onRun( []( Model& m ) {
                        if( !m.layout().maximiseFocused() ) {
                            m.setMessage( "already the only tile" );
@@ -3386,6 +3415,7 @@ void registerShellCommands( Model& model )
                         "Show the focused tile alone, over the whole screen, "
                         "or put the others back. Nothing is closed, and "
                         "moving to the next tile shows that one instead." )
+                   .menu( "Window", 22 )
                    .helpTopic( "tiling" )
                    .onRun( []( Model& m ) {
                        const bool was = m.layout().zoomed();
@@ -3397,6 +3427,7 @@ void registerShellCommands( Model& model )
 
     table.add( Command( "window.focus-next", "Next tile",
                         "Move focus to the next tile, wrapping at the end." )
+                   .menu( "Window", 30 )
                    .onRun( []( Model& m ) {
                        m.layout().focusNext();
                        return std::vector<CommandRequest>();
@@ -3405,6 +3436,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "window.focus-prev", "Previous tile",
                         "Move focus to the previous tile, wrapping at the "
                         "start." )
+                   .menu( "Window", 31 )
                    .onRun( []( Model& m ) {
                        m.layout().focusPrev();
                        return std::vector<CommandRequest>();
@@ -3414,6 +3446,7 @@ void registerShellCommands( Model& model )
                         "Open help on whatever currently has focus. Never "
                         "does nothing, and never opens a table of contents "
                         "when it could open the answer." )
+                   .menu( "Help", 10 )
                    .helpTopic( "getting-started" )
                    .onRun( []( Model& m ) {
                        m.openHelp( m.contextualTopicId() );
@@ -3448,6 +3481,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "command.palette", "Commands…",
                         "Show every registered command with its description "
                         "and binding, bound or not." )
+                   .menu( "Help", 11 )
                    .onRun( []( Model& m ) {
                        m.openPalette();
                        return std::vector<CommandRequest>();
@@ -3456,6 +3490,7 @@ void registerShellCommands( Model& model )
     table.add( Command( "app.abort", "Abort",
                         "Cancel the innermost thing and return to the "
                         "transcript." )
+                   .notInMenu()
                    .onRun( []( Model& m ) {
                        /* Esc and C-g both reach the palette directly while
                         * it is open. Outside it, the innermost thing that
@@ -3503,6 +3538,7 @@ void registerShellCommands( Model& model )
                         "Leave lens. Retained queries are released and the "
                         "session is closed. Asks first if anything is "
                         "unsaved." )
+                   .menu( "File", 90 )
                    .helpTopic( "quitting" )
                    .onRun( []( Model& m ) {
                        m.askQuit();

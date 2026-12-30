@@ -1,4 +1,4 @@
- File  Edit  World  Query  Image  Debug  Window  Help
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌ Help · zoomed, 4 behind ───────────────────────────────────────────────── 3 ─┐
 │The REPL. Type a goal and press Enter to solve it; type a                     │
 │definition -- a line ending in ; or containing { -- to add it to              │

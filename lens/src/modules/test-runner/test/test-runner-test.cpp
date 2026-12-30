@@ -98,17 +98,20 @@ int main( int argc, char** argv )
 
     Registry registry;
 
-    registry.add( "G9.2 a menu entry: Help > Golden tests, which opens and runs it", []() {
+    registry.add( "G9.2 a menu entry: View > Golden tests, and Run runs them", []() {
         Model model = makeModel();
         const std::vector<std::string> headings = menuCategories();
-        const int help = (int) ( std::find( headings.begin(), headings.end(), "Help" )
-                                 - headings.begin() );
-        std::vector<std::string> ids;
-        for( const Command* c : model.menuItems( help ) ) {
-            ids.push_back( c->id() );
-        }
-        UT_CHECK( std::find( ids.begin(), ids.end(), "tests.open" ) != ids.end() );
-        UT_CHECK( std::find( ids.begin(), ids.end(), "tests.corpus" ) != ids.end() );
+        const auto holds = [ & ]( const char* menu, const char* id ) {
+            const int heading = (int) ( std::find( headings.begin(), headings.end(), menu )
+                                        - headings.begin() );
+            for( const Command* c : model.menuItems( heading ) ) {
+                if( c->id() == id ) { return true; }
+            }
+            return false;
+        };
+        UT_CHECK( holds( "View", "tests.open" ) );
+        UT_CHECK( holds( "Run", "tests.run" ) );
+        UT_CHECK( holds( "Run", "tests.corpus" ) );
     } );
 
     registry.add( "G9.2 an M-x entry", []() {

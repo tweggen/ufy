@@ -141,7 +141,7 @@ public:
         table.add( Command( "view.diagnostics", "Diagnostics",
                             "Show the Diagnostics list. Enter on one sends the "
                             "Source panel to where it was reported." )
-                       .category( "Window" )
+                       .menu( "View", 22 )
                        .helpTopic( "diagnostics" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Diagnostics );

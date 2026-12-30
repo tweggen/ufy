@@ -135,11 +135,12 @@ std::string namesExisting( const Model& model, const std::string& text )
 
 /** Every edit command: `run` on the editor when Source has it, otherwise only
  *  the reason nothing happened. */
-Command editCommand( const char* id, const char* title, const char* help,
+Command editCommand( const char* id, const char* menu, int position,
+                     const char* title, const char* help,
                      std::function<void( Model&, EditBuffer& )> run )
 {
     return Command( id, title, help )
-        .category( "Edit" )
+        .menu( menu, position )
         .helpTopic( "editing" )
         .onRun( [ run ]( Model& m ) {
             if( stillFetching( m ) ) {
@@ -156,7 +157,7 @@ Command editCommand( const char* id, const char* title, const char* help,
         } );
 }
 
-const char* const kNoBlock = "no block is marked: see Mark block begin and Mark block end, in the Edit menu";
+const char* const kNoBlock = "no block is marked: see Mark block begin and Mark block end, in the Block menu";
 
 std::string counted( std::size_t n, const char* one, const char* many )
 {
@@ -290,59 +291,59 @@ void insertReadFile( Model& m, const LocalAnswer& answer )
 
 void addEditCommands( CommandTable& table )
 {
-    table.add( editCommand( "edit.kill-line", "Delete to end of line",
+    table.add( editCommand( "edit.kill-line", "Edit", 33, "Delete to end of line",
         "Kill from the cursor to the end of the line; at the end, the newline. "
         "Kills in a row are one, and yank puts them back.",
         []( Model&, EditBuffer& e ) { e.killLine(); } ) );
-    table.add( editCommand( "edit.yank", "Yank",
+    table.add( editCommand( "edit.yank", "Edit", 20, "Yank",
         "Put the last kill back: a line, the end of one, a word or a block.",
         []( Model& m, EditBuffer& e ) {
             if( !e.yank() ) { m.setMessage( "nothing to yank: C-k kills a line first" ); }
         } ) );
-    table.add( editCommand( "edit.delete-line", "Delete line",
+    table.add( editCommand( "edit.delete-line", "Edit", 31, "Delete line",
         "Kill the whole line the cursor is on.",
         []( Model&, EditBuffer& e ) { e.deleteLine(); } ) );
-    table.add( editCommand( "edit.delete-word", "Delete word",
+    table.add( editCommand( "edit.delete-word", "Edit", 32, "Delete word",
         "Kill from the cursor to the next word; at the end of a line, the newline.",
         []( Model&, EditBuffer& e ) { e.deleteWordRight(); } ) );
-    table.add( editCommand( "edit.open-line", "Insert line",
+    table.add( editCommand( "edit.open-line", "Edit", 30, "Insert line",
         "Break the line at the cursor, which stays where it is.",
         []( Model&, EditBuffer& e ) { e.openLine(); } ) );
 
-    table.add( editCommand( "edit.find", "Find\xe2\x80\xa6",
+    table.add( editCommand( "edit.find", "Search", 10, "Find\xe2\x80\xa6",
         "Ask for a text and go to the next place it stands, from the cursor on "
         "and then from the top. Enter alone looks for the last one again.",
         []( Model& m, EditBuffer& ) { askFind( m ); } ) );
-    table.add( editCommand( "edit.find-next", "Find again",
+    table.add( editCommand( "edit.find-next", "Search", 11, "Find again",
         "Go to the next place the last text looked for stands.",
         findNext ) );
-    table.add( editCommand( "edit.replace", "Replace\xe2\x80\xa6",
+    table.add( editCommand( "edit.replace", "Search", 20, "Replace\xe2\x80\xa6",
         "Ask for a text and what to put in its place, and replace it everywhere "
         "in the marked block, or in the whole text if none is marked. One undo "
         "takes it all back.",
         []( Model& m, EditBuffer& ) { askReplace( m ); } ) );
 
-    table.add( editCommand( "edit.block-begin", "Mark block begin",
+    table.add( editCommand( "edit.block-begin", "Block", 10, "Mark block begin",
         "The block begins at the cursor. It stays marked while you move on.",
         []( Model& m, EditBuffer& e ) {
             e.setBlockBegin();
-            if( !e.blockVisible() ) { m.setMessage( "block begins here; Mark block end, in the Edit menu, ends it" ); }
+            if( !e.blockVisible() ) { m.setMessage( "block begins here; Mark block end, in the Block menu, ends it" ); }
         } ) );
-    table.add( editCommand( "edit.block-end", "Mark block end",
+    table.add( editCommand( "edit.block-end", "Block", 11, "Mark block end",
         "The block ends before the cursor.",
         []( Model& m, EditBuffer& e ) {
             e.setBlockEnd();
-            if( !e.blockVisible() ) { m.setMessage( "block ends here; Mark block begin, in the Edit menu, begins it" ); }
+            if( !e.blockVisible() ) { m.setMessage( "block ends here; Mark block begin, in the Block menu, begins it" ); }
         } ) );
-    table.add( editCommand( "edit.block-word", "Mark word",
+    table.add( editCommand( "edit.block-word", "Block", 12, "Mark word",
         "The word the cursor is on is the block.",
         []( Model& m, EditBuffer& e ) {
             if( !e.markWord() ) { m.setMessage( "no word here to mark" ); }
         } ) );
-    table.add( editCommand( "edit.block-copy", "Copy block",
+    table.add( editCommand( "edit.block-copy", "Block", 20, "Copy block",
         "Put a copy of the block at the cursor; the copy is the block then.",
         []( Model& m, EditBuffer& e ) { if( !e.copyBlock() ) { m.setMessage( kNoBlock ); } } ) );
-    table.add( editCommand( "edit.block-move", "Move block",
+    table.add( editCommand( "edit.block-move", "Block", 21, "Move block",
         "Move the block to the cursor.",
         []( Model& m, EditBuffer& e ) {
             if( !e.moveBlock() ) {
@@ -351,16 +352,16 @@ void addEditCommands( CommandTable& table )
                                                : kNoBlock );
             }
         } ) );
-    table.add( editCommand( "edit.block-delete", "Delete block",
+    table.add( editCommand( "edit.block-delete", "Block", 22, "Delete block",
         "Kill the block; yank puts it back.",
         []( Model& m, EditBuffer& e ) { if( !e.deleteBlock() ) { m.setMessage( kNoBlock ); } } ) );
-    table.add( editCommand( "edit.block-hide", "Hide or show block",
+    table.add( editCommand( "edit.block-hide", "Block", 13, "Hide or show block",
         "Unmark the block, or mark it again where it was.",
         []( Model&, EditBuffer& e ) { e.toggleBlockHidden(); } ) );
-    table.add( editCommand( "edit.block-write", "Write block\xe2\x80\xa6",
+    table.add( editCommand( "edit.block-write", "Block", 30, "Write block\xe2\x80\xa6",
         "Save the block to a file. Asks for its name.",
         askWriteBlock ) );
-    table.add( editCommand( "edit.block-read", "Read file\xe2\x80\xa6",
+    table.add( editCommand( "edit.block-read", "Block", 31, "Read file\xe2\x80\xa6",
         "Put a file's text at the cursor, marked as the block. Asks for its name.",
         askReadBlock ) );
 }
@@ -791,7 +792,7 @@ public:
                             "engine under the policy its selector shows: replace "
                             "(the default) drops the predicate's old clauses, "
                             "append adds beside them, fail refuses if it exists." )
-                       .category( "World" )
+                       .menu( "Run", 10 )
                        .helpTopic( "overwrite-policies" )
                        .enabledWhen( []( const Model& m ) {
                            return m.sourceShows() == Model::SourceShows::Definition
@@ -834,13 +835,23 @@ public:
                            return requests;
                        } ) );
 
+        table.add( Command( "view.source", "Source",
+                            "Show the Source panel: the selected definition, to "
+                            "read and to edit, or the place an error points to." )
+                       .menu( "View", 11 )
+                       .helpTopic( "source" )
+                       .onRun( []( Model& m ) {
+                           m.showPanel( PanelKind::Source );
+                           return std::vector<CommandRequest>();
+                       } ) );
+
         table.add( Command( "source.new", "New predicate",
                             "Open a blank definition in the Source panel: type "
                             "the clauses of a predicate that does not exist yet, "
                             "and F3 defines it. If its name already exists, F3 "
                             "says so first, and replaces it only when pressed "
                             "again." )
-                       .category( "World" )
+                       .menu( "File", 10 )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
                            startNewDefinition( m );
@@ -852,7 +863,7 @@ public:
                             "text: a burst of typing, a deletion, a kill or a "
                             "yank. Anywhere else, undo the last change to the "
                             "world, as C-x C-z does everywhere." )
-                       .category( "Edit" )
+                       .menu( "Edit", 10 )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
                            if( stillFetching( m ) ) {
@@ -876,7 +887,7 @@ public:
                             "the clause you are in. Anywhere else, and at an "
                             "empty prompt, move to the next tile, as C-x o does "
                             "everywhere." )
-                       .category( "Edit" )
+                       .menu( "Edit", 21 )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
                            Buffer* focused = m.focusedBuffer();
@@ -890,7 +901,7 @@ public:
         table.add( Command( "edit.redo", "Redo",
                             "In the Source panel, put back the edit C-z took "
                             "away. A new edit forgets what could be redone." )
-                       .category( "Edit" )
+                       .menu( "Edit", 11 )
                        .helpTopic( "source" )
                        .onRun( []( Model& m ) {
                            if( stillFetching( m ) ) {
@@ -915,7 +926,7 @@ public:
                             "redefined predicate's old clauses return, in their "
                             "old order and their old module. Stops, and says why, "
                             "at a change that cannot be taken back." )
-                       .category( "World" )
+                       .menu( "Edit", 12 )
                        .helpTopic( "world-undo" )
                        .onRun( []( Model& m ) {
                            return m.beginUndo();
@@ -978,7 +989,7 @@ public:
             "A clause a running program asserted has no text of its own, so it",
             "is shown in the engine's own notation.",
             "",
-            "M-x source.new (World > New predicate) opens a blank definition",
+            "M-x source.new (File > New predicate) opens a blank definition",
             "here for a predicate that does not exist yet: type its clauses",
             "and F3 defines it -- all of it, or, if it does not parse,",
             "nothing. If a name in it already exists, F3 says so and sends",
@@ -999,9 +1010,9 @@ public:
         } );
 
         addTopic( topics, "editing", "Editing: blocks, find and replace", {
-            "In the Source panel, and all in the Edit menu. [[keys]] lists the",
-            "ones that have a key; [[borland]] gives every one of them Turbo",
-            "Pascal's.",
+            "In the Source panel, and all in the Edit, Block and Search menus.",
+            "[[keys]] lists the ones that have a key; [[borland]] gives every",
+            "one of them Turbo Pascal's.",
             "",
             "A block is marked by its two ends: Mark block begin at one, Mark",
             "block end at the other. It stays marked, in reverse, while you",

@@ -195,8 +195,8 @@ int main()
             { "F10",   "menu.open" },
             { "M-x",   "command.palette" },
             { "M-f",   "menu.file" },
-            { "M-w",   "menu.world" },
-            { "M-n",   "menu.window" },   /* World has the W */
+            { "M-b",   "menu.block" },
+            { "M-w",   "menu.window" },
             { "M-h",   "menu.help" },
         };
         for ( const Expected& e : expected ) {

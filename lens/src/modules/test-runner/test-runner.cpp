@@ -14,7 +14,7 @@
  * it. The screens that need an engine are listed and said to need one.
  *
  * What it is built from is the module interface and nothing else
- * (src/model/module.hpp): commands (Help menu, M-x), a key -- F6, on the
+ * (src/model/module.hpp): commands (View and Run menus, M-x), a key -- F6, on the
  * hint line while its tile has focus --, help topics, a tile, session
  * events, and I/O done for it by the app: it never opens a file itself, it
  * asks for one (`file.read`) and is answered (onLocalAnswer). Its state
@@ -524,7 +524,7 @@ public:
                             "Open the golden-test panel and run lens's golden-screen "
                             "corpus in process: every screen that needs no engine, "
                             "compared with its .expected file." )
-                       .category( "Help" )
+                       .menu( "View", 40 )
                        .helpTopic( "tests" )
                        .onRun( []( Model& m ) {
                            showTests( m );
@@ -533,7 +533,7 @@ public:
 
         table.add( Command( "tests.run", "Run tests",
                             "Run the golden-screen corpus again." )
-                       .category( "Help" )
+                       .menu( "Run", 40 )
                        .helpTopic( "tests" )
                        .hintWhenEnabled()
                        .enabledWhen( []( const Model& m ) {
@@ -546,7 +546,7 @@ public:
                             "Name the directory whose CMakeLists.txt lists the "
                             "golden screens -- lens's source directory -- and run "
                             "it." )
-                       .category( "Help" )
+                       .menu( "Run", 41 )
                        .helpTopic( "tests" )
                        .onRun( []( Model& m ) {
                            m.openPrompt( "Corpus directory: ", stateOf( m ).corpus,

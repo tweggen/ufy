@@ -179,7 +179,7 @@ expect( help_scroll, 4, still, top );
 // one, wrap included.
 case( menu_scroll, "the menu's drop-down never loses the cursor" );
 geometry( menu_scroll, 80, 24 );
-press(  menu_scroll, 1, "M-n" );
+press(  menu_scroll, 1, "M-f" );
 expect( menu_scroll, 1, panel, "Menu" );
 press(  menu_scroll, 2, "Down", 30 );
 expect( menu_scroll, 2, visible );

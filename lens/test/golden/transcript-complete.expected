@@ -1,4 +1,4 @@
- File  Edit  World  Query  Image  Debug  Window  Help
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌ Transcript ────────────────────────────────────┐┌ Solutions ─────────────────┐
 │?- colour( red );                               ││no query yet                │
 │-- defined colour/1                             ││solve a goal in the Transcri│

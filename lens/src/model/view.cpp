@@ -96,12 +96,20 @@ void drawMenuDropdown( CellGrid& grid, const Model& model )
         return;
     }
 
-    const int scroll = ensureVisible( menu.selected, (int) items.size(),
+    const std::vector<int> rows = model.menuRows( menu.heading );
+    const int scroll = ensureVisible( model.menuSelectedRow(), (int) rows.size(),
                                       inner.h, menu.top );
 
     for( int row = 0; row < inner.h; ++row ) {
-        const int index = scroll + row;
-        if( index >= (int) items.size() ) { break; }
+        if( scroll + row >= (int) rows.size() ) { break; }
+        const int index = rows[ (std::size_t) ( scroll + row ) ];
+        if( index < 0 ) {
+            /* A divider, joined to the border on both sides. */
+            std::string line = "\xe2\x94\x9c";
+            for( int x = 0; x < inner.w; ++x ) { line += "\xe2\x94\x80"; }
+            grid.drawText( box.x, inner.y + row, line + "\xe2\x94\xa4", box.w, border );
+            continue;
+        }
         const Command& command = *items[ (std::size_t) index ];
 
         Attr attr;
@@ -128,7 +136,7 @@ void drawMenuDropdown( CellGrid& grid, const Model& model )
     if( scroll > 0 ) {
         grid.drawText( box.x + box.w - 3, box.y, "\xe2\x96\xb4", 1, border );
     }
-    if( scroll + inner.h < (int) items.size() ) {
+    if( scroll + inner.h < (int) rows.size() ) {
         grid.drawText( box.x + box.w - 3, box.y + box.h - 1, "\xe2\x96\xbe", 1,
                        border );
     }

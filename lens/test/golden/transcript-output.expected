@@ -1,4 +1,4 @@
- File  Edit  World  Query  Image  Debug  Window  Help
+ File  Edit  Block  Search  View  Run  Debug  Window  Help
 ┌ Transcript ────────────────────────────────────┐┌ Solutions ─────────────────┐
 │?- greet( $who ) { print( "hello" ); print( $who││#  (no variables)           │
 │-- defined greet/1                              ││1  yes                      │

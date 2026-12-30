@@ -664,6 +664,7 @@ if(BASH_PROGRAM)
         "palette-120x40|120x40|browse|palette"
         "palette-filtered|120x40|browse|palette-filtered"
         "menu-120x40|120x40|browse|menu"
+        "menu-file-80x24|80x24|browse|menu-file"
         "menu-window-80x24|80x24|browse|menu-window"
         "menu-debug-80x24|80x24|browse|menu-debug"
         "source-new-120x40|120x40|browse|source-new"

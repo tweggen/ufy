@@ -304,7 +304,7 @@ and, in the Source panel, its editor's:
 | `C-k y` / `C-k h` | delete / hide the block | | `C-q y` | delete to the end of the line |
 | `C-k w` / `C-k r` | write the block to a file / read a file in | | `C-n` / `C-u` | insert a line / put back what was deleted |
 
-`C-k C-b` is `C-k b`. All of these are commands in the Edit menu, so without
+`C-k C-b` is `C-k b`. All of these are commands in the Edit, Block and Search menus, so without
 the profile they are there too, and `[keys]` can bind them. `C-x` still begins
 the split keys and `C-x C-z`, so WordStar's cursor diamond is not there: use
 the arrows.
@@ -373,6 +373,14 @@ History lives in `$HOME/.unify_history`, the same file in the same format as
 `unify-run -i`'s, so `Up` recalls what you typed last time in either
 program. Under `--script` no history file is read or written unless
 `--history` names one.
+
+### The menus
+
+`F10` lights the bar, and Alt with a heading's first letter opens it. **File**
+is what goes in and out: a new predicate, images, files, Quit. **Edit**,
+**Block** and **Search** work on the text in Source. **View** brings any panel
+on screen, **Run** redefines, runs a line and asks for more, **Debug** steps,
+**Window** arranges the tiles. `M-x` still lists everything.
 
 ### The catalogue
 

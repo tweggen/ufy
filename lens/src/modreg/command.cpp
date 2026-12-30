@@ -33,11 +33,10 @@ std::string categoryForId( const std::string& id )
 
     if( space == "window" ) { return "Window"; }
     if( space == "help" )   { return "Help"; }
-    if( space == "world" || space == "module" ) { return "World"; }
-    if( space == "query" || space == "transcript" ) { return "Query"; }
-    if( space == "image" )  { return "Image"; }
+    if( space == "view" )   { return "View"; }
+    if( space == "query" || space == "transcript" ) { return "Run"; }
     if( space == "debug" || space == "trace" ) { return "Debug"; }
-    if( space == "edit" || space == "source" )  { return "Edit"; }
+    if( space == "edit" || space == "source" || space == "world" ) { return "Edit"; }
     return "File";
 }
 
@@ -55,6 +54,14 @@ Command::Command( std::string id, std::string title, std::string help )
 Command& Command::category( std::string category )
 {
     m_category = std::move( category );
+    return *this;
+}
+
+
+Command& Command::menu( std::string category, int position )
+{
+    m_category = std::move( category );
+    m_menuPosition = position;
     return *this;
 }
 

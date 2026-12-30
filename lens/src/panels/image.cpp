@@ -425,8 +425,9 @@ public:
     void registerCommands( CommandTable& table ) const override
     {
         /*
-         * G4: the image. Under the Image heading, in the order a session uses
-         * them; the panel first, since it is where the rest are explained.
+         * G4: the image. In the order a session uses them, the panel first,
+         * since it is where the rest are explained; in the menus the panel is
+         * under View, and what acts on files is under File.
          */
         const auto imagesUsable = []( const Model& m ) { return m.capabilities().images; };
 
@@ -434,7 +435,7 @@ public:
                             "Show the Image panel: the image this world was "
                             "saved to or loaded from, whether it has changed "
                             "since, the startup goal and the insert policy." )
-                       .category( "Image" )
+                       .menu( "View", 31 )
                        .helpTopic( "image" )
                        .onRun( []( Model& m ) {
                            m.showPanel( PanelKind::Image );
@@ -445,6 +446,7 @@ public:
                             "Write the whole world to an image file: the texts "
                             "it was built from and every change since, with the "
                             "startup goal. Asks for the file name." )
+                       .menu( "File", 20 )
                        .helpTopic( "image.save" )
                        .enabledWhen( imagesUsable )
                        .onRun( []( Model& m ) {
@@ -457,6 +459,7 @@ public:
                             "files' text: each file as the world now has it, "
                             "and no change log. Loads to the same world as a "
                             "save. Asks for the file name." )
+                       .menu( "File", 21 )
                        .helpTopic( "image.compact" )
                        .enabledWhen( []( const Model& m ) {
                            return m.capabilities().images && m.capabilities().compact;
@@ -471,6 +474,7 @@ public:
                             "file name, and first asks whether to go on when the "
                             "world holds changes no image has. Waits for running "
                             "queries; runs the image's startup goal." )
+                       .menu( "File", 11 )
                        .helpTopic( "image.load" )
                        .enabledWhen( imagesUsable )
                        .onRun( []( Model& m ) {
@@ -490,6 +494,7 @@ public:
                             "Add a Unify source file to the world under the "
                             "insert policy -- all of it or, if it has an error "
                             "or a query, none of it. Asks for the file name." )
+                       .menu( "File", 12 )
                        .helpTopic( "image.insert" )
                        .enabledWhen( imagesUsable )
                        .onRun( []( Model& m ) {
@@ -516,6 +521,7 @@ public:
         table.add( Command( "image.startup", "Startup goal\xe2\x80\xa6",
                             "Set the goal the next save writes into the image, "
                             "to be run each time it is loaded. Empty for none." )
+                       .menu( "Run", 30 )
                        .helpTopic( "image.startup" )
                        .onRun( []( Model& m ) {
                            m.openPrompt( "Startup goal: ", m.image().startupGoal,
@@ -542,6 +548,7 @@ public:
                             "Choose what insert does with a predicate the file "
                             "defines that already exists: replace it (the "
                             "default), append to it, or refuse the file." )
+                       .menu( "File", 13 )
                        .helpTopic( "image.insert" )
                        .onRun( []( Model& m ) {
                            stepInsertPolicy( m, +1 );
@@ -552,6 +559,7 @@ public:
                             "Compare the files the world was built from with "
                             "what the disk holds now. The Image panel marks "
                             "those that differ, and those that are gone." )
+                       .menu( "File", 40 )
                        .helpTopic( "image" )
                        .enabledWhen( []( const Model& m ) { return m.capabilities().history; } )
                        .onRun( []( Model& m ) {
@@ -566,6 +574,7 @@ public:
                             "ended without saving -- the one beside the image "
                             "lens was started with, or world.ufyjournal -- and "
                             "recover it or set it aside." )
+                       .menu( "File", 41 )
                        .helpTopic( "image.journal" )
                        .enabledWhen( []( const Model& m ) { return m.capabilities().journal; } )
                        .onRun( []( Model& m ) {
@@ -592,7 +601,7 @@ public:
         addTopic( topics, "image", "The image", {
             "A world can be kept: saved to an image file, loaded back later",
             "-- here or in another session -- and added to from source files.",
-            "The Image panel (M-x view.image, or the Image menu) shows:",
+            "The Image panel (M-x view.image, or View > Image) shows:",
             "",
             "  image     the file this world was last saved to or loaded from",
             "  state     unsaved, if the world changed since; and since when",
