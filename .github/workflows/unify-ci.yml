@@ -25,6 +25,12 @@ name: Unify CI
 # they sit in the queue for up to an hour and then count as failed. They run
 # only from a manual dispatch with macos=true. The suite is run on a Mac by
 # hand instead, now and then: lens/README.md, "macOS, by hand".
+#
+# Every job has timeout-minutes: 45. Without one a stuck job runs until the
+# platform's own limit, six hours on GitHub; on 2026-12-30 one hung in a
+# compile that takes five minutes. The slowest job needs 15 minutes. What
+# can exceed 45 is a package mirror that crawls (56 minutes for one apt-get
+# on 2026-12-29): that job is stopped, and a rerun gets another machine.
 on:
   push:
     paths:
@@ -54,6 +60,7 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -136,6 +143,7 @@ jobs:
   # artifact, until the ownership-model work lands and leaks can be zeroed.
   sanitize:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -230,6 +238,7 @@ jobs:
   # ---------------------------------------------------------------------
   lens-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -276,6 +285,7 @@ jobs:
   # ---------------------------------------------------------------------
   lens-sanitize-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -331,6 +341,7 @@ jobs:
     # Manual dispatch only, see the header.
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.macos == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -371,6 +382,7 @@ jobs:
     # Manual dispatch only, see the header.
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.macos == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -426,6 +438,7 @@ jobs:
   # ---------------------------------------------------------------------
   windows-msvc:
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         # Git Bash, so the steps read the same as the Linux jobs' and the
